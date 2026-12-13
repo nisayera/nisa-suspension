@@ -136,6 +136,19 @@ a{color:var(--bl)}
 #tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 #tools button{min-height:40px;font-size:15px}
 #warnline{color:var(--warn);font-weight:600;margin-top:6px}
+.seg{display:flex;gap:6px;margin:10px 0 2px;flex-wrap:wrap}
+.seg button{min-height:34px;padding:0 14px;font-size:14px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+@media print{
+  :root{color-scheme:light!important}
+  body{background:#fff!important;color:#000!important}
+  #head::before,#trace,#nav,#drop,#tools,#msg,#einst,#setup,#vergleich,#foot,button,.btn,.seg{display:none!important}
+  #head{border:0;padding:0}#head .row,#head .lead,#head .brand{display:none!important}
+  #head h1{font-size:26px;max-width:none}#head h1 span{color:#000;background:none}
+  .band{padding:6px 0!important}.wrap{max-width:none!important}
+  #verlauf .wrap,.fig,.hc,.tip,.pan,fieldset{box-shadow:none!important;break-inside:avoid;background:#fff!important}
+  h2::before{display:none}
+}
 </style>
 <section id="verlauf" class="band">
   <div class="wrap">
@@ -151,6 +164,7 @@ a{color:var(--bl)}
       <button id="all" class="ghost">Ganze Aufnahme</button>
       <button id="trim" class="ghost">Stillstand am Anfang/Ende abschneiden</button>
       <button id="csv" class="ghost" title="Markierten Abschnitt mit 200 Hz exportieren, Semikolon und Dezimalkomma für deutsches Excel">Abschnitt als CSV</button>
+      <button id="print" class="ghost">Bericht drucken oder als PDF</button>
     </div>
     <div id="warnline"></div>
   </div>
@@ -206,6 +220,12 @@ a{color:var(--bl)}
     <div class="g">
       <div class="hc"><h3>Federweg</h3><div class="mut small">Zeitanteil je Federwegbereich in %</div><canvas id="hT"></canvas></div>
       <div class="hc"><h3>Geschwindigkeit</h3><div class="mut small">← Zugstufe · Druckstufe →, Radgeschwindigkeit in mm/s</div><canvas id="hV"></canvas></div>
+      <div class="hc"><h3>Balance Gabel gegen Heck</h3><div class="mut small" id="balnote">Jeder Punkt: Federweg vorn gegen hinten im selben Moment</div>
+        <div class="seg" id="balmode" role="group" aria-label="Bewegungsrichtung"><button class="ghost" data-m="all" aria-pressed="true">Alles</button><button class="ghost" data-m="comp" aria-pressed="false">Druckstufe</button><button class="ghost" data-m="reb" aria-pressed="false">Zugstufe</button></div>
+        <canvas id="bal" style="height:300px" aria-label="Streudiagramm Federweg Gabel gegen Dämpfer"></canvas></div>
+      <div class="hc"><h3>Federweg-Nutzung über die Zeit</h3><div class="mut small">Je heller, desto länger war das Fahrwerk in diesem Federwegbereich. Oben = ganz eingefedert.</div>
+        <div class="mut small hi" style="margin-top:8px">Dämpfer</div><canvas id="heatR" style="height:120px"></canvas>
+        <div class="mut small vo" style="margin-top:6px">Gabel</div><canvas id="heatF" style="height:120px"></canvas></div>
       <div class="hc" style="grid-column:1/-1"><h3>Low- und Highspeed</h3><div class="mut small" id="hsnote"></div><div id="speeds"></div></div>
     </div>
   </div>
@@ -230,6 +250,7 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
       <div class="cols">
         <label>Strecke / Abschnitt<input id="s_track" placeholder="z. B. Hometrail Abfahrt 2"></label>
         <label>Notiz<input id="s_note" placeholder="Gefühl, Bedingungen, Reifendruck"></label>
+        <label>Bewertung (0 bis 10)<input id="s_rate" type="number" min="0" max="10" step="1" inputmode="numeric" placeholder="Wie gut hat es sich angefühlt?"></label>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center"><button type="submit">Lauf mit Setup speichern</button><span id="saved"></span></div>
       <p class="mut small" style="margin:0">Klicks immer von ganz zu (im Uhrzeigersinn) zählen. Gespeichert werden Kennzahlen und Histogramme des markierten Abschnitts, nicht die Rohdaten.</p>
@@ -322,6 +343,7 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
           <label class="full">Kalibrierung: eine Zeile je Punkt „Winkel, Radweg in mm“<textarea id="c_rcal" placeholder="212.0, 0&#10;206.6, 30&#10;201.3, 60"></textarea></label>
         </div></fieldset>
       </div>
+      <div class="hc" style="margin-top:16px"><h3>Kalibrierkurven</h3><div class="mut small" id="calnote">Radweg über dem Drehwinkel. Eine gerade Linie heißt: gleichmäßige Übersetzung. Knicke zeigen die Progression.</div><canvas id="calc" style="height:220px" aria-label="Kalibrierkurven"></canvas></div>
       <div class="cols" style="margin-top:16px">
         <label>Grenze Low-/Highspeed (mm/s Radgeschwindigkeit)<input id="c_hs" type="number"></label>
         <div style="display:flex;align-items:end;gap:12px;flex-wrap:wrap"><button type="submit">Übernehmen und neu berechnen</button><span id="cfok" class="mut"></span></div>

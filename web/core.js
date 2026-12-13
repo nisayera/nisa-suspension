@@ -236,9 +236,50 @@ function advise(st, cfg) {
   return tips;
 }
 
+// ===== Zusatzanalysen: Balance (Gabel gegen Heck) und Federweg-Nutzung über die Zeit =====
+function ols(xs, ys) {
+  const n = xs.length; if (n < 30) return null;
+  let sx = 0, sy = 0; for (let i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; }
+  const mx = sx / n, my = sy / n; let sxx = 0, sxy = 0, syy = 0;
+  for (let i = 0; i < n; i++) { const dx = xs[i] - mx, dy = ys[i] - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+  if (sxx < 1e-9) return null;
+  // Ausgleichsgerade nach der Hauptachsen-Methode (RMA): robust gegen Messrauschen, Steigung = Streuung vorn ÷ Streuung hinten mit Vorzeichen der Korrelation
+  const a = (sxy >= 0 ? 1 : -1) * Math.sqrt(syy / sxx), b = my - a * mx;
+  return { a, b, n, r2: syy > 1e-12 ? sxy * sxy / (sxx * syy) : 0 };
+}
+function extras(run, sel, cfg, cols = 120, rows = 20) {
+  const i0 = idxAt(run.t, sel[0]), i1 = Math.min(run.t.length, Math.max(i0 + run.rate, idxAt(run.t, sel[1]) + 1));
+  const out = { heat: {}, balance: null };
+  for (const key of ['rear', 'front']) {
+    const ch = run.ch[key]; if (!ch) continue;
+    const m = new Float32Array(cols * rows), tot = new Float32Array(cols), n = i1 - i0;
+    for (let i = i0; i < i1; i++) {
+      const col = Math.min(cols - 1, Math.floor((i - i0) / n * cols));
+      const row = Math.min(rows - 1, Math.max(0, Math.floor(ch.mm[i] / ch.hub * rows)));
+      m[col * rows + row]++; tot[col]++;
+    }
+    for (let c2 = 0; c2 < cols; c2++) if (tot[c2]) for (let r = 0; r < rows; r++) m[c2 * rows + r] /= tot[c2];
+    out.heat[key] = { cols, rows, m, t0: run.t[i0], t1: run.t[i1 - 1] };
+  }
+  const R = run.ch.rear, F = run.ch.front;
+  if (R && F) {
+    const step = Math.max(1, Math.round(run.rate / 100), Math.ceil((i1 - i0) / 6000));
+    const pts = [], dead = 20, ax = { all: [[], []], comp: [[], []], reb: [[], []] };
+    for (let i = i0; i < i1; i += step) {
+      const x = R.mm[i] / R.hub * 100, y = F.mm[i] / F.hub * 100, v = R.v[i];
+      const k = v > dead ? 1 : v < -dead ? 2 : 0;
+      pts.push([x, y, k]);
+      ax.all[0].push(x); ax.all[1].push(y);
+      if (k === 1) { ax.comp[0].push(x); ax.comp[1].push(y); } else if (k === 2) { ax.reb[0].push(x); ax.reb[1].push(y); }
+    }
+    out.balance = { pts, all: ols(...ax.all), comp: ols(...ax.comp), reb: ols(...ax.reb) };
+  }
+  return out;
+}
+
 // ===== Zum Ideal: konkrete Zielwerte aus Messung + aktuellem Setup =====
 // Alles Richtwerte. Reihenfolge: erst Sag (Feder/Druck), danach Dämpfung, weil falscher Sag die Dämpfungsmessung verfälscht.
-function plan(st, cfg, setup) {
+function plan(st, cfg, setup, ex) {
   const num = v => { const x = parseFloat(String(v ?? '').replace(',', '.')); return isFinite(x) ? x : NaN; };
   const NAME = { front: 'Gabel', rear: 'Dämpfer' };
   const used = new Set(), sag = [], damp = [], gauges = [];
@@ -320,6 +361,12 @@ function plan(st, cfg, setup) {
       gauges.push({ ch: 'both', label: 'Zugstufen-Balance (auf Federweg bezogen)', ist: Math.round(fr / rr * 100) + ' %', soll: '80–120 %', ok: Math.abs(fr / rr - 1) <= 0.2 });
       if (Math.abs(fr / rr - 1) > 0.2) click(fr > rr ? 'front' : 'rear', 'lsr', -1, `${fr > rr ? 'Gabel' : 'Dämpfer'} federt im Verhältnis zum Federweg schneller aus als die andere Seite.`, 3, damp);
     }
+  }
+  const bl = ex?.balance?.comp;
+  if (bl && bl.r2 >= 0.15 && bl.a > 0 && f && r && f.calibrated && r.calibrated) {
+    gauges.push({ ch: 'both', label: 'Balance-Steigung bei Druck (Gabel je Heck)', ist: bl.a.toFixed(2).replace('.', ','), soll: '0,90–1,10', ok: bl.a >= 0.9 && bl.a <= 1.1 });
+    if (bl.a > 1.1) click('front', 'hsc', -1, `Bei tieferem Federweg geht die Gabel ${Math.round((bl.a - 1) * 100)} % weiter als das Heck mit. Ihr fehlt Gegenhalt.`, 3, damp);
+    else if (bl.a < 0.9) click('front', 'hsc', +1, `Bei tieferem Federweg geht die Gabel ${Math.round((1 - bl.a) * 100)} % weniger weit als das Heck mit. Sie ist zu straff.`, 3, damp);
   }
   damp.sort((a, b) => a.prio - b.prio);
   const open = gauges.filter(g => !g.ok).length;

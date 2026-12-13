@@ -21,7 +21,9 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 - Histogramme für Federweg und Geschwindigkeit, getrennt nach Druck- und Zugstufe sowie Low- und Highspeed
 - Setup-Hinweise in Klick-Sprache („HSC 1 bis 2 Klicks zu“), siehe [wie sie entstehen](docs/setup-hinweise.md)
 - **Zum Ideal:** Du trägst dein aktuelles Setup ein (Druck, Feder, Tokens, Klicks) und bekommt konkrete Zielwerte („HSC 8 → 10 Klicks“), dazu eine Ist/Soll-Übersicht. Erst der Sag, dann die Dämpfung, siehe [Regeln](docs/setup-hinweise.md#zum-ideal)
-- Läufe mit Setup (Luftdruck, Tokens, Federrate, Klicks) speichern und zwei Läufe gegenüberstellen
+- Läufe mit Setup (Luftdruck, Tokens, Federrate, Klicks) speichern und zwei Läufe gegenüberstellen, mit Bewertung 0 bis 10
+- **Balance** Gabel gegen Heck als Streudiagramm und **Federweg-Nutzung über die Zeit** als Heatmap
+- Kalibrierkurven zur Kontrolle deiner Messpunkte, **Bericht drucken oder als PDF**
 - **Läufe sichern und laden** als Datei, **CSV-Export** des markierten Abschnitts
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen
 
@@ -35,6 +37,7 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 | [Verkabelung](docs/verkabelung.md) | Pins, LED-Zustände, Magnetabstand, Live-Seite |
 | [Kalibrierung](docs/kalibrierung.md) | Winkel in Millimeter Radweg umrechnen |
 | [Dateiformat](docs/dateiformat.md) | Aufbau der `RUN_xxxx.BIN` |
+| [Vergleich mit Profi-Systemen](docs/profi-vergleich.md) | Was BYB, MotionIQ und ShockWiz können und was hier noch fehlt |
 
 **Firmware aufspielen**
 

@@ -200,7 +200,7 @@ function renderIdeal() {
   const box = $('#idealbox');
   if (!stats) return;
   const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = $('#' + id).value.trim();
-  const pl = plan(stats, cfg, setup);
+  const pl = plan(stats, cfg, setup, exs);
   const val = x => String(Math.round(x * 10) / 10).replace('.', ',');
   const item = it => {
     const cls = it.ch === 'front' ? 'F' : 'R';
@@ -258,9 +258,98 @@ function hist(cv, series, kind) {
     g.strokeStyle = s.color; g.lineWidth = s.fill ? 1.5 : 2; if (s.dash) g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]);
   }
 }
+let exs = null, balMode = 'all';
+function drawBalance() {
+  const cv = $('#bal'); if (!cv) return;
+  const { g, w, h } = sizeCanvas(cv);
+  const b = exs?.balance;
+  if (!b) { g.fillStyle = C.mut; g.font = '14px Barlow, sans-serif'; g.textAlign = 'center'; g.fillText('Dafür braucht es Gabel und Dämpfer in derselben Aufnahme.', w / 2, h / 2); $('#balnote').textContent = ''; return; }
+  const pl = 52, pb = 40, pt = 8, pr = 12, pw = w - pl - pr, ph = h - pb - pt;
+  const X = v => pl + v / 100 * pw, Y = v => pt + ph - v / 100 * ph;
+  g.font = '12px Barlow, sans-serif'; g.fillStyle = C.mut; g.strokeStyle = C.line; g.lineWidth = 1;
+  for (let v = 0; v <= 100; v += 25) {
+    g.beginPath(); g.moveTo(pl, Y(v) + .5); g.lineTo(pl + pw, Y(v) + .5); g.stroke();
+    g.beginPath(); g.moveTo(X(v) + .5, pt); g.lineTo(X(v) + .5, pt + ph); g.stroke();
+    g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(v + ' %', pl - 5, Y(v));
+    g.textAlign = 'center'; g.textBaseline = 'top'; g.fillText(v + ' %', X(v), h - pb + 6);
+  }
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText('Federweg Dämpfer', pl + pw / 2, h - 4); g.save(); g.translate(11, pt + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText('Federweg Gabel', 0, 0); g.restore();
+  g.setLineDash([5, 4]); g.strokeStyle = C.mut; g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(100), Y(100)); g.stroke(); g.setLineDash([]);
+  const kind = { all: null, comp: 1, reb: 2 }[balMode];
+  for (const q of b.pts) {
+    if (kind !== null && q[2] !== kind) continue;
+    g.fillStyle = alpha(q[2] === 1 ? C.or : q[2] === 2 ? C.bl : C.mut, 0.35);
+    g.fillRect(X(q[0]) - 1.2, Y(q[1]) - 1.2, 2.4, 2.4);
+  }
+  const L = b[balMode];
+  if (L) {
+    const x0 = 0, x1 = 100, y0 = Math.max(0, Math.min(100, L.a * x0 + L.b)), y1 = Math.max(0, Math.min(100, L.a * x1 + L.b));
+    g.strokeStyle = C.ink; g.lineWidth = 2.5; g.beginPath(); g.moveTo(X(x0), Y(y0)); g.lineTo(X(x1), Y(y1)); g.stroke(); g.lineWidth = 1;
+  }
+  const f = x => x ? x.a.toFixed(2).replace('.', ',') : '–';
+  $('#balnote').textContent = `Steigung der Ausgleichsgeraden: Alles ${f(b.all)} · Druck ${f(b.comp)} · Zug ${f(b.reb)}. Gemeint ist das Verhältnis der Ausschläge vorn zu hinten, ideal nahe 1.`;
+}
+function drawHeat(cv, hm, color) {
+  const { g, w, h } = sizeCanvas(cv);
+  if (!hm) { g.fillStyle = C.mut; g.font = '14px Barlow, sans-serif'; g.fillText('Kein Sensor', 8, 20); return; }
+  const pl = 38, pb = 16, pt = 8, pw = w - pl - 4, ph = h - pb - pt, cw = pw / hm.cols, rh = ph / hm.rows;
+  let mx = 0; for (const v of hm.m) mx = Math.max(mx, v);
+  mx = Math.max(mx, 1e-6);
+  for (let c = 0; c < hm.cols; c++) for (let r = 0; r < hm.rows; r++) {
+    const v = hm.m[c * hm.rows + r]; if (v <= 0) continue;
+    g.fillStyle = alpha(color, Math.min(1, Math.sqrt(v / mx) * 0.95 + 0.04));
+    g.fillRect(pl + c * cw, pt + ph - (r + 1) * rh, cw + .6, rh + .6);
+  }
+  g.font = '11px Barlow, sans-serif'; g.fillStyle = C.mut; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (const p of [0, 50, 100]) g.fillText(p + ' %', pl - 4, pt + ph - p / 100 * ph);
+  g.textBaseline = 'top'; g.textAlign = 'left'; g.fillText(hm.t0.toFixed(0) + ' s', pl, h - pb + 3); g.textAlign = 'right'; g.fillText(hm.t1.toFixed(0) + ' s', pl + pw, h - pb + 3);
+  g.strokeStyle = C.line; g.strokeRect(pl + .5, pt + .5, pw, ph);
+}
+function drawCalCurves() {
+  const cv = $('#calc'); if (!cv) return;
+  const { g, w, h } = sizeCanvas(cv);
+  const pl = 44, pb = 24, pt = 8, pr = 10, pw = w - pl - pr, ph = h - pb - pt;
+  const curves = [];
+  for (const k of ['front', 'rear']) {
+    const cal = cfg[k].cal || (cur?.demo ? DEMO_CAL[k] : null); if (!cal || cal.length < 2) continue;
+    const pts = cal.map(q => [q[0], q[1]]).sort((a, b) => a[1] - b[1]);
+    let off = 0; const u = [pts[0][0]];
+    for (let i = 1; i < pts.length; i++) { let d = pts[i][0] - pts[i - 1][0]; if (d > 180) d -= 360; if (d < -180) d += 360; off += d; u.push(pts[0][0] + off); }
+    const rel = u.map(a => Math.abs(a - u[0]));
+    const mono = u.every((a, i) => i === 0 || Math.sign(a - u[i - 1]) === Math.sign(u[1] - u[0]) && a !== u[i - 1]);
+    curves.push({ k, pts: pts.map((q, i) => [rel[i], q[1]]), mono });
+  }
+  if (!curves.length) { g.fillStyle = C.mut; g.font = '14px Barlow, sans-serif'; g.fillText('Noch keine Kalibrierung eingetragen. Trag oben Punkte ein, dann erscheint hier die Kurve.', 12, 28); return; }
+  const mxA = Math.max(...curves.flatMap(c => c.pts.map(q => q[0])), 1), mxM = Math.max(...curves.flatMap(c => c.pts.map(q => q[1])), 1);
+  const X = a => pl + a / mxA * pw, Y = m => pt + ph - m / mxM * ph;
+  g.font = '12px Barlow, sans-serif'; g.fillStyle = C.mut; g.strokeStyle = C.line; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const m = mxM * i / 4; g.beginPath(); g.moveTo(pl, Y(m) + .5); g.lineTo(pl + pw, Y(m) + .5); g.stroke(); g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(Math.round(m) + ' mm', pl - 5, Y(m)); }
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  for (let i = 0; i <= 4; i++) { const a = mxA * i / 4; g.fillText(Math.round(a) + '°', X(a), h - pb + 6); }
+  const bad = [];
+  for (const c of curves) {
+    const col = c.k === 'front' ? C.bl : C.or;
+    g.strokeStyle = col; g.lineWidth = 2.4; g.beginPath(); c.pts.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))); g.stroke();
+    g.fillStyle = col; for (const q of c.pts) { g.beginPath(); g.arc(X(q[0]), Y(q[1]), 4, 0, 7); g.fill(); }
+    if (!c.mono) bad.push(NAME[c.k]);
+  }
+  $('#calnote').textContent = bad.length ? `Achtung: Die Winkel von ${bad.join(' und ')} laufen nicht gleichmäßig in eine Richtung. Das spricht für einen Tippfehler oder einen Magneten, der nicht mittig sitzt.` : 'Radweg über dem Drehwinkel (ab dem eingefederten Anfangswinkel gezählt). Eine gerade Linie heißt: gleichmäßige Übersetzung. Knicke zeigen die Progression.';
+}
+$('#balmode').addEventListener('click', e => {
+  const m = e.target.dataset.m; if (!m) return; balMode = m;
+  for (const b of $('#balmode').children) b.setAttribute('aria-pressed', String(b.dataset.m === m));
+  drawBalance();
+});
+function renderExtras() { drawBalance(); drawHeat($('#heatR'), exs?.heat.rear, C.or); drawHeat($('#heatF'), exs?.heat.front, C.bl); }
+// Drucken: kurz auf helles Farbschema umstellen
+let printTheme;
+window.addEventListener('beforeprint', () => { printTheme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = 'light'; if (cur) { refresh(); renderExtras(); } drawCalCurves(); });
+window.addEventListener('afterprint', () => { if (printTheme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = printTheme; if (cur) refresh(); });
+$('#print').addEventListener('click', () => window.print());
+
 function renderHist() {
   const ser = f => KEYS.filter(k => stats[k]).map(k => ({ vals: stats[k][f], color: k === 'front' ? C.bl : C.or, fill: true }));
-  hist($('#hT'), ser('travelHist'), 't'); hist($('#hV'), ser('velHist'), 'v');
+  hist($('#hT'), ser('travelHist'), 't'); hist($('#hV'), ser('velHist'), 'v'); renderExtras(); drawCalCurves();
   $('#hsnote').textContent = `Ø Geschwindigkeit in mm/s, Grenze ${cfg.hs} mm/s`;
   let mx = 1;
   for (const k of KEYS) { const s = stats[k]; if (s) mx = Math.max(mx, s.comp.ls, s.comp.hs, s.reb.ls, s.reb.hs); }
@@ -274,6 +363,7 @@ function refresh() {
   readColors();
   if (!cur) { drawTL(); drawOV(); return; }
   stats = analyze(cur, sel, cfg);
+  exs = extras(cur, sel, cfg);
   const dur = cur.t[cur.t.length - 1] - cur.t[0];
   $('#title').textContent = cur.name;
   $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
@@ -293,7 +383,7 @@ $('#sf').addEventListener('submit', e => {
   const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = $('#' + id).value.trim();
   lsSet(LS.setup, setup);
   const now = new Date();
-  const entry = { id: 'r' + now.getTime(), saved: now.getTime(), date: now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), name: cur.name, demo: cur.demo, track: $('#s_track').value.trim(), note: $('#s_note').value.trim(), sel: sel.map(x => +x.toFixed(2)), setup, stats: JSON.parse(JSON.stringify(stats)) };
+  const entry = { id: 'r' + now.getTime(), saved: now.getTime(), date: now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), name: cur.name, demo: cur.demo, track: $('#s_track').value.trim(), note: $('#s_note').value.trim(), rate: $('#s_rate').value === '' ? null : Math.min(10, Math.max(0, Math.round(+$('#s_rate').value) || 0)), sel: sel.map(x => +x.toFixed(2)), setup, stats: JSON.parse(JSON.stringify(stats)) };
   history = history.filter(h => h.id !== entry.id).concat(entry);
   lsSet(LS.runs, history);
   $('#saved').textContent = 'Gespeichert';
@@ -305,7 +395,7 @@ function renderHistory() {
   picks = picks.filter(id => list.some(h => h.id === id));
   $('#hist').innerHTML = list.length ? list.map(h => {
     const r = h.stats.rear, f = h.stats.front, bt = r ? Number(r.bottoms) || 0 : 0;
-    return `<div class="hr"><input type="checkbox" data-id="${esc(h.id)}" ${picks.includes(h.id) ? 'checked' : ''} aria-label="Zum Vergleich wählen"><div><div class="n">${esc(h.track || h.name)}${h.demo ? ' <span class="mut small">· Demo</span>' : ''}</div><div class="mut small">${esc(h.date)} · ${esc(h.name)}${f ? ` · Gabel max ${P(f.maxP)}` : ''}${r ? ` · Dämpfer max ${P(r.maxP)}, ${bt}× Durchschlag` : ''}${h.note ? ' · ' + esc(h.note) : ''}</div></div><button class="ghost" data-del="${esc(h.id)}">Löschen</button></div>`;
+    return `<div class="hr"><input type="checkbox" data-id="${esc(h.id)}" ${picks.includes(h.id) ? 'checked' : ''} aria-label="Zum Vergleich wählen"><div><div class="n">${esc(h.track || h.name)}${h.demo ? ' <span class="mut small">· Demo</span>' : ''}</div><div class="mut small">${esc(h.date)} · ${esc(h.name)}${f ? ` · Gabel max ${P(f.maxP)}` : ''}${r ? ` · Dämpfer max ${P(r.maxP)}, ${bt}× Durchschlag` : ''}${h.rate != null ? ' · Bewertung ' + Number(h.rate) + '/10' : ''}${h.note ? ' · ' + esc(h.note) : ''}</div></div><button class="ghost" data-del="${esc(h.id)}">Löschen</button></div>`;
   }).join('') : '<p class="mut">Noch keine Läufe gespeichert. Lauf laden, Abschnitt wählen, Setup eintragen und speichern.</p>';
   renderCompare();
 }
@@ -342,7 +432,7 @@ function renderCompare() {
   const diffs = Object.keys(lab).filter(id => (A.setup[id] || '') !== (B.setup[id] || '')).map(id => `<li>${lab[id]}: ${esc(A.setup[id] || '–')} → <b>${esc(B.setup[id] || '–')}</b></li>`).join('');
   box.innerHTML = `<div id="cmpch">${keys.map(k => `<button data-k="${k}" aria-pressed="${k === cmpKey}">${NAME[k]}</button>`).join('')}</div>
     <div class="cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px">
-      <div class="hc"><h3>Kennzahlen</h3><div class="mut small">A: ${esc(A.track || A.name)}, ${esc(A.date)} · B: ${esc(B.track || B.name)}, ${esc(B.date)}</div>
+      <div class="hc"><h3>Kennzahlen</h3><div class="mut small">A: ${esc(A.track || A.name)}, ${esc(A.date)}${A.rate != null ? ', Bewertung ' + Number(A.rate) + '/10' : ''} · B: ${esc(B.track || B.name)}, ${esc(B.date)}${B.rate != null ? ', Bewertung ' + Number(B.rate) + '/10' : ''}</div>
         <div class="scroll"><table><thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead><tbody>${rows}</tbody></table></div>
         <h3 style="margin-top:14px">Setup-Änderungen</h3>${diffs ? `<ul style="margin:6px 0 0;padding-left:20px">${diffs}</ul>` : '<p class="mut">Keine Änderungen eingetragen.</p>'}</div>
       <div class="hc"><h3>Federweg</h3><div class="mut small">A gestrichelt, B gefüllt</div><canvas id="cT"></canvas><h3 style="margin-top:10px">Geschwindigkeit</h3><canvas id="cV"></canvas></div>
@@ -383,7 +473,7 @@ const cEntry = e => {
   if (rear) st.rear = rear; if (front) st.front = front;
   if (!rear && !front) return null;
   const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = txt(e.setup?.[id], 40);
-  return { id: e.id, saved: fin(e.saved), date: txt(e.date, 40), name: txt(e.name, 120), demo: !!e.demo, track: txt(e.track), note: txt(e.note, 400), sel: nums(e.sel, 2), setup, stats: st };
+  return { id: e.id, saved: fin(e.saved), date: txt(e.date, 40), name: txt(e.name, 120), demo: !!e.demo, track: txt(e.track), note: txt(e.note, 400), rate: isFinite(+e.rate) && e.rate !== null && e.rate !== '' ? Math.min(10, Math.max(0, Math.round(+e.rate))) : null, sel: nums(e.sel, 2), setup, stats: st };
 };
 const cCal = c => { const p = Array.isArray(c) ? c.slice(0, 60).map(q => [fin(q?.[0], NaN), fin(q?.[1], NaN)]).filter(q => isFinite(q[0]) && isFinite(q[1])) : []; return p.length >= 2 ? p : null; };
 const cSide = (o, d, extra) => ({ hub: Math.max(1, fin(o?.hub, d.hub)), sag: [fin(o?.sag?.[0], d.sag[0]), fin(o?.sag?.[1], d.sag[1])], cal: cCal(o?.cal), ...extra });
