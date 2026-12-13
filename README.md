@@ -8,10 +8,10 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 
 ## So läuft eine Messung
 
-1. Bike hinstellen, Logger einschalten, Fahrer steht ruhig auf dem Bike (daraus wird der Sag berechnet).
-2. Taster kurz drücken: Aufnahme startet (LED an, WLAN aus).
-3. Abfahrt fahren. Kurz drücken setzt einen Pin (z. B. am Start und im Ziel), 2 Sekunden halten beendet die Aufnahme.
-4. SD-Karte in den Rechner (oder das Handy) stecken und die Datei `RUN_xxxx.BIN` auf der Webseite öffnen.
+1. Logger einschalten, mit dem Handy ins WLAN **Fahrwerk-Logger** und <http://192.168.4.1> öffnen. Optional eine GPS-App (Strava, Komoot) mitlaufen lassen.
+2. Ruhig mit Fahrgewicht aufs Bike stellen (daraus wird der Sag berechnet) und auf der Seite **Aufnahme starten**. Alternativ kurz auf den Taster am Logger drücken.
+3. Abfahrt fahren. Pins für Start und Ziel setzt du auf der Seite oder per kurzem Tastendruck. Beendet wird auf der Seite oder mit 2 Sekunden Halten.
+4. Die Datei `RUN_xxxx.BIN` auf der Logger-Seite herunterladen und in der Auswertung öffnen. Die GPX der Handy-App mit „GPS vom Handy (GPX) zuordnen“ dazuladen.
 5. Abfahrt im Verlauf markieren, Hinweise lesen, **eine** Einstellung ändern, nochmal fahren und die Läufe vergleichen.
 
 ## Was die Webseite kann
@@ -26,7 +26,7 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 - Kalibrierkurven zur Kontrolle deiner Messpunkte, **Bericht drucken oder als PDF**
 - **Hübe** zählen und auswerten (Hublänge, Geschwindigkeit je Hub, Mindesthub-Filter) und **Erkennungen** für Pack-down, Pogo und Wippen
 - **Bike-Profile** für mehrere Räder, Stichwörter und Filter für gespeicherte Läufe
-- **Fahrt** (mit optionalen Sensoren): Tempo, Strecke, Bremsphasen, Beschleunigung, Vibration, GPS-Karte, GPX-Export und Pins zum Markieren von Start und Ziel
+- **Fahrt** (mit optionalen Sensoren oder der GPX-Datei einer Handy-App): Tempo, Strecke, Bremsphasen, Beschleunigung, Vibration, GPS-Karte, GPX-Export und Pins zum Markieren von Start und Ziel
 - **Läufe sichern und laden** als Datei, **CSV-Export** des markierten Abschnitts
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen
 

@@ -18,13 +18,18 @@
     während der Aufnahme kurz    -> Markierung (Pin) setzen, z. B. Start und Ende einer Abfahrt
     während der Aufnahme 2 s halten -> Aufnahme beenden
 
+  Handy: WLAN "Fahrwerk-Logger" verbinden, http://192.168.4.1 öffnen. Dort Aufnahme starten, Pins setzen,
+  beenden und Dateien herunterladen. Beim Start über die Seite schickt das Handy die Uhrzeit mit,
+  damit sich eine GPX-Datei einer Handy-App (Strava, Komoot …) später zeitlich zuordnen lässt.
+
   LED:
-    aus             = bereit, WLAN an (Live-Seite unter http://192.168.4.1)
+    aus             = bereit (Seite unter http://192.168.4.1)
     an              = Aufnahme läuft (kurz aus = Pin gesetzt)
     schnell blinken = Fehler (kein Magnet am Hinterbau-Sensor, keine SD-Karte)
 
   Dateiformat /RUN_xxxx.BIN, Version 2 (little endian):
-    Kopf 16 Byte: "SUSP" | uint16 version=2 | uint16 rate_hz | uint8 kanalmaske | 7 Byte reserviert
+    Kopf 16 Byte: "SUSP" | uint16 version=2 | uint16 rate_hz | uint8 kanalmaske | uint32 start_unix_s | uint16 start_ms | 1 Byte reserviert
+      Startzeit = 0, wenn die Aufnahme am Taster gestartet wurde (der ESP32 kennt keine Uhrzeit).
       Kanalmaske: Bit0 hinten, Bit1 vorne, Bit2 Beschleunigung, Bit3 GPS, Bit4 Radsensor-Eingang
     Danach Datensätze zu je 16 Byte:
       Messwert: uint32 t_us | uint16 hinten_raw | uint16 vorne_raw | int16 ax | int16 ay | int16 az | uint16 radimpulse
@@ -114,6 +119,9 @@ static TaskHandle_t samplerTask = nullptr, writerTask = nullptr;
 static WebServer server(80);
 static bool wifiOn = false;
 static char currentFile[20] = "";
+static uint32_t startEpochS = 0;      // Uhrzeit vom Handy beim Start (Unix-Sekunden), 0 = unbekannt
+static uint16_t startEpochMs = 0;
+static uint32_t recStartMs = 0;
 
 // ---------- Raddrehzahl ----------
 static volatile uint32_t wheelPulses = 0;
@@ -422,54 +430,85 @@ static bool openNewLogFile() {
   memcpy(&hdr[4], &version, 2);
   memcpy(&hdr[6], &rate, 2);
   hdr[8] = (hasRear ? 0x01 : 0) | (hasFront ? 0x02 : 0) | (hasIMU ? 0x04 : 0) | (hasGPS ? 0x08 : 0) | 0x10;
+  memcpy(&hdr[9], &startEpochS, 4);   // Startzeit für den Abgleich mit Handy-GPS (GPX)
+  memcpy(&hdr[13], &startEpochMs, 2);
   logFile.write(hdr, sizeof(hdr));
   return true;
 }
 
-// ---------- WLAN / Live-Seite ----------
+// ---------- WLAN / Webseite ----------
 static const char LIVE_HTML[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="de"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Fahrwerk Live</title>
-<style>body{font-family:system-ui,sans-serif;margin:16px;background:#0a0e12;color:#e8edf2}
-.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
-.k{background:#111820;border:1px solid #1f2833;border-radius:14px;padding:16px}
-.v{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums}.s{color:#8794a3;font-size:14px}
-.o{color:#ff6a2c}.b{color:#35c7e2}
-button{font-size:18px;padding:12px 18px;border-radius:12px;border:0;background:#ff6a2c;color:#1a0b03;font-weight:600;margin-top:10px}</style></head><body>
+<title>Fahrwerk-Logger</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;background:#0a0e12;color:#e8edf2}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 14px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.k{background:#111820;border:1px solid #1f2833;border-radius:14px;padding:14px}
+.v{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}.s{color:#8794a3;font-size:14px}
+.o{color:#ff6a2c}.b{color:#35c7e2}.ok{color:#4fd08a}.bad{color:#ffb54a}
+.rec{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+#state{font-size:20px;font-weight:700}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{font:600 20px system-ui,sans-serif;min-height:64px;border-radius:14px;border:0;background:#ff6a2c;color:#1a0b03}
+button.g2{background:#17202a;color:#e8edf2;border:1px solid #1f2833}
+button:disabled{opacity:.35}
+#big{grid-column:1/-1;min-height:84px;font-size:24px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:8px 4px;border-bottom:1px solid #1f2833}
+td:last-child{text-align:right;white-space:nowrap}a{color:#35c7e2}
+.del{background:none;border:0;color:#8794a3;font-size:14px;min-height:0;padding:4px 8px}
+h2{font-size:18px;margin:18px 0 8px}</style></head><body><main>
+<h1>Fahrwerk-Logger</h1>
+<div class="k rec"><div id="state">–</div><div class="s" id="sub"></div>
+<div class="btns"><button id="big" onclick="big()">Aufnahme starten</button><button class="g2" id="pin" onclick="act('pin')" disabled>Pin setzen</button><button class="g2" onclick="z()">Winkel nullen</button></div></div>
 <div class="g">
-<div class="k"><div class="s">Hinten, Winkel</div><div class="v o" id="r">–</div><div class="s" id="rs"></div></div>
-<div class="k"><div class="s">Vorne, Winkel</div><div class="v b" id="f">–</div><div class="s" id="fs"></div></div>
-<div class="k"><div class="s">Relativ zur Nullung (Sag, Kalibrierung)</div><div class="v" id="d">–</div><button onclick="z()">Nullen</button></div>
+<div class="k"><div class="s">Hinten</div><div class="v o" id="r">–</div><div class="s" id="rs"></div></div>
+<div class="k"><div class="s">Vorne</div><div class="v b" id="f">–</div><div class="s" id="fs"></div></div>
+<div class="k"><div class="s">Relativ zur Nullung</div><div class="v" id="d">–</div><div class="s">für Sag und Kalibrierung</div></div>
 <div class="k"><div class="s">Beschleunigung</div><div class="v" id="a">–</div><div class="s" id="as"></div></div>
-<div class="k"><div class="s">GPS</div><div class="v" id="g">–</div><div class="s" id="gs"></div></div>
-<div class="k"><div class="s">Radsensor</div><div class="v" id="w">–</div><div class="s">Impulse seit dem Einschalten. Rad drehen zum Testen.</div></div>
+<div class="k"><div class="s">GPS-Modul</div><div class="v" id="g">–</div><div class="s" id="gs"></div></div>
 </div>
-<p class="s" id="info"></p>
-<script>
-let zr=null,zf=null,lr=null,lf=null;
-function z(){zr=lr;zf=lf}
+<h2>Aufnahmen auf der SD-Karte</h2><div class="s" id="sd"></div><table id="files"></table>
+<p class="s">Tipp für GPS vom Handy: Starte die Aufnahme hier auf dieser Seite. Dann merkt sich der Logger die Uhrzeit, und die GPX-Datei deiner Handy-App lässt sich in der Auswertung genau zuordnen.</p>
+</main><script>
+let zr=null,zf=null,lr=null,lf=null,rec=false;
 const $=i=>document.getElementById(i);
+function z(){zr=lr;zf=lf}
 function fmt(x){return x==null?'–':x.toFixed(2)+'°'}
-async function t(){try{const j=await (await fetch('/live')).json();
-lr=j.rear;lf=j.front;
-$('r').textContent=fmt(lr);$('f').textContent=fmt(lf);
-$('rs').textContent=j.rearStatus;$('fs').textContent=j.frontStatus;
-let d=[];if(zr!=null&&lr!=null)d.push('H '+(lr-zr).toFixed(2)+'°');
-if(zf!=null&&lf!=null)d.push('V '+(lf-zf).toFixed(2)+'°');
-$('d').textContent=d.length?d.join('  '):'–';
-if(j.imu){const m=Math.hypot(j.ax,j.ay,j.az);$('a').textContent=m.toFixed(2)+' g';$('as').textContent='x '+j.ax.toFixed(2)+'  y '+j.ay.toFixed(2)+'  z '+j.az.toFixed(2)+'. Im Stand etwa 1 g.'}else{$('a').textContent='–';$('as').textContent='nicht angeschlossen'}
-if(j.gps){$('g').textContent=j.fix?(j.kmh.toFixed(1)+' km/h'):'kein Fix';$('gs').textContent=j.sats+' Satelliten'+(j.fix?'':'. Unter freiem Himmel warten.')}else{$('g').textContent='–';$('gs').textContent='nicht angeschlossen'}
-$('w').textContent=j.wheel;
-$('info').textContent='SD-Karte: '+j.sd+'. Aufnahme mit dem Taster starten. Während der Aufnahme: kurz drücken = Pin, 2 s halten = Ende.';
-}catch(e){}setTimeout(t,150)}t();
+function mmss(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+async function act(a){try{const r=await fetch('/'+a+(a=='start'?'?ms='+Date.now():''),{method:'POST'});if(!r.ok)alert(await r.text());}catch(e){}t(true);if(a=='stop')files()}
+function big(){if(rec){if(confirm('Aufnahme beenden?'))act('stop')}else act('start')}
+async function files(){try{const j=await (await fetch('/files')).json();
+$('sd').textContent=j.sd?('Frei: '+(j.free/1e9).toFixed(1)+' GB'):'Keine SD-Karte';
+$('files').innerHTML=j.files.sort((a,b)=>b.n<a.n?-1:1).map(f=>'<tr><td><a href="/dl?f='+encodeURIComponent(f.n)+'" download>'+f.n.slice(1)+'</a></td><td>'+(f.s/1e6).toFixed(1)+' MB <button class="del" onclick="del(\''+f.n+'\')">Löschen</button></td></tr>').join('')||'<tr><td class="s">Noch keine Aufnahmen</td></tr>';}catch(e){}}
+async function del(n){if(!confirm(n.slice(1)+' löschen?'))return;await fetch('/del?f='+encodeURIComponent(n),{method:'POST'});files()}
+async function t(once){try{const j=await (await fetch('/live')).json();
+rec=j.rec;lr=j.rear;lf=j.front;
+$('state').innerHTML=j.rec?'<span class="o">● Aufnahme läuft</span> '+mmss(j.dur):(j.sdok?'<span class="ok">Bereit</span>':'<span class="bad">Keine SD-Karte</span>');
+$('sub').textContent=j.rec?(j.file.slice(1)+' · '+j.pins+' Pins · verlorene Messwerte: '+j.dropped):'Am Logger: Taster kurz = Start / Pin, 2 s halten = Ende';
+$('big').textContent=j.rec?'Aufnahme beenden':'Aufnahme starten';$('big').disabled=!j.sdok;$('pin').disabled=!j.rec;
+$('r').textContent=fmt(lr);$('f').textContent=fmt(lf);$('rs').textContent=j.rearStatus;$('fs').textContent=j.frontStatus;
+let d=[];if(zr!=null&&lr!=null)d.push('H '+(lr-zr).toFixed(2)+'°');if(zf!=null&&lf!=null)d.push('V '+(lf-zf).toFixed(2)+'°');$('d').textContent=d.length?d.join('  '):'–';
+if(j.imu){$('a').textContent=Math.hypot(j.ax,j.ay,j.az).toFixed(2)+' g';$('as').textContent='Im Stand etwa 1 g'}else{$('a').textContent='–';$('as').textContent='nicht angeschlossen'}
+if(j.gps){$('g').textContent=j.fix?(j.kmh.toFixed(1)+' km/h'):'kein Fix';$('gs').textContent=j.sats+' Satelliten'}else{$('g').textContent='–';$('gs').textContent='nicht angeschlossen, GPS geht auch per Handy-App'}
+}catch(e){}if(!once)setTimeout(t,rec?500:150)}
+t();files();
 </script></body></html>)HTML";
+
+static uint16_t pinCount = 0;
 
 static void handleLive() {
   uint16_t r = liveRear, f = liveFront;
   GpsFix g;
   portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
   String j = "{";
-  j += "\"rear\":";  j += (r == 0xFFFF) ? "null" : String(r * 360.0f / 4096.0f, 3);
+  j += "\"rec\":"; j += recording ? "true" : "false";
+  j += ",\"dur\":"; j += recording ? String((millis() - recStartMs) / 1000.0f, 1) : "0";
+  j += ",\"file\":\""; j += currentFile; j += "\"";
+  j += ",\"pins\":"; j += String(pinCount);
+  j += ",\"dropped\":"; j += String((unsigned)droppedSamples);
+  j += ",\"sdok\":"; j += hasSD ? "true" : "false";
+  j += ",\"rear\":";  j += (r == 0xFFFF) ? "null" : String(r * 360.0f / 4096.0f, 3);
   j += ",\"front\":"; j += (f == 0xFFFF) ? "null" : String(f * 360.0f / 4096.0f, 3);
   j += ",\"rearStatus\":\"";  j += hasRear  ? magnetStatusText(rearStatus)  : "nicht angeschlossen"; j += "\"";
   j += ",\"frontStatus\":\""; j += hasFront ? magnetStatusText(frontStatus) : "nicht angeschlossen"; j += "\"";
@@ -481,38 +520,102 @@ static void handleLive() {
   j += ",\"fix\":"; j += g.fix ? "true" : "false";
   j += ",\"sats\":"; j += String(g.sats);
   j += ",\"kmh\":"; j += String(g.speedCms * 0.036f, 1);
-  j += ",\"wheel\":"; j += String((unsigned long)wheelPulses);
-  j += ",\"sd\":\""; j += hasSD ? "OK" : "FEHLT"; j += "\"}";
+  j += "}";
   server.send(200, "application/json", j);
+}
+
+// nur Dateinamen wie /RUN_0001.BIN zulassen
+static bool validName(const String& n) {
+  if (n.length() != 13 || !n.startsWith("/RUN_") || !n.endsWith(".BIN")) return false;
+  for (int i = 5; i < 9; i++) if (!isDigit(n[i])) return false;
+  return true;
+}
+
+static void handleFiles() {
+  String j = "{\"sd\":"; j += hasSD ? "true" : "false";
+  j += ",\"free\":"; j += hasSD ? String((double)(SD.totalBytes() - SD.usedBytes()), 0) : "0";
+  j += ",\"files\":[";
+  if (hasSD) {
+    File root = SD.open("/");
+    bool first = true;
+    for (File e = root.openNextFile(); e; e = root.openNextFile()) {
+      String n = String("/") + String(e.name()).substring(String(e.name()).lastIndexOf('/') + 1);
+      if (!e.isDirectory() && validName(n)) {
+        if (!first) j += ",";
+        first = false;
+        j += "{\"n\":\""; j += n; j += "\",\"s\":"; j += String((unsigned long)e.size()); j += "}";
+      }
+      e.close();
+    }
+    root.close();
+  }
+  j += "]}";
+  server.send(200, "application/json", j);
+}
+
+static void startRecording();
+static void stopRecording();
+
+static void handleDownload() {
+  String n = server.arg("f");
+  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (!hasSD || !validName(n) || !SD.exists(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
+  File f = SD.open(n, FILE_READ);
+  server.sendHeader("Content-Disposition", String("attachment; filename=\"") + n.substring(1) + "\"");
+  server.streamFile(f, "application/octet-stream");
+  f.close();
+}
+
+static void handleDelete() {
+  String n = server.arg("f");
+  if (recording && n == String(currentFile)) { server.send(409, "text/plain", "Läuft gerade"); return; }
+  if (!hasSD || !validName(n) || !SD.remove(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
+  server.send(200, "text/plain", "ok");
+}
+
+static void handleStart() {
+  if (recording) { server.send(200, "text/plain", "läuft schon"); return; }
+  if (!hasSD) { server.send(503, "text/plain", "Keine SD-Karte"); return; }
+  String ms = server.arg("ms");
+  if (ms.length() >= 10) {
+    uint64_t v = strtoull(ms.c_str(), nullptr, 10);
+    startEpochS = (uint32_t)(v / 1000ULL);
+    startEpochMs = (uint16_t)(v % 1000ULL);
+  }
+  startRecording();
+  server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : "Datei konnte nicht angelegt werden");
 }
 
 static void wifiStart() {
   WiFi.mode(WIFI_AP);
   WiFi.softAP(AP_SSID, AP_PASS);
-  static bool routesSet = false;
-  if (!routesSet) {
-    server.on("/", []() { server.send_P(200, "text/html", LIVE_HTML); });
-    server.on("/live", handleLive);
-    routesSet = true;
-  }
+  WiFi.setSleep(false);
+  server.on("/", []() { server.send_P(200, "text/html", LIVE_HTML); });
+  server.on("/live", handleLive);
+  server.on("/files", handleFiles);
+  server.on("/dl", handleDownload);
+  server.on("/del", HTTP_POST, handleDelete);
+  server.on("/start", HTTP_POST, handleStart);
+  server.on("/stop", HTTP_POST, []() { stopRecording(); server.send(200, "text/plain", "ok"); });
+  server.on("/pin", HTTP_POST, []() {
+    if (recording) { pinRequests = pinRequests + 1; pinFlashUntil = millis() + 200; pinCount++; }
+    server.send(200, "text/plain", "ok");
+  });
   server.begin();
   wifiOn = true;
   Serial.printf("WLAN \"%s\" aktiv, http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 }
 
-static void wifiStop() {
-  server.stop();
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_OFF);
-  wifiOn = false;
-}
-
 // ---------- Aufnahme steuern ----------
+// Das WLAN bleibt an: Der Messtakt läuft auf Kern 1 mit hoher Priorität, WLAN und SD auf Kern 0.
 static void startRecording() {
+  if (recording) return;
   if (!hasSD) { Serial.println("Keine SD-Karte, Aufnahme nicht möglich"); return; }
   if (!openNewLogFile()) { Serial.println("Datei konnte nicht angelegt werden"); return; }
-  wifiStop();                                         // WLAN aus: weniger Jitter, weniger Strom
+  startEpochS = 0; startEpochMs = 0;                  // gilt nur für diese eine Aufnahme
   droppedSamples = 0;
+  pinCount = 0;
+  recStartMs = millis();
   recording = true;
   Serial.printf("Aufnahme läuft: %s (Beschleunigung %s, GPS %s)\n", currentFile, hasIMU ? "ja" : "nein", hasGPS ? "ja" : "nein");
 }
@@ -522,7 +625,6 @@ static void stopRecording() {
   stopRequested = true;
   while (recording) delay(5);                         // Sampler hat Endmarke gesendet
   while (fileOpen) delay(5);                          // Writer hat Datei geschlossen
-  wifiStart();
 }
 
 // ---------- Setup / Loop ----------
@@ -588,7 +690,7 @@ void loop() {
     if (stable == LOW) { pressedAt = now; holdHandled = false; }
     else if (!holdHandled) {                          // losgelassen, kurzer Druck
       if (!recording) startRecording();
-      else { pinRequests = pinRequests + 1; pinFlashUntil = now + 200; Serial.println("Pin gesetzt"); }
+      else { pinRequests = pinRequests + 1; pinFlashUntil = now + 200; pinCount++; Serial.println("Pin gesetzt"); }
     }
   }
   if (stable == LOW && !holdHandled && recording && now - pressedAt >= 2000) {

@@ -36,7 +36,8 @@ function parseBin(buf) {
   }
   let gaps = 0;
   for (let i = 1; i < n; i++) if (t[i] - t[i - 1] > 2.5 / rate) gaps++;
-  return { rate, mask, ver, t, raw: { rear, front }, gaps, imu, wheel: wheel && wheel[n - 1] > 0 ? wheel : null, gps, pins };
+  const es = ver >= 2 ? dv.getUint32(9, true) : 0, startEpoch = es ? es * 1000 + dv.getUint16(13, true) : null;
+  return { rate, mask, ver, t, raw: { rear, front }, gaps, imu, wheel: wheel && wheel[n - 1] > 0 ? wheel : null, gps, pins, startEpoch };
 }
 
 // Rohwerte -> Winkel in Grad, über 0/360 hinweg entwickelt, Lücken interpoliert
@@ -201,7 +202,7 @@ function processRun(parsed, cfg, name, extra = {}) {
 // ===== Fahrt: Geschwindigkeit, Bremsen, Beschleunigung, GPS =====
 // Geschwindigkeit als Reihe mit 50 Hz. Quelle: Radsensor, sonst GPS.
 function rideChannels(p, cfg) {
-  const out = { pins: p.pins || [], gps: p.gps || [], src: null, imu: p.imu || null, sp: null };
+  const out = { pins: p.pins || [], gps: p.gps || [], src: null, imu: p.imu || null, sp: null, startEpoch: p.startEpoch || null, gpsSrc: p.gpsSrc || 'GPS-Modul' };
   const T0 = p.t[0], T1 = p.t[p.t.length - 1], dt = 0.02, m = Math.max(2, Math.floor((T1 - T0) / dt) + 1);
   const st = new Float64Array(m), sv = new Float32Array(m);
   for (let j = 0; j < m; j++) st[j] = T0 + j * dt;
@@ -225,7 +226,7 @@ function rideChannels(p, cfg) {
       const a = out.gps[q], b = out.gps[Math.min(q + 1, out.gps.length - 1)];
       sv[j] = b.t > a.t && st[j] >= a.t ? a.v + (b.v - a.v) * Math.min(1, (st[j] - a.t) / (b.t - a.t)) : a.v;
     }
-    out.src = 'GPS';
+    out.src = out.gpsSrc;
   }
   if (out.src) {
     // leicht glätten (0,2 s), damit Bremsen nicht auf Messrauschen reagiert
@@ -234,6 +235,27 @@ function rideChannels(p, cfg) {
     out.sp = { t: st, v: sm };
   }
   return out;
+}
+// GPX einer Handy-App den Aufnahmezeiten zuordnen. startEpoch: Uhrzeit des Aufnahmestarts (ms) oder null.
+function gpxToTrack(text, startEpoch, T1) {
+  const pts = [];
+  const re = /<trkpt\b[^>]*?lat="([-\d.]+)"[^>]*?lon="([-\d.]+)"[^>]*>([\s\S]*?)<\/trkpt>|<trkpt\b[^>]*?lon="([-\d.]+)"[^>]*?lat="([-\d.]+)"[^>]*>([\s\S]*?)<\/trkpt>/g;
+  let m;
+  while ((m = re.exec(text)) && pts.length < 200000) {
+    const lat = +(m[1] ?? m[5]), lon = +(m[2] ?? m[4]), body = m[3] ?? m[6], tm = /<time>([^<]+)<\/time>/.exec(body);
+    const ms = tm ? Date.parse(tm[1]) : NaN;
+    if (isFinite(lat) && isFinite(lon) && isFinite(ms) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) pts.push({ ms, lat, lon });
+  }
+  if (pts.length < 2) throw new Error('Keine Punkte mit Zeitangabe in der GPX-Datei');
+  pts.sort((a, b) => a.ms - b.ms);
+  let aligned = !!startEpoch, base = startEpoch || pts[0].ms;
+  let out = pts.map(q => ({ t: (q.ms - base) / 1000, lat: q.lat, lon: q.lon, v: 0, sats: 0 })).filter(q => q.t >= -5 && q.t <= T1 + 5);
+  if (aligned && out.length < 2) throw new Error('Die GPX-Datei passt zeitlich nicht zu dieser Aufnahme');
+  for (let j = 0; j < out.length; j++) {
+    const a = out[Math.max(0, j - 1)], b = out[Math.min(out.length - 1, j + 1)];
+    out[j].v = b.t > a.t ? haversine(a, b) / (b.t - a.t) : 0;
+  }
+  return { gps: out, aligned };
 }
 function haversine(a, b) { const R = 6371000, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
 function rideStats(run, sel) {

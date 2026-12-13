@@ -10,7 +10,9 @@ Der Logger legt auf der SD-Karte Dateien `RUN_0001.BIN`, `RUN_0002.BIN` usw. an 
 | 4 | uint16 | Version (aktuell 2) |
 | 6 | uint16 | Abtastrate in Hz (1000) |
 | 8 | uint8 | Kanalmaske: Bit 0 hinten, Bit 1 vorne, Bit 2 Beschleunigung, Bit 3 GPS, Bit 4 Radsensor-Eingang |
-| 9 | 7 Byte | reserviert |
+| 9 | uint32 | Startzeit in Unix-Sekunden (0 = unbekannt). Wird gesetzt, wenn die Aufnahme über die Logger-Seite am Handy gestartet wurde |
+| 13 | uint16 | Millisekunden der Startzeit |
+| 15 | 1 Byte | reserviert |
 
 ## Version 2: Datensätze zu 16 Byte
 

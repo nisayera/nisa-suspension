@@ -96,7 +96,16 @@ LED-Zustände:
 Der Magnet sitzt auf der drehenden Seite (z. B. Wippe), der Sensor fest am Rahmen genau darüber, mit **0,5 bis 3 mm Luftspalt**.
 Die Live-Seite zeigt den Magnetstatus: „kein Magnet“, „zu schwach (zu weit weg)“ oder „zu stark (zu nah)“. Erst bei „OK“ aufnehmen.
 
-## Live-Seite am Parkplatz
+## Bedienung übers Handy
 
-Im Leerlauf spannt der ESP32 ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern).
-Unter <http://192.168.4.1> siehst du den Winkel beider Sensoren live und kannst nullen. Dazu zeigt die Seite Beschleunigung, GPS-Fix mit Satelliten und die Radimpulse, damit du jeden Sensor vor der Fahrt prüfen kannst. Das brauchst du zum Kalibrieren und zum Prüfen des Magnetabstands.
+Der ESP32 spannt ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern). Unter <http://192.168.4.1> kannst du:
+
+- die Aufnahme **starten, Pins setzen und beenden**
+- den Winkel beider Sensoren live sehen und nullen (für Kalibrierung und Sag) und den Magnetabstand prüfen
+- die Aufnahmen auf der SD-Karte **herunterladen oder löschen**, ohne die Karte herauszunehmen
+
+Das WLAN bleibt während der Aufnahme an. Der Messtakt läuft auf dem zweiten Prozessorkern mit hoher Priorität und wird davon nicht gebremst. Ob trotzdem Messwerte fehlen, zeigt die Seite während der Aufnahme als „verlorene Messwerte“.
+
+## GPS vom Handy
+
+Ein GPS-Modul ist nicht nötig. Nimm die Fahrt parallel mit einer Handy-App auf, die GPX exportieren kann (Strava, Komoot oder eine GPS-Logger-App). Starte die Aufnahme dabei **über die Logger-Seite am Handy**: Dann schickt das Handy die Uhrzeit mit, und die Auswertung kann die GPX-Datei sekundengenau zuordnen („GPS vom Handy (GPX) zuordnen“ im Verlauf). Wurde am Taster gestartet, legt die Auswertung den Anfang der GPX auf den Anfang der Aufnahme. Das ist dann nur ungefähr richtig.

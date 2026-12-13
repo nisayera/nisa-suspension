@@ -440,6 +440,20 @@ $('#dets').addEventListener('click', e => {
   $('#verlauf').scrollIntoView({ behavior: 'smooth' });
 });
 
+$('#gpxin').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !cur) return;
+  try {
+    if (f.size > 50e6) throw new Error('Datei zu groß');
+    const T1 = cur.t[cur.t.length - 1];
+    const { gps, aligned } = gpxToTrack(await f.text(), cur.parsed.startEpoch, T1);
+    cur.parsed.gps = gps; cur.parsed.gpsSrc = 'Handy-GPS';
+    const name = cur.name; runs = runs.map(x => x.name === name ? rebuild(x) : x); cur = runs.find(x => x.name === name);
+    refresh();
+    say(aligned ? `${gps.length} GPS-Punkte über die Uhrzeit zugeordnet.` : `${gps.length} GPS-Punkte zugeordnet, aber ohne Uhrzeit vom Logger: Anfang der GPX = Anfang der Aufnahme. Für genaue Zuordnung die Aufnahme über die Logger-Seite am Handy starten.`);
+    $('#fahrt').scrollIntoView({ behavior: 'smooth' });
+  } catch (err) { say('GPX zuordnen fehlgeschlagen: ' + err.message); }
+});
 // ---------- Fahrt ----------
 let rideS = null;
 const kmh = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
@@ -499,11 +513,11 @@ function drawMap() {
 }
 $('#gpx').addEventListener('click', () => {
   const pts = cur?.ride?.gps || []; if (pts.length < 2) return;
-  const start = Date.now() - (pts[pts.length - 1].t - pts[0].t) * 1000;
+  const se = cur.ride.startEpoch, start = se ? se + pts[0].t * 1000 : Date.now() - (pts[pts.length - 1].t - pts[0].t) * 1000;
   const xe = s => String(s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
   const trk = pts.map(q => `<trkpt lat="${q.lat.toFixed(7)}" lon="${q.lon.toFixed(7)}"><time>${new Date(start + (q.t - pts[0].t) * 1000).toISOString()}</time></trkpt>`).join('\n');
   download(`${cur.name.replace(/\.[^.]*$/, '').replace(/[^\w.-]+/g, '_')}.gpx`, `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="nisa-suspension" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xe(cur.name)}</name><trkseg>\n${trk}\n</trkseg></trk></gpx>\n`, 'application/gpx+xml');
-  say('GPX gespeichert. Die Uhrzeiten sind relativ, der Logger kennt das Datum nicht.');
+  say(se ? 'GPX gespeichert.' : 'GPX gespeichert. Die Uhrzeiten sind geschätzt, weil die Aufnahme am Taster gestartet wurde.');
 });
 
 function renderHist() {
@@ -525,7 +539,7 @@ function refresh() {
   exs = extras(cur, sel, cfg);
   const dur = cur.t[cur.t.length - 1] - cur.t[0];
   $('#title').textContent = cur.name;
-  $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
+  $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${cur.parsed?.startEpoch ? new Date(cur.parsed.startEpoch).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
   const w = [];
   if (cur.gaps) w.push(`${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
   for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
