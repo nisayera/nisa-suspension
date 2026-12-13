@@ -125,7 +125,7 @@ static void IRAM_ATTR wheelIsr() {
   if (d < WHEEL_DEBOUNCE_US) return;
   wheelPeriodUs = d;
   wheelLastUs = now;
-  wheelPulses++;
+  wheelPulses = wheelPulses + 1;
 }
 
 // ---------- GPS ----------
@@ -296,7 +296,7 @@ static Block* curBlock = nullptr;
 
 static void pushRec(const Rec& r) {
   if (!curBlock) {
-    if (xQueueReceive(freeQ, &curBlock, 0) != pdTRUE) { curBlock = nullptr; droppedSamples++; return; }
+    if (xQueueReceive(freeQ, &curBlock, 0) != pdTRUE) { curBlock = nullptr; droppedSamples = droppedSamples + 1; return; }
     curBlock->n = 0;
   }
   curBlock->r[curBlock->n++] = r;
@@ -588,7 +588,7 @@ void loop() {
     if (stable == LOW) { pressedAt = now; holdHandled = false; }
     else if (!holdHandled) {                          // losgelassen, kurzer Druck
       if (!recording) startRecording();
-      else { pinRequests++; pinFlashUntil = now + 200; Serial.println("Pin gesetzt"); }
+      else { pinRequests = pinRequests + 1; pinFlashUntil = now + 200; Serial.println("Pin gesetzt"); }
     }
   }
   if (stable == LOW && !holdHandled && recording && now - pressedAt >= 2000) {
