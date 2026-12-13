@@ -15,20 +15,27 @@
 @font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(fonts/barlow-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:"Barlow Condensed";font-weight:600;font-display:swap;src:url(fonts/barlow-condensed-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121418);--ink:light-dark(#15181c,#eceef0);--mut:light-dark(#5b626a,#9aa3ad);--line:light-dark(#e2e4e7,#2a2f36);--card:light-dark(#f4f5f6,#1a1d22);--or:#ff5a1f;--bl:light-dark(#1f6fd6,#5aa2ff);--bad:light-dark(#c81e33,#ff6b7d);--warn:light-dark(#b86e00,#ffb54a);--ok:light-dark(#18804a,#4fd08a)}
+:root{color-scheme:dark;--bg:light-dark(#f3f5f7,#0a0e12);--ink:light-dark(#10151a,#e8edf2);--mut:light-dark(#566270,#8794a3);--line:light-dark(#d9dee4,#1f2833);--card:light-dark(#ffffff,#111820);--card2:light-dark(#eef1f4,#17202a);--or:light-dark(#e9540f,#ff6a2c);--bl:light-dark(#0a86a0,#35c7e2);--bad:light-dark(#c81e33,#ff6b7d);--warn:light-dark(#b86e00,#ffb54a);--ok:light-dark(#18804a,#4fd08a);--rad:16px}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:16px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
-h1,h2,.big{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;line-height:1.05;margin:0}
-h2{font-size:clamp(28px,3.4vw,38px);margin-bottom:14px}
-.band{padding-block:clamp(24px,3.5vw,48px);padding-inline:max(4vw,16px)}
+html{scroll-padding-top:16px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip;background-image:radial-gradient(1200px 500px at 85% -120px,color-mix(in srgb,var(--or) 14%,transparent),transparent 70%),radial-gradient(900px 500px at -10% 10%,color-mix(in srgb,var(--bl) 9%,transparent),transparent 70%);background-repeat:no-repeat}
+h1,h2,h3,.big{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,3.4vw,38px);margin-bottom:16px;display:flex;align-items:center;gap:12px}
+h2::before{content:"";width:6px;height:.85em;border-radius:3px;background:linear-gradient(var(--or),var(--bl));flex:none}
+.band{padding-block:clamp(22px,3vw,40px);padding-inline:max(4vw,16px)}
 .wrap{max-width:1240px;margin:0 auto}
-button,.btn{font:600 16px Barlow,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
-button.ghost,.btn.ghost{background:transparent;color:var(--ink)}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.btn:focus-within{outline:3px solid var(--bl);outline-offset:2px}
-input,select,textarea{font:16px Barlow,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:8px 10px;width:100%}
-label{font-size:14px;color:var(--mut);display:grid;gap:4px}
+button,.btn{font:600 16px Barlow,sans-serif;min-height:44px;padding:0 20px;border-radius:12px;border:1px solid transparent;background:var(--or);color:#1a0b03;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:transform .12s,background .15s,border-color .15s,box-shadow .15s}
+button:hover,.btn:hover{box-shadow:0 6px 22px -8px var(--or);transform:translateY(-1px)}
+button:active,.btn:active{transform:none}
+button.ghost,.btn.ghost{background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink);border-color:var(--line)}
+button.ghost:hover,.btn.ghost:hover{border-color:var(--mut);box-shadow:none}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.btn:focus-within{outline:2px solid var(--bl);outline-offset:2px}
+input,select,textarea{font:16px Barlow,sans-serif;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 12px;width:100%;transition:border-color .15s}
+input:hover,select:hover,textarea:hover{border-color:var(--mut)}
+label{font-size:14px;color:var(--mut);display:flex;flex-wrap:wrap;align-content:flex-end;gap:4px .3em}
+label>input,label>select,label>textarea{flex:1 0 100%}
+label.btn{display:inline-flex;flex-wrap:nowrap;align-items:center;font-size:16px;gap:8px}
 .mut{color:var(--mut)}.small{font-size:14px}
 .scroll{overflow-x:auto}
 .vo{color:var(--bl)}.hi{color:var(--or)}
@@ -38,27 +45,35 @@ label{font-size:14px;color:var(--mut);display:grid;gap:4px}
 <body>
 
 <style>
-#head{background:var(--or);color:#111}
-#head h1{font-size:clamp(36px,5vw,52px)}
-#head .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
-#head button,#head .btn{border-color:#111;background:#111;color:#fff}
-#head button.ghost,#head .btn.ghost{background:transparent;color:#111}
-#head p{margin:6px 0 0;max-width:70ch}
+#head{position:relative;overflow:hidden;border-bottom:1px solid var(--line);padding-bottom:0}
+#head::before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:48px 48px;opacity:.35;mask-image:linear-gradient(180deg,#000 30%,transparent);-webkit-mask-image:linear-gradient(180deg,#000 30%,transparent)}
+#head h1,#head .lead,#head .row,#head .brand,#nav,#msg{position:relative;z-index:1}
+.brand{display:flex;align-items:center;gap:10px;font:600 17px Barlow,sans-serif;color:var(--mut);margin-bottom:clamp(14px,3vw,30px)}
+.brand svg{width:30px;height:30px;flex:none}
+#head h1{font-size:clamp(44px,8vw,92px);letter-spacing:-.01em;max-width:11em}
+#head h1 span{background:linear-gradient(95deg,var(--or),#ffb14a 60%,var(--bl));-webkit-background-clip:text;background-clip:text;color:transparent}
+#head .lead{margin:14px 0 0;max-width:46ch;font-size:clamp(17px,1.8vw,20px);color:var(--mut)}
+#head .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:22px}
+#trace{position:absolute;right:0;bottom:64px;width:min(62%,780px);height:auto;opacity:.9;pointer-events:none;mask-image:linear-gradient(90deg,transparent,#000 42%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 42%)}
+@media (max-width:820px){#trace{opacity:.3;width:100%;bottom:60px}}
 #runs{display:flex;flex-wrap:wrap;gap:8px}
-#runs button{min-height:36px;padding:0 12px;font-size:15px;background:transparent;color:#111;border-color:#111a}
-#runs button[aria-pressed=true]{background:#111;color:#fff;border-color:#111}
+#runs button{min-height:38px;padding:0 14px;font-size:15px;background:var(--card2);color:var(--ink);border-color:var(--line)}
+#runs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #file,#imp{position:absolute;opacity:0;width:1px;height:1px}
-#nav{display:flex;gap:18px;margin-top:18px;font-weight:600}
-#nav a{color:#111;flex:none}
-#drop{display:none;position:fixed;inset:0;background:#ff5a1fcc;z-index:9;align-items:center;justify-content:center;font:700 40px "Barlow Condensed",sans-serif;color:#111}
+#nav{display:flex;gap:4px;margin-top:clamp(26px,4vw,44px);font-weight:600;padding-bottom:0}
+#nav a{color:var(--mut);flex:none;text-decoration:none;padding:12px 16px;border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
+#nav a:hover{color:var(--ink);border-color:var(--or)}
+#drop{display:none;position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(8px);z-index:9;align-items:center;justify-content:center;font:700 clamp(32px,6vw,56px) "Barlow Condensed",sans-serif;color:var(--or);border:3px dashed var(--or);margin:16px;border-radius:24px}
 body.dragging #drop{display:flex}
 </style>
 <header id="head" class="band">
   <div class="wrap">
-    <h1>Fahrwerks-Telemetrie</h1>
-    <p>Log vom ESP32 laden, Abfahrt im Verlauf markieren, Hinweise lesen, Klicks ändern, neuen Lauf vergleichen.</p>
+    <svg id="trace" viewBox="0 0 720 300" aria-hidden="true"><defs><linearGradient id="fa" x1="0" x2="1"><stop offset="0" stop-color="var(--or)" stop-opacity="0"/><stop offset=".25" stop-color="var(--or)"/><stop offset="1" stop-color="var(--or)"/></linearGradient><linearGradient id="fb" x1="0" x2="1"><stop offset="0" stop-color="var(--bl)" stop-opacity="0"/><stop offset=".25" stop-color="var(--bl)"/><stop offset="1" stop-color="var(--bl)"/></linearGradient><filter id="gl" x="-5%" y="-20%" width="110%" height="140%"><feGaussianBlur stdDeviation="5"/></filter></defs><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M0.0 177.4 L8.0 191.1 L16.0 199.7 L24.0 202.3 L32.0 199.4 L40.0 192.4 L48.0 183.9 L56.0 176.0 L64.0 170.5 L72.0 167.8 L80.0 167.4 L88.0 167.9 L96.0 167.5 L104.0 164.8 L112.0 159.3 L120.0 151.7 L128.0 143.7 L136.0 137.4 L144.0 134.6 L152.0 136.7 L160.0 143.5 L168.0 154.3 L176.0 168.3 L184.0 187.2 L192.0 214.3 L200.0 249.0 L208.0 279.4 L216.0 285.9 L224.0 259.7 L232.0 213.9 L240.0 170.7 L248.0 142.9 L256.0 129.1 L264.0 122.3 L272.0 116.8 L280.0 109.3 L288.0 98.9 L296.0 86.3 L304.0 73.1 L312.0 61.7 L320.0 54.6 L328.0 53.1 L336.0 57.9 L344.0 67.9 L352.0 81.0 L360.0 94.7 L368.0 106.7 L376.0 115.2 L384.0 119.9 L392.0 121.6 L400.0 121.9 L408.0 122.7 L416.0 125.5 L424.0 132.3 L432.0 147.4 L440.0 179.6 L448.0 231.3 L456.0 277.8 L464.0 279.8 L472.0 232.8 L480.0 174.0 L488.0 134.6 L496.0 117.0 L504.0 112.5 L512.0 115.8 L520.0 124.5 L528.0 136.6 L536.0 149.9 L544.0 161.9 L552.0 171.1 L560.0 177.1 L568.0 181.2 L576.0 186.9 L584.0 199.9 L592.0 224.9 L600.0 258.4 L608.0 286.1 L616.0 288.0 L624.0 275.9 L632.0 247.5 L640.0 220.0 L648.0 197.2 L656.0 177.3 L664.0 158.7 L672.0 141.9 L680.0 128.7 L688.0 120.1 L696.0 116.3 L704.0 116.1 L712.0 117.6 L720.0 118.9" stroke="url(#fa)" stroke-width="7" filter="url(#gl)" opacity=".55"/><path d="M0.0 144.6 L8.0 136.4 L16.0 126.2 L24.0 115.7 L32.0 107.1 L40.0 101.9 L48.0 100.9 L56.0 104.0 L64.0 110.1 L72.0 117.2 L80.0 123.4 L88.0 127.3 L96.0 128.0 L104.0 125.9 L112.0 122.1 L120.0 117.9 L128.0 114.7 L136.0 113.2 L144.0 113.2 L152.0 113.7 L160.0 113.3 L168.0 110.6 L176.0 105.0 L184.0 97.9 L192.0 93.6 L200.0 97.8 L208.0 112.6 L216.0 129.9 L224.0 135.2 L232.0 122.2 L240.0 99.6 L248.0 81.3 L256.0 73.5 L264.0 73.3 L272.0 75.8 L280.0 78.2 L288.0 80.2 L296.0 82.9 L304.0 87.3 L312.0 94.1 L320.0 103.1 L328.0 113.0 L336.0 122.3 L344.0 129.1 L352.0 132.1 L360.0 130.7 L368.0 125.5 L376.0 118.0 L384.0 110.3 L392.0 104.2 L400.0 101.2 L408.0 101.8 L416.0 105.5 L424.0 111.2 L432.0 118.6 L440.0 130.4 L448.0 153.7 L456.0 190.4 L464.0 222.4 L472.0 223.2 L480.0 194.3 L488.0 164.0 L496.0 151.4 L504.0 153.6 L512.0 161.1 L520.0 167.6 L528.0 170.4 L536.0 168.3 L544.0 161.6 L552.0 151.5 L560.0 139.9 L568.0 128.7 L576.0 120.3 L584.0 116.9 L592.0 121.4 L600.0 134.9 L608.0 152.5 L616.0 162.6 L624.0 155.2 L632.0 131.7 L640.0 103.9 L648.0 82.7 L656.0 71.8 L664.0 69.5 L672.0 73.3 L680.0 80.8 L688.0 89.9 L696.0 98.4 L704.0 104.4 L712.0 106.6 L720.0 104.9" stroke="url(#fb)" stroke-width="7" filter="url(#gl)" opacity=".45"/><path d="M0.0 177.4 L8.0 191.1 L16.0 199.7 L24.0 202.3 L32.0 199.4 L40.0 192.4 L48.0 183.9 L56.0 176.0 L64.0 170.5 L72.0 167.8 L80.0 167.4 L88.0 167.9 L96.0 167.5 L104.0 164.8 L112.0 159.3 L120.0 151.7 L128.0 143.7 L136.0 137.4 L144.0 134.6 L152.0 136.7 L160.0 143.5 L168.0 154.3 L176.0 168.3 L184.0 187.2 L192.0 214.3 L200.0 249.0 L208.0 279.4 L216.0 285.9 L224.0 259.7 L232.0 213.9 L240.0 170.7 L248.0 142.9 L256.0 129.1 L264.0 122.3 L272.0 116.8 L280.0 109.3 L288.0 98.9 L296.0 86.3 L304.0 73.1 L312.0 61.7 L320.0 54.6 L328.0 53.1 L336.0 57.9 L344.0 67.9 L352.0 81.0 L360.0 94.7 L368.0 106.7 L376.0 115.2 L384.0 119.9 L392.0 121.6 L400.0 121.9 L408.0 122.7 L416.0 125.5 L424.0 132.3 L432.0 147.4 L440.0 179.6 L448.0 231.3 L456.0 277.8 L464.0 279.8 L472.0 232.8 L480.0 174.0 L488.0 134.6 L496.0 117.0 L504.0 112.5 L512.0 115.8 L520.0 124.5 L528.0 136.6 L536.0 149.9 L544.0 161.9 L552.0 171.1 L560.0 177.1 L568.0 181.2 L576.0 186.9 L584.0 199.9 L592.0 224.9 L600.0 258.4 L608.0 286.1 L616.0 288.0 L624.0 275.9 L632.0 247.5 L640.0 220.0 L648.0 197.2 L656.0 177.3 L664.0 158.7 L672.0 141.9 L680.0 128.7 L688.0 120.1 L696.0 116.3 L704.0 116.1 L712.0 117.6 L720.0 118.9" stroke="url(#fa)" stroke-width="2.4"/><path d="M0.0 144.6 L8.0 136.4 L16.0 126.2 L24.0 115.7 L32.0 107.1 L40.0 101.9 L48.0 100.9 L56.0 104.0 L64.0 110.1 L72.0 117.2 L80.0 123.4 L88.0 127.3 L96.0 128.0 L104.0 125.9 L112.0 122.1 L120.0 117.9 L128.0 114.7 L136.0 113.2 L144.0 113.2 L152.0 113.7 L160.0 113.3 L168.0 110.6 L176.0 105.0 L184.0 97.9 L192.0 93.6 L200.0 97.8 L208.0 112.6 L216.0 129.9 L224.0 135.2 L232.0 122.2 L240.0 99.6 L248.0 81.3 L256.0 73.5 L264.0 73.3 L272.0 75.8 L280.0 78.2 L288.0 80.2 L296.0 82.9 L304.0 87.3 L312.0 94.1 L320.0 103.1 L328.0 113.0 L336.0 122.3 L344.0 129.1 L352.0 132.1 L360.0 130.7 L368.0 125.5 L376.0 118.0 L384.0 110.3 L392.0 104.2 L400.0 101.2 L408.0 101.8 L416.0 105.5 L424.0 111.2 L432.0 118.6 L440.0 130.4 L448.0 153.7 L456.0 190.4 L464.0 222.4 L472.0 223.2 L480.0 194.3 L488.0 164.0 L496.0 151.4 L504.0 153.6 L512.0 161.1 L520.0 167.6 L528.0 170.4 L536.0 168.3 L544.0 161.6 L552.0 151.5 L560.0 139.9 L568.0 128.7 L576.0 120.3 L584.0 116.9 L592.0 121.4 L600.0 134.9 L608.0 152.5 L616.0 162.6 L624.0 155.2 L632.0 131.7 L640.0 103.9 L648.0 82.7 L656.0 71.8 L664.0 69.5 L672.0 73.3 L680.0 80.8 L688.0 89.9 L696.0 98.4 L704.0 104.4 L712.0 106.6 L720.0 104.9" stroke="url(#fb)" stroke-width="2.4"/></g></svg>
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--card2)" stroke="var(--line)"/><path d="M5 21 L11 21 L14 9 L18 24 L21 14 L27 14" fill="none" stroke="var(--or)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>nisa-suspension</div>
+    <h1>Sieh, was dein <span>Fahrwerk</span> wirklich macht</h1>
+    <p class="lead">Log vom ESP32 laden, Abfahrt markieren, Hinweise lesen, eine Einstellung ändern, nochmal fahren und vergleichen.</p>
     <div class="row">
-      <label class="btn" for="file" style="color:#fff">Logdatei öffnen</label>
+      <label class="btn" for="file">Logdatei öffnen</label>
       <input id="file" type="file" accept=".bin,.BIN" multiple>
       <button id="demo" class="ghost">Demo-Lauf laden</button>
       <button id="exp" class="ghost" title="Gespeicherte Läufe und Einstellungen als Datei sichern">Läufe sichern</button>
@@ -71,6 +86,41 @@ body.dragging #drop{display:flex}
   </div>
 </header>
 <div id="drop">Datei loslassen</div>
+<style>
+/* Oberfläche: Panels */
+#verlauf .wrap{background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--card) 70%,var(--bg)));border:1px solid var(--line);border-radius:22px;padding:clamp(16px,2.4vw,28px);box-shadow:0 30px 60px -40px #000}
+#tlbox{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:6px}
+#ov{background:var(--card2);border:1px solid var(--line);border-radius:10px}
+.leg span{display:inline-flex;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:3px 12px 3px 10px}
+.leg i{width:10px;height:10px;border-radius:50%;margin-right:8px}
+.fig,.hc,fieldset,.hr{border:1px solid var(--line);background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--card) 80%,var(--bg)));border-radius:var(--rad)}
+.fig{padding:20px 22px}
+.fig h3{display:flex;align-items:center;gap:10px;font-size:26px}
+.fig h3::before{content:"";width:12px;height:12px;border-radius:50%;background:currentColor;box-shadow:0 0 14px currentColor}
+.nums b{font-size:40px;letter-spacing:-.01em}
+.nums span{font-size:14px}
+.bar{height:10px;border-radius:5px;background:var(--card2)}
+.tip{border:1px solid var(--line);border-left:5px solid var(--mut);background:var(--card);border-radius:14px;padding:16px 18px}
+.tip h3{font-size:23px}
+.tip.bad{background:linear-gradient(90deg,color-mix(in srgb,var(--bad) 10%,var(--card)),var(--card) 55%)}
+.tip.warn{background:linear-gradient(90deg,color-mix(in srgb,var(--warn) 10%,var(--card)),var(--card) 55%)}
+.tip.info{background:linear-gradient(90deg,color-mix(in srgb,var(--bl) 9%,var(--card)),var(--card) 55%)}
+.tip.ok{background:linear-gradient(90deg,color-mix(in srgb,var(--ok) 9%,var(--card)),var(--card) 55%)}
+.hc{padding:18px 20px}
+.sp .tr{background:var(--card2);height:12px;border-radius:6px}
+.lg{font-size:24px}
+fieldset{padding:18px 20px}
+fieldset .g{align-items:end}
+.hr{padding:10px 14px}
+#cmp table{background:var(--card);border-radius:14px;overflow:hidden}
+#cmp th{color:var(--mut);font-weight:600;font-size:14px}
+#cmp th,#cmp td{border-bottom:1px solid var(--line)}
+#cmpch button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.foot,footer{color:var(--mut)}
+a{color:var(--bl)}
+::selection{background:color-mix(in srgb,var(--or) 40%,transparent)}
+</style>
+
 
 <style>
 #verlauf .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 20px;align-items:baseline}
