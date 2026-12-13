@@ -20,6 +20,7 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 - Kennzahlen je Seite: maximaler und mittlerer Federweg, Durchschläge, Stand-Sag, Sprünge und Landungen
 - Histogramme für Federweg und Geschwindigkeit, getrennt nach Druck- und Zugstufe sowie Low- und Highspeed
 - Setup-Hinweise in Klick-Sprache („HSC 1 bis 2 Klicks zu“), siehe [wie sie entstehen](docs/setup-hinweise.md)
+- **Zum Ideal:** Du trägst dein aktuelles Setup ein (Druck, Feder, Tokens, Klicks) und bekommt konkrete Zielwerte („HSC 8 → 10 Klicks“), dazu eine Ist/Soll-Übersicht. Erst der Sag, dann die Dämpfung, siehe [Regeln](docs/setup-hinweise.md#zum-ideal)
 - Läufe mit Setup (Luftdruck, Tokens, Federrate, Klicks) speichern und zwei Läufe gegenüberstellen
 - **Läufe sichern und laden** als Datei, **CSV-Export** des markierten Abschnitts
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen

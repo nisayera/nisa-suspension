@@ -82,7 +82,7 @@ body.dragging #drop{display:flex}
       <div id="runs" aria-label="Geladene Läufe"></div>
     </div>
     <div id="msg" class="small" role="status" style="min-height:22px;margin-top:10px;font-weight:600"></div>
-    <nav id="nav" class="scroll"><a href="#verlauf">Verlauf</a><a href="#hinweise">Hinweise</a><a href="#histo">Histogramme</a><a href="#setup">Setup</a><a href="#vergleich">Vergleich</a><a href="#einst">Einstellungen</a></nav>
+    <nav id="nav" class="scroll"><a href="#verlauf">Verlauf</a><a href="#hinweise">Hinweise</a><a href="#histo">Histogramme</a><a href="#setup">Setup</a><a href="#ideal">Zum Ideal</a><a href="#vergleich">Vergleich</a><a href="#einst">Einstellungen</a></nav>
   </div>
 </header>
 <div id="drop">Datei loslassen</div>
@@ -234,6 +234,43 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center"><button type="submit">Lauf mit Setup speichern</button><span id="saved"></span></div>
       <p class="mut small" style="margin:0">Klicks immer von ganz zu (im Uhrzeigersinn) zählen. Gespeichert werden Kennzahlen und Histogramme des markierten Abschnitts, nicht die Rohdaten.</p>
     </form>
+  </div>
+</section>
+
+<style>
+#ideal .intro{margin:-6px 0 18px;max-width:70ch}
+#idealbox{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:900px){#idealbox{grid-template-columns:1fr}}
+.pan{border:1px solid var(--line);background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--card) 80%,var(--bg)));border-radius:var(--rad);padding:18px 20px}
+.pan h3{font-size:24px;margin:0 0 4px}
+.pan .sub{margin:0 0 12px;color:var(--mut);font-size:14px}
+.stp{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.stp li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;border:1px solid var(--line);background:var(--card2);border-radius:12px;padding:12px 14px;border-left:4px solid var(--c,var(--mut))}
+.stp li.F{--c:var(--bl)}.stp li.R{--c:var(--or)}
+.stp .nm{font-weight:600}
+.stp .chg{font:700 30px/1 "Barlow Condensed",sans-serif;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.stp .chg small{font:600 14px Barlow,sans-serif;color:var(--mut);margin-left:4px}
+.stp .chg .ar{color:var(--mut);margin:0 6px}
+.stp .why{grid-column:1/-1;font-size:14px;color:var(--mut);margin:0}
+.later{opacity:.72}
+.later .stp li{background:transparent}
+.gl{display:grid;gap:2px;margin:0;padding:0;list-style:none}
+.gl li{display:grid;grid-template-columns:14px minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:9px 2px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.gl li:last-child{border-bottom:0}
+.gl i{width:10px;height:10px;border-radius:50%;background:var(--ok)}
+.gl li.no i{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+.gl b{font-weight:700}
+.gl .so{color:var(--mut);font-size:14px;min-width:6.5em;text-align:right}
+.gl li.no b{color:var(--warn)}
+.prog{height:8px;border-radius:4px;background:var(--card2);overflow:hidden;margin:6px 0 14px}
+.prog i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--or),var(--ok))}
+.ok-big{display:flex;gap:12px;align-items:center;color:var(--ok);font-weight:600}
+</style>
+<section id="ideal" class="band" style="padding-top:8px">
+  <div class="wrap">
+    <h2>Zum Ideal</h2>
+    <p class="mut intro">Trag oben bei „Setup zu diesem Lauf“ deine aktuellen Werte ein. Hier steht dann, was du als Nächstes ändern solltest, mit Zielwert. Die Zahlen sind Richtwerte: erst ändern, dann nochmal fahren und messen.</p>
+    <div id="idealbox"><div class="pan"><p class="mut" style="margin:0">Lade einen Lauf, dann erscheint hier dein Weg zum Ideal.</p></div></div>
   </div>
 </section>
 

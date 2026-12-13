@@ -236,6 +236,96 @@ function advise(st, cfg) {
   return tips;
 }
 
+// ===== Zum Ideal: konkrete Zielwerte aus Messung + aktuellem Setup =====
+// Alles Richtwerte. Reihenfolge: erst Sag (Feder/Druck), danach Dämpfung, weil falscher Sag die Dämpfungsmessung verfälscht.
+function plan(st, cfg, setup) {
+  const num = v => { const x = parseFloat(String(v ?? '').replace(',', '.')); return isFinite(x) ? x : NaN; };
+  const NAME = { front: 'Gabel', rear: 'Dämpfer' };
+  const used = new Set(), sag = [], damp = [], gauges = [];
+  const P = x => Math.round(x * 100) + ' %';
+  const clamp0 = x => Math.max(0, x);
+  const fid = (k, n) => (k === 'front' ? 'f_' : 'r_') + n;
+  const L = { psi: 'Luftdruck', tok: 'Tokens', hsc: 'HSC', lsc: 'LSC', hsr: 'HSR', lsr: 'LSR', spring: 'Feder', pre: 'Vorspannung' };
+  const fmt = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
+  // Klick-Regler: Klicks von ganz zu gezählt, weniger Klicks = zu = mehr Dämpfung
+  function click(key, knob, delta, why, prio, list) {
+    const id = fid(key, knob); if (used.has(id)) return; used.add(id);
+    const now = num(setup[id]);
+    const to = isNaN(now) ? null : clamp0(now + delta);
+    if (to !== null && to === now) { used.delete(id); return; }
+    list.push({ ch: key, id, label: `${NAME[key]} ${L[knob]}`, now: isNaN(now) ? null : now, to, delta: to !== null ? to - now : delta, unit: 'Klicks', rel: `${Math.abs(delta)} ${Math.abs(delta) === 1 ? 'Klick' : 'Klicks'} ${delta < 0 ? 'zu' : 'auf'}`, why, prio });
+  }
+  for (const key of ['front', 'rear']) {
+    const s = st[key]; if (!s) continue;
+    const isFork = key === 'front', tgt = cfg[key].sag, mid = (tgt[0] + tgt[1]) / 2 / 100;
+    const air = isFork || cfg.rear.spring !== 'coil';
+    const N = NAME[key];
+    const okSag = s.sag == null ? true : (s.sag >= tgt[0] / 100 - 0.005 && s.sag <= tgt[1] / 100 + 0.005);
+    // ---- Gauges (Ist / Soll) ----
+    if (s.sag != null) gauges.push({ ch: key, label: `${N}: Stand-Sag`, ist: P(s.sag), soll: `${tgt[0]}–${tgt[1]} %`, ok: okSag });
+    gauges.push({ ch: key, label: `${N}: max. Federweg`, ist: P(s.maxP), soll: '85–100 %', ok: s.maxP >= 0.78 || s.dur <= 20 });
+    gauges.push({ ch: key, label: `${N}: Durchschläge`, ist: String(s.bottoms), soll: '0–2', ok: !(s.bottoms >= 3 || s.deepP > 0.03) });
+    gauges.push({ ch: key, label: `${N}: Ø Federweg`, ist: P(s.avgP), soll: '15–42 %', ok: s.avgP <= 0.42 && (s.avgP >= 0.15 || s.dur <= 20) });
+    if (s.comp.avg > 0 && s.reb.avg > 0) { const q = s.reb.avg / s.comp.avg; gauges.push({ ch: key, label: `${N}: Zug zu Druck`, ist: q.toFixed(2).replace('.', ','), soll: '0,65–1,35', ok: q >= 0.65 && q <= 1.35 }); }
+    // ---- 1) Sag: Feder / Luftdruck ----
+    if (s.sag != null && !okSag) {
+      const r = s.sag / mid;                         // >1: zu weich, <1: zu hart
+      const dir = r > 1 ? 'mehr' : 'weniger';
+      if (air) {
+        const id = fid(key, isFork ? 'psi' : 'spring');
+        const now = num(setup[id]);
+        const f = 1 + 0.85 * (r - 1);                // Luftfeder: Sag etwa umgekehrt proportional zum Druck, bewusst vorsichtig
+        let to = isNaN(now) ? null : Math.round(now * f);
+        if (to !== null) to = Math.min(now + 10, Math.max(now - 10, to));
+        used.add(id);
+        sag.push({ ch: key, id, label: `${N} Luftdruck`, now: isNaN(now) ? null : now, to, delta: to === null ? null : to - now, unit: 'psi', rel: `ca. ${Math.round(Math.abs(to !== null ? to / now - 1 : f - 1) * 100)} % ${dir} Druck`, why: `Sag ${P(s.sag)}, Ziel ${tgt[0]}–${tgt[1]} %. ${r > 1 ? 'Das Fahrwerk hängt zu tief.' : 'Das Fahrwerk steht zu hoch und spricht schlechter an.'}`, prio: 1 });
+      } else {
+        const id = 'r_spring', now = num(setup[id]);
+        used.add(id);
+        let kNew = isNaN(now) ? null : Math.round(now * r / 25) * 25;
+        if (kNew !== null) kNew = Math.min(now + 75, Math.max(now - 75, kNew));
+        if (kNew !== null && kNew !== now) sag.push({ ch: key, id, label: 'Dämpfer Feder', now, to: kNew, delta: kNew - now, unit: 'lb', rel: `${r > 1 ? 'härtere' : 'weichere'} Feder`, why: `Sag ${P(s.sag)}, Ziel ${tgt[0]}–${tgt[1]} %. Rechnung: Federrate × Ist-Sag ÷ Ziel-Sag, auf 25 lb gerundet.`, prio: 1 });
+        else {
+          const pre = num(setup.r_pre), d = r > 1 ? 0.5 : -0.5;
+          used.add('r_pre');
+          sag.push({ ch: key, id: 'r_pre', label: 'Dämpfer Vorspannung', now: isNaN(pre) ? null : pre, to: isNaN(pre) ? null : clamp0(pre + d), delta: d, unit: 'Umdr.', rel: `${Math.abs(d)} Umdrehung ${d > 0 ? 'mehr' : 'weniger'}`, why: `Sag ${P(s.sag)}, Ziel ${tgt[0]}–${tgt[1]} %. Der Rest ist so klein, dass eine neue Feder nicht nötig ist. Mehr als 1 Umdrehung ist keine Lösung.`, prio: 1 });
+        }
+      }
+    }
+    // ---- 2) Durchschläge / Federwegnutzung / Mittelwert ----
+    const bo = s.bottoms >= 3 || s.deepP > 0.03;
+    if (bo) {
+      if (s.comp.hsShare > 0.35) { click(key, 'hsc', -2, `${s.bottoms}× Durchschlag bei vielen schnellen Druckbewegungen: harte Schläge.`, 2, damp); if (isFork && okSag) { const id = 'f_tok', now = num(setup[id]); used.add(id); damp.push({ ch: key, id, label: 'Gabel Tokens', now: isNaN(now) ? null : now, to: isNaN(now) ? null : now + 1, delta: 1, unit: '', rel: '1 Token mehr', why: 'Mehr Endprogression. Nur wenn der HSC-Schritt nicht reicht.', prio: 4 }); } }
+      else click(key, 'lsc', -2, `${s.bottoms}× Durchschlag bei eher langsamen Bewegungen: das Fahrwerk sackt durch.`, 2, damp);
+    } else if (s.maxP < 0.78 && s.dur > 20) {
+      click(key, 'hsc', +2, `Nur ${P(s.maxP)} Federweg genutzt. Die Druckstufe hält zu stark gegen.`, 3, damp);
+      if (isFork && okSag) { const tk = num(setup.f_tok); if (!isNaN(tk) && tk > 0) { used.add('f_tok'); damp.push({ ch: key, id: 'f_tok', label: 'Gabel Tokens', now: tk, to: tk - 1, delta: -1, unit: '', rel: '1 Token weniger', why: 'Weniger Endprogression, falls HSC allein nicht reicht.', prio: 4 }); } }
+    }
+    if (s.avgP > 0.42) click(key, 'lsc', -1, `Ø ${P(s.avgP)} Federweg: das Fahrwerk sitzt tief und verliert Reserve.`, 3, damp);
+    else if (s.avgP < 0.15 && s.dur > 20) click(key, 'lsc', +1, `Ø ${P(s.avgP)} Federweg: das Fahrwerk arbeitet kaum.`, 3, damp);
+    // ---- 3) Zugstufe ----
+    if (s.comp.avg > 0 && s.reb.avg > 0) {
+      const q = s.reb.avg / s.comp.avg;
+      if (q > 1.35) { const n = q > 1.5 ? 2 : 1; click(key, 'lsr', -n, `Zug ist ${Math.round((q - 1) * 100)} % schneller als Druck: das Bike kickt nach Kanten.`, 2, damp); if (s.reb.hsShare > 0.35) click(key, 'hsr', -1, 'Viele schnelle Ausfederbewegungen nach harten Schlägen.', 3, damp); }
+      else if (q < 0.65) { const n = q < 0.55 ? 2 : 1; click(key, 'lsr', +n, `Zug ist nur ${Math.round(q * 100)} % so schnell wie Druck: das Fahrwerk kommt nicht schnell genug zurück.`, 2, damp); }
+    }
+  }
+  const f = st.front, r = st.rear;
+  if (f && r && f.calibrated && r.calibrated) {
+    const d = f.avgP - r.avgP;
+    gauges.push({ ch: 'both', label: 'Balance vorn/hinten (Ø Federweg)', ist: (d >= 0 ? '+' : '') + Math.round(d * 100) + ' Pkt.', soll: '±8 Pkt.', ok: Math.abs(d) <= 0.08 });
+    if (Math.abs(d) > 0.08) click(d > 0 ? 'front' : 'rear', 'lsc', -1, `${d > 0 ? 'Gabel' : 'Dämpfer'} arbeitet im Mittel ${Math.round(Math.abs(d) * 100)} Punkte tiefer als die andere Seite.`, 3, damp);
+    const fr = f.reb.avg / f.hub, rr = r.reb.avg / r.hub;
+    if (fr > 0 && rr > 0) {
+      gauges.push({ ch: 'both', label: 'Zugstufen-Balance (auf Federweg bezogen)', ist: Math.round(fr / rr * 100) + ' %', soll: '80–120 %', ok: Math.abs(fr / rr - 1) <= 0.2 });
+      if (Math.abs(fr / rr - 1) > 0.2) click(fr > rr ? 'front' : 'rear', 'lsr', -1, `${fr > rr ? 'Gabel' : 'Dämpfer'} federt im Verhältnis zum Federweg schneller aus als die andere Seite.`, 3, damp);
+    }
+  }
+  damp.sort((a, b) => a.prio - b.prio);
+  const open = gauges.filter(g => !g.ok).length;
+  return { sag, damp, gauges, open, sagFirst: sag.length > 0 };
+}
+
 // ===== Demo-Daten (physikalisch grob simuliert) =====
 const DEMO_CAL = {
   rear: [[212, 0], [206.6, 30], [201.3, 60], [196.2, 90], [191.4, 120], [185.0, 160]],

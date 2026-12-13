@@ -30,3 +30,15 @@ Die Hinweise auf der Webseite sind **regelbasiert**. Es gibt kein Modell und kei
 ## Empfehlungen
 
 Die konkreten Vorschläge („HSC 1 bis 2 Klicks zu“) sind bewusst klein gehalten: **eine Änderung, ein neuer Lauf, vergleichen**. Dafür gibt es den Bereich *Gespeicherte Läufe vergleichen* mit den eingetragenen Setup-Änderungen.
+
+## Zum Ideal
+
+Der Bereich „Zum Ideal“ rechnet aus den Messwerten **und deinem eingetragenen Setup** konkrete neue Werte aus. Er arbeitet in dieser Reihenfolge:
+
+1. **Sag zuerst.** Liegt der Stand-Sag mehr als 0,5 Punkte außerhalb des Zielbereichs, gibt es nur Schritte für Feder oder Luftdruck. Dämpfung wird erst danach angefasst, weil ein falscher Sag alle anderen Messwerte verfälscht.
+   - Luft (Gabel, Luftdämpfer): neuer Druck = Druck × (1 + 0,85 × (Ist-Sag ÷ Ziel-Sag − 1)), höchstens ±10 psi pro Schritt.
+   - Stahlfeder: neue Rate = Rate × Ist-Sag ÷ Ziel-Sag, auf 25 lb gerundet, höchstens ±75 lb pro Schritt. Ist die Abweichung kleiner als ein Federschritt, wird 0,5 Umdrehung Vorspannung vorgeschlagen.
+2. **Dämpfung danach**, höchstens drei Schritte auf einmal: Durchschläge (HSC oder LSC zu), zu wenig Federwegnutzung (HSC auf), zu tiefer oder zu flacher Mittelwert (LSC), Zugstufe (LSR, bei vielen schnellen Bewegungen auch HSR) und die Balance zwischen Gabel und Dämpfer. Pro Regler gibt es nur einen Vorschlag.
+3. **Tokens** gibt es nur bei passendem Sag, als zweiter Schritt hinter dem Klick-Regler.
+
+Klicks werden von ganz zu gezählt: weniger Klicks heißt mehr Dämpfung. Die Schrittgrößen (1 bis 2 Klicks, 1 Token) sind bewusst klein. Alle Faktoren sind Richtwerte und noch nicht an echten Fahrten geprüft.

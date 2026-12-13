@@ -196,6 +196,38 @@ function renderFigs() {
       <div class="mut small" style="margin-top:6px">Balken: Ø (voll) und Maximum (hell), Striche: Sag-Ziel</div></div>`;
   }).join('');
 }
+function renderIdeal() {
+  const box = $('#idealbox');
+  if (!stats) return;
+  const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = $('#' + id).value.trim();
+  const pl = plan(stats, cfg, setup);
+  const val = x => String(Math.round(x * 10) / 10).replace('.', ',');
+  const item = it => {
+    const cls = it.ch === 'front' ? 'F' : 'R';
+    const chg = it.to !== null && it.now !== null
+      ? `<span>${esc(val(it.now))}</span><span class="ar">→</span><span class="${it.ch === 'front' ? 'vo' : 'hi'}">${esc(val(it.to))}</span>${it.unit ? `<small>${esc(it.unit)}</small>` : ''}`
+      : `<span>${esc(it.rel)}</span>`;
+    const hint = it.to === null || it.now === null ? ' Aktuellen Wert oben eintragen, dann steht hier der Zielwert.' : '';
+    return `<li class="${cls}"><div><div class="nm">${esc(it.label)}</div></div><div class="chg">${chg}</div><p class="why">${esc(it.rel)}. ${esc(it.why)}${esc(hint)}</p></li>`;
+  };
+  const list = a => `<ul class="stp">${a.map(item).join('')}</ul>`;
+  const total = pl.gauges.length, good = total - pl.open;
+  let steps;
+  if (pl.sagFirst) {
+    steps = `<div class="pan"><h3>Schritt 1: Sag einstellen</h3><p class="sub">Erst Feder oder Luftdruck, weil ein falscher Sag alle anderen Werte verfälscht. Danach neuen Lauf aufnehmen.</p>${list(pl.sag)}</div>`
+      + (pl.damp.length ? `<div class="pan later" style="margin-top:16px"><h3>Danach, mit dem neuen Lauf</h3><p class="sub">Noch nicht anfassen. Diese Punkte zeigen sich nach dem Sag-Schritt noch einmal neu.</p>${list(pl.damp.slice(0, 4))}</div>` : '');
+  } else if (pl.damp.length) {
+    const now = pl.damp.filter(x => x.prio <= 3).slice(0, 3), rest = pl.damp.filter(x => !now.includes(x));
+    steps = `<div class="pan"><h3>Das als Nächstes ändern</h3><p class="sub">Sag passt. Ändere ${now.length === 1 ? 'diese Einstellung' : 'diese ' + now.length + ' Einstellungen'}, fahr dieselbe Strecke nochmal und vergleiche. Klicks von ganz zu gezählt.</p>${list(now)}</div>`
+      + (rest.length ? `<div class="pan later" style="margin-top:16px"><h3>Falls es danach nicht reicht</h3>${list(rest)}</div>` : '');
+  } else {
+    steps = `<div class="pan"><h3>Im Zielbereich</h3><p class="ok-big">Alle Messwerte dieses Abschnitts liegen in den Richtwerten.</p><p class="sub" style="margin-top:8px">Feintuning nach Gefühl. Ändere dann immer nur eine Sache und vergleiche mit einem neuen Lauf.</p></div>`;
+  }
+  const gl = `<div class="pan"><h3>Ist und Soll</h3><div class="prog" aria-hidden="true"><i style="width:${Math.round(good / Math.max(1, total) * 100)}%"></i></div><p class="sub" style="margin-top:-6px">${good} von ${total} Werten im Ziel</p><ul class="gl">${pl.gauges.map(g => `<li class="${g.ok ? 'ok' : 'no'}"><i></i><span>${esc(g.label)}</span><b>${esc(g.ist)}</b><span class="so">Soll ${esc(g.soll)}</span></li>`).join('')}</ul></div>`;
+  box.innerHTML = `<div>${steps}</div>${gl}`;
+}
+$('#sf').addEventListener('input', renderIdeal);
+
 function renderTips() {
   $('#tips').innerHTML = advise(stats, cfg).map(t => `<div class="tip ${t.lvl}"><h3>${esc(t.t)}</h3><p>${esc(t.d)}</p>${t.a ? `<p class="act">→ ${esc(t.a)}</p>` : ''}</div>`).join('');
 }
@@ -251,7 +283,7 @@ function refresh() {
   if (!cur.ch.front) w.push('Kein Gabelsensor in dieser Aufnahme');
   $('#warnline').textContent = w.join(' · ');
   drawTL(); drawOV(); overlay(null);
-  renderFigs(); renderTips(); renderHist();
+  renderFigs(); renderTips(); renderIdeal(); renderHist();
 }
 
 // ---------- Speichern & Verlauf ----------
