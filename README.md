@@ -24,6 +24,8 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 - Läufe mit Setup (Luftdruck, Tokens, Federrate, Klicks) speichern und zwei Läufe gegenüberstellen, mit Bewertung 0 bis 10
 - **Balance** Gabel gegen Heck als Streudiagramm und **Federweg-Nutzung über die Zeit** als Heatmap
 - Kalibrierkurven zur Kontrolle deiner Messpunkte, **Bericht drucken oder als PDF**
+- **Hübe** zählen und auswerten (Hublänge, Geschwindigkeit je Hub, Mindesthub-Filter) und **Erkennungen** für Pack-down, Pogo und Wippen
+- **Bike-Profile** für mehrere Räder, Stichwörter und Filter für gespeicherte Läufe
 - **Läufe sichern und laden** als Datei, **CSV-Export** des markierten Abschnitts
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen
 

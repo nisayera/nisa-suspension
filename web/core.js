@@ -247,6 +247,74 @@ function ols(xs, ys) {
   const a = (sxy >= 0 ? 1 : -1) * Math.sqrt(syy / sxx), b = my - a * mx;
   return { a, b, n, r2: syy > 1e-12 ? sxy * sxy / (sxx * syy) : 0 };
 }
+// Hübe: Zickzack-Zerlegung mit Hysterese. Ein Hub zählt erst, wenn sich die Richtung um mindestens minLen mm umkehrt.
+function segment(mm, v, i0, i1, rate, minLen, minDur) {
+  const out = [];
+  const push = (a, b, d) => {
+    const len = Math.abs(mm[b] - mm[a]), dur = (b - a) / rate;
+    if (len < minLen || dur * 1000 < minDur || dur <= 0) return;
+    let vmax = 0; for (let i = a; i <= b; i++) { const q = d * v[i]; if (q > vmax) vmax = q; }
+    out.push({ d, a, b, len, dur, vavg: len / dur, vmax });
+  };
+  let dir = 0, piv = i0, ext = i0, lo = i0, hi = i0;
+  for (let i = i0 + 1; i < i1; i++) {
+    const x = mm[i];
+    if (dir === 0) {
+      if (x < mm[lo]) lo = i; if (x > mm[hi]) hi = i;
+      if (x - mm[lo] >= minLen) { dir = 1; piv = lo; ext = i; } else if (mm[hi] - x >= minLen) { dir = -1; piv = hi; ext = i; }
+    } else if (dir === 1) {
+      if (x >= mm[ext]) ext = i; else if (mm[ext] - x >= minLen) { push(piv, ext, 1); piv = ext; ext = i; dir = -1; }
+    } else {
+      if (x <= mm[ext]) ext = i; else if (x - mm[ext] >= minLen) { push(piv, ext, -1); piv = ext; ext = i; dir = 1; }
+    }
+  }
+  if (dir) push(piv, ext, dir);
+  return out;
+}
+function strokeStats(ch, t, i0, i1, rate, cfg, isRear) {
+  const hub = ch.hub, minLen = cfg.minLen ?? 10, minDur = cfg.minDur ?? 20;
+  const st = segment(ch.mm, ch.v, i0, i1, rate, minLen, minDur), mins = (i1 - i0) / rate / 60;
+  const LB = 16, SB = 30, SW = 100;
+  const side = d => {
+    const a = st.filter(q => q.d === d), n = a.length;
+    const lenHist = new Array(LB).fill(0), velHist = new Array(SB).fill(0);
+    let ls = 0, vs = 0, vm = 0;
+    for (const q of a) { lenHist[Math.min(LB - 1, Math.floor(q.len / hub * LB))]++; velHist[Math.min(SB - 1, Math.floor(q.vavg / SW))]++; ls += q.len; vs += q.vavg; if (q.vmax > vm) vm = q.vmax; }
+    return { n, perMin: mins > 0 ? n / mins : 0, lenAvg: n ? ls / n : 0, vAvg: n ? vs / n : 0, vMax: vm, lenHist: lenHist.map(x => n ? x / n * 100 : 0), velHist: velHist.map(x => n ? x / n * 100 : 0) };
+  };
+  const res = { comp: side(1), reb: side(-1), LB, SB, SW, minLen, minDur, packdown: [], pogo: [], bob: null };
+  // Pack-down: in schnellen Schlagfolgen beginnt jeder Druckhub tiefer als der vorige (Zugstufe kommt nicht zurück)
+  const C = st.filter(q => q.d === 1);
+  let run = 0, base = 0;
+  for (let k = 1; k < C.length; k++) {
+    const gap = (C[k].a - C[k - 1].a) / rate, s0 = ch.mm[C[k - 1].a] / hub, s1 = ch.mm[C[k].a] / hub;
+    if (gap < 0.5 && s1 > s0 + 0.01) { if (!run) base = s0; run++; if (run >= 3 && s1 - base >= 0.12) { res.packdown.push(t[C[k].a]); run = 0; } }
+    else run = 0;
+  }
+  // Pogo: nach einem großen Druckhub schießt der Zughub schnell deutlich über die Sag-Lage hinaus
+  let ref = ch.sag; if (ref == null) { let sm = 0; for (let i = i0; i < i1; i++) sm += ch.mm[i]; ref = sm / Math.max(1, i1 - i0) / hub; }
+  for (let k = 0; k + 1 < st.length; k++) {
+    const c1 = st[k], r1 = st[k + 1];
+    if (c1.d !== 1 || r1.d !== -1 || c1.len < 0.3 * hub) continue;
+    const sP = ch.mm[c1.a] / hub, eP = ch.mm[r1.b] / hub;
+    if (eP < ref - 0.08 && r1.vavg > 1.3 * c1.vavg) res.pogo.push(t[r1.a]);
+  }
+  // Wippen beim Treten (nur Hinterbau): viele kleine, gleichmäßige Hübe ohne größere Schläge
+  if (isRear) {
+    const sm = segment(ch.mm, ch.v, i0, i1, rate, 3, 0).filter(q => q.d === 1);
+    const win = 4 * rate, stp = 2 * rate; let hit = 0, tot = 0;
+    for (let w0 = i0; w0 + win <= i1; w0 += stp) {
+      tot++;
+      const inW = sm.filter(q => q.a >= w0 && q.a < w0 + win);
+      if (inW.length < 5 || inW.some(q => q.len > 25 || q.vmax > 400)) continue;
+      const iv = inW.slice(1).map((q, j) => (q.a - inW[j].a) / rate).sort((a, b) => a - b), med = iv[iv.length >> 1];
+      if (med >= 0.25 && med <= 1.0) hit++;
+    }
+    res.bob = tot ? hit / tot : 0;
+  }
+  return res;
+}
+
 function extras(run, sel, cfg, cols = 120, rows = 20) {
   const i0 = idxAt(run.t, sel[0]), i1 = Math.min(run.t.length, Math.max(i0 + run.rate, idxAt(run.t, sel[1]) + 1));
   const out = { heat: {}, balance: null };
@@ -260,6 +328,8 @@ function extras(run, sel, cfg, cols = 120, rows = 20) {
     }
     for (let c2 = 0; c2 < cols; c2++) if (tot[c2]) for (let r = 0; r < rows; r++) m[c2 * rows + r] /= tot[c2];
     out.heat[key] = { cols, rows, m, t0: run.t[i0], t1: run.t[i1 - 1] };
+    out.strokes = out.strokes || {};
+    out.strokes[key] = strokeStats(ch, run.t, i0, i1, run.rate, cfg, key === 'rear');
   }
   const R = run.ch.rear, F = run.ch.front;
   if (R && F) {
@@ -344,6 +414,18 @@ function plan(st, cfg, setup, ex) {
     }
     if (s.avgP > 0.42) click(key, 'lsc', -1, `Ø ${P(s.avgP)} Federweg: das Fahrwerk sitzt tief und verliert Reserve.`, 3, damp);
     else if (s.avgP < 0.15 && s.dur > 20) click(key, 'lsc', +1, `Ø ${P(s.avgP)} Federweg: das Fahrwerk arbeitet kaum.`, 3, damp);
+    // ---- Erkennungen (Hübe) ----
+    const sk = ex?.strokes?.[key];
+    if (sk) {
+      gauges.push({ ch: key, label: `${N}: Pack-down`, ist: String(sk.packdown.length), soll: '0', ok: sk.packdown.length === 0 });
+      gauges.push({ ch: key, label: `${N}: Pogo`, ist: String(sk.pogo.length), soll: '0', ok: sk.pogo.length === 0 });
+      if (sk.packdown.length >= 2) { click(key, 'lsr', +1, `${sk.packdown.length}× Pack-down: in Schlagfolgen kommt das Fahrwerk nicht schnell genug zurück und sackt ab.`, 2, damp); if (s.reb.hsShare > 0.35) click(key, 'hsr', +1, 'Pack-down bei schnellen Ausfederbewegungen.', 3, damp); }
+      else if (sk.pogo.length >= 2) click(key, 'lsr', -1, `${sk.pogo.length}× Pogo: nach großen Schlägen schießt das Fahrwerk über den Ausgangspunkt hinaus.`, 2, damp);
+      if (!isFork && sk.bob != null) {
+        gauges.push({ ch: key, label: 'Dämpfer: Wippen beim Treten', ist: P(sk.bob), soll: 'unter 10 %', ok: sk.bob < 0.1 });
+        if (sk.bob >= 0.1) click(key, 'lsc', -2, `In ${P(sk.bob)} der Zeit wippt der Hinterbau im Pedaltakt. Bergauf hilft auch der Climb-Hebel.`, 3, damp);
+      }
+    }
     // ---- 3) Zugstufe ----
     if (s.comp.avg > 0 && s.reb.avg > 0) {
       const q = s.reb.avg / s.comp.avg;

@@ -7,7 +7,7 @@ const LS = { cfg: 'fwt.v1.cfg', runs: 'fwt.v1.runs', setup: 'fwt.v1.lastsetup' }
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-const DEF = { hs: 200, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, sag: [25, 32], spring: 'coil', cal: null } };
+const DEF = { hs: 200, minLen: 10, minDur: 20, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, sag: [25, 32], spring: 'coil', cal: null } };
 let cfg = Object.assign(structuredClone(DEF), lsGet(LS.cfg, {}));
 let runs = [], cur = null, sel = [0, 1], stats = null, history = lsGet(LS.runs, []), cmpKey = 'rear', picks = [];
 
@@ -40,14 +40,14 @@ function fillCfg() {
   $('#c_fhub').value = cfg.front.hub; $('#c_rhub').value = cfg.rear.hub;
   $('#c_fs0').value = cfg.front.sag[0]; $('#c_fs1').value = cfg.front.sag[1];
   $('#c_rs0').value = cfg.rear.sag[0]; $('#c_rs1').value = cfg.rear.sag[1];
-  $('#c_spring').value = cfg.rear.spring; $('#c_hs').value = cfg.hs;
+  $('#c_spring').value = cfg.rear.spring; $('#c_hs').value = cfg.hs; $('#c_minlen').value = cfg.minLen ?? 10; $('#c_mindur').value = cfg.minDur ?? 20;
   $('#c_fcal').value = calText(cfg.front.cal); $('#c_rcal').value = calText(cfg.rear.cal);
 }
 fillCfg();
 $('#cf').addEventListener('submit', e => {
   e.preventDefault();
   const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : d; };
-  cfg = { hs: num('#c_hs', 200),
+  cfg = { hs: num('#c_hs', 200), minLen: num('#c_minlen', 10), minDur: num('#c_mindur', 20),
     front: { hub: num('#c_fhub', 160), sag: [num('#c_fs0', 15), num('#c_fs1', 20)], cal: calParse($('#c_fcal').value) },
     rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, cal: calParse($('#c_rcal').value) } };
   lsSet(LS.cfg, cfg);
@@ -347,9 +347,87 @@ window.addEventListener('beforeprint', () => { printTheme = document.documentEle
 window.addEventListener('afterprint', () => { if (printTheme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = printTheme; if (cur) refresh(); });
 $('#print').addEventListener('click', () => window.print());
 
+// ---------- Bike-Profile ----------
+const LSB = 'fwt.v1.bikes';
+const readSetup = () => { const s = {}; for (const [id] of [...FORK, ...SHOCK]) s[id] = $('#' + id).value.trim(); return s; };
+let bikes = lsGet(LSB, null);
+if (!bikes || !Array.isArray(bikes.list) || !bikes.list.length) { bikes = { active: 'b1', list: [{ id: 'b1', name: 'Mein Bike', cfg: structuredClone(cfg), setup: lsGet(LS.setup, {}) }] }; lsSet(LSB, bikes); }
+function activeBike() { return bikes.list.find(b => b.id === bikes.active) || bikes.list[0]; }
+function saveBike() { const b = activeBike(); b.cfg = structuredClone(cfg); b.setup = readSetup(); lsSet(LSB, bikes); }
+function renderBikes() {
+  $('#bike').innerHTML = bikes.list.map(b => `<option value="${esc(b.id)}"${b.id === activeBike().id ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
+  $('#bikeName').value = activeBike().name; $('#bikeDel').disabled = bikes.list.length < 2;
+  $('#bikeline').textContent = `Bike: ${activeBike().name}. Wechseln unter Einstellungen.`;
+}
+function loadBike(id) {
+  bikes.active = id; const b = activeBike();
+  cfg = Object.assign(structuredClone(DEF), b.cfg || {}); lsSet(LS.cfg, cfg); fillCfg();
+  for (const [fid] of [...FORK, ...SHOCK]) $('#' + fid).value = b.setup?.[fid] ?? '';
+  lsSet(LS.setup, b.setup || {}); lsSet(LSB, bikes);
+  const curName = cur?.name; runs = runs.map(rebuild); cur = runs.find(x => x.name === curName) || runs[0] || null;
+  renderBikes(); refresh();
+}
+$('#bike').addEventListener('change', e => { saveBike(); loadBike(e.target.value); });
+$('#bikeName').addEventListener('change', e => { activeBike().name = e.target.value.trim().slice(0, 60) || 'Bike'; lsSet(LSB, bikes); renderBikes(); });
+$('#bikeNew').addEventListener('click', () => { saveBike(); const id = 'b' + Date.now(); bikes.list.push({ id, name: 'Bike ' + (bikes.list.length + 1), cfg: structuredClone(DEF), setup: {} }); loadBike(id); $('#bikeName').focus(); $('#bikeName').select(); });
+let bikeDelArm = 0;
+$('#bikeDel').addEventListener('click', e => {
+  if (bikes.list.length < 2) return;
+  if (!bikeDelArm) { bikeDelArm = 1; e.target.textContent = 'Wirklich löschen?'; setTimeout(() => { bikeDelArm = 0; e.target.textContent = 'Bike löschen'; }, 3000); return; }
+  bikeDelArm = 0; e.target.textContent = 'Bike löschen';
+  bikes.list = bikes.list.filter(b => b.id !== activeBike().id); loadBike(bikes.list[0].id);
+});
+$('#cf').addEventListener('submit', () => saveBike());
+$('#sf').addEventListener('input', () => { lsSet(LS.setup, readSetup()); saveBike(); });
+$('#hfilter').addEventListener('input', () => renderHistory());
+renderBikes();
+
+// ---------- Hübe und Erkennungen ----------
+function barHist(cv, series, nb, label, every) {
+  const { g, w, h } = sizeCanvas(cv);
+  const pl = 34, pb = 22, pt = 6, pw = w - pl - 6, ph = h - pb - pt;
+  let max = 0; for (const s of series) for (let i = 0; i < nb; i++) max = Math.max(max, s.vals[i]);
+  if (!max) { g.fillStyle = C.mut; g.font = '13px Barlow, sans-serif'; g.fillText('Keine Hübe über dem Mindesthub', pl, h / 2); return; }
+  const ys = niceStep(max / 3);
+  g.font = '12px Barlow, sans-serif'; g.fillStyle = C.mut; g.strokeStyle = C.line; g.lineWidth = 1;
+  for (let y = 0; y <= max + 1e-9; y += ys) { const yy = pt + ph - y / max * ph; g.beginPath(); g.moveTo(pl, yy + .5); g.lineTo(w - 6, yy + .5); g.stroke(); g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(+y.toFixed(1) + '', pl - 5, yy); }
+  const bw = pw / nb; g.textAlign = 'center'; g.textBaseline = 'top';
+  for (let i = 0; i <= nb; i += every) g.fillText(label(i), pl + i * bw, h - pb + 5);
+  for (const s of series) {
+    g.beginPath(); g.moveTo(pl, pt + ph);
+    for (let i = 0; i < nb; i++) { const y = pt + ph - s.vals[i] / max * ph; g.lineTo(pl + i * bw, y); g.lineTo(pl + (i + 1) * bw, y); }
+    g.lineTo(pl + pw, pt + ph);
+    g.strokeStyle = s.color; g.lineWidth = 2; if (s.dash) g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]);
+  }
+}
+function renderStrokes() {
+  const S = exs?.strokes; if (!S) return;
+  const ks = KEYS.filter(k => S[k]), any = S[ks[0]];
+  if (!any) return;
+  const ser = f => ks.flatMap(k => [{ vals: S[k].comp[f], color: k === 'front' ? C.bl : C.or }, { vals: S[k].reb[f], color: k === 'front' ? C.bl : C.or, dash: true }]);
+  const hubMax = Math.max(...ks.map(k => cur.ch[k].hub));
+  barHist($('#hL'), ser('lenHist'), any.LB, i => Math.round(i / any.LB * 100) + ' %', 4);
+  barHist($('#hS'), ser('velHist'), any.SB, i => i * any.SW >= 1000 ? (i * any.SW / 1000) + 'k' : String(i * any.SW), 5);
+  $('#stnote').textContent = `Ein Hub ist eine Bewegung in eine Richtung von mindestens ${any.minLen} mm und ${any.minDur} ms (einstellbar unter Einstellungen). Linie = Druck, gestrichelt = Zug, blau Gabel, orange Dämpfer.`;
+  const R = x => Math.round(x);
+  const rows = [['Druckhübe', k => S[k].comp.n], ['Zughübe', k => S[k].reb.n], ['Druckhübe je Minute', k => R(S[k].comp.perMin)], ['Ø Hublänge Druck (mm)', k => R(S[k].comp.lenAvg)], ['Ø Hublänge Zug (mm)', k => R(S[k].reb.lenAvg)], ['Ø Geschwindigkeit Druck (mm/s)', k => R(S[k].comp.vAvg)], ['Ø Geschwindigkeit Zug (mm/s)', k => R(S[k].reb.vAvg)], ['Max. Geschwindigkeit Druck (mm/s)', k => R(S[k].comp.vMax)], ['Max. Geschwindigkeit Zug (mm/s)', k => R(S[k].reb.vMax)]];
+  $('#sttab').innerHTML = `<thead><tr><th></th>${ks.map(k => `<th class="${k === 'front' ? 'vo' : 'hi'}">${NAME[k]}</th>`).join('')}</tr></thead><tbody>${rows.map(([l, f]) => `<tr><td>${l}</td>${ks.map(k => `<td>${f(k)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  const times = a => a.length ? `<div class="tt">${a.slice(0, 10).map(t => `<button class="ghost" data-t="${t.toFixed(2)}">${t.toFixed(1).replace('.', ',')} s</button>`).join('')}${a.length > 10 ? `<span class="mut small">und ${a.length - 10} weitere</span>` : ''}</div>` : '';
+  $('#dets').innerHTML = ks.map(k => { const q = S[k];
+    return `<div class="det"><h4 class="${k === 'front' ? 'vo' : 'hi'}">${NAME[k]}</h4>
+      <div class="row2"><span>Pack-down</span><b class="${q.packdown.length ? 'bad' : ''}">${q.packdown.length}×</b></div>${times(q.packdown)}
+      <div class="row2"><span>Pogo</span><b class="${q.pogo.length ? 'bad' : ''}">${q.pogo.length}×</b></div>${times(q.pogo)}
+      ${q.bob != null ? `<div class="row2"><span>Wippen im Pedaltakt</span><b class="${q.bob >= 0.1 ? 'bad' : ''}">${P(q.bob)} der Zeit</b></div>` : ''}</div>`; }).join('');
+}
+$('#dets').addEventListener('click', e => {
+  const t = +e.target.dataset.t; if (!cur || !isFinite(t)) return;
+  sel = [Math.max(cur.t[0], t - 3), Math.min(cur.t[cur.t.length - 1], t + 3)]; refresh();
+  $('#verlauf').scrollIntoView({ behavior: 'smooth' });
+});
+
 function renderHist() {
   const ser = f => KEYS.filter(k => stats[k]).map(k => ({ vals: stats[k][f], color: k === 'front' ? C.bl : C.or, fill: true }));
-  hist($('#hT'), ser('travelHist'), 't'); hist($('#hV'), ser('velHist'), 'v'); renderExtras(); drawCalCurves();
+  hist($('#hT'), ser('travelHist'), 't'); hist($('#hV'), ser('velHist'), 'v'); renderExtras(); renderStrokes(); drawCalCurves();
   $('#hsnote').textContent = `Ø Geschwindigkeit in mm/s, Grenze ${cfg.hs} mm/s`;
   let mx = 1;
   for (const k of KEYS) { const s = stats[k]; if (s) mx = Math.max(mx, s.comp.ls, s.comp.hs, s.reb.ls, s.reb.hs); }
@@ -383,7 +461,7 @@ $('#sf').addEventListener('submit', e => {
   const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = $('#' + id).value.trim();
   lsSet(LS.setup, setup);
   const now = new Date();
-  const entry = { id: 'r' + now.getTime(), saved: now.getTime(), date: now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), name: cur.name, demo: cur.demo, track: $('#s_track').value.trim(), note: $('#s_note').value.trim(), rate: $('#s_rate').value === '' ? null : Math.min(10, Math.max(0, Math.round(+$('#s_rate').value) || 0)), sel: sel.map(x => +x.toFixed(2)), setup, stats: JSON.parse(JSON.stringify(stats)) };
+  const entry = { id: 'r' + now.getTime(), saved: now.getTime(), date: now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), name: cur.name, demo: cur.demo, track: $('#s_track').value.trim(), note: $('#s_note').value.trim(), tags: $('#s_tags').value.split(',').map(x => x.trim().slice(0, 30)).filter(Boolean).slice(0, 10), bike: activeBike().name, rate: $('#s_rate').value === '' ? null : Math.min(10, Math.max(0, Math.round(+$('#s_rate').value) || 0)), sel: sel.map(x => +x.toFixed(2)), setup, stats: JSON.parse(JSON.stringify(stats)) };
   history = history.filter(h => h.id !== entry.id).concat(entry);
   lsSet(LS.runs, history);
   $('#saved').textContent = 'Gespeichert';
@@ -391,12 +469,13 @@ $('#sf').addEventListener('submit', e => {
   renderHistory();
 });
 function renderHistory() {
-  const list = history.slice().sort((a, b) => b.saved - a.saved);
+  const fq = ($('#hfilter')?.value || '').trim().toLowerCase();
+  const list = history.slice().sort((a, b) => b.saved - a.saved).filter(h => !fq || [h.track, h.name, h.note, h.bike, ...(h.tags || [])].join(' ').toLowerCase().includes(fq));
   picks = picks.filter(id => list.some(h => h.id === id));
   $('#hist').innerHTML = list.length ? list.map(h => {
     const r = h.stats.rear, f = h.stats.front, bt = r ? Number(r.bottoms) || 0 : 0;
-    return `<div class="hr"><input type="checkbox" data-id="${esc(h.id)}" ${picks.includes(h.id) ? 'checked' : ''} aria-label="Zum Vergleich wählen"><div><div class="n">${esc(h.track || h.name)}${h.demo ? ' <span class="mut small">· Demo</span>' : ''}</div><div class="mut small">${esc(h.date)} · ${esc(h.name)}${f ? ` · Gabel max ${P(f.maxP)}` : ''}${r ? ` · Dämpfer max ${P(r.maxP)}, ${bt}× Durchschlag` : ''}${h.rate != null ? ' · Bewertung ' + Number(h.rate) + '/10' : ''}${h.note ? ' · ' + esc(h.note) : ''}</div></div><button class="ghost" data-del="${esc(h.id)}">Löschen</button></div>`;
-  }).join('') : '<p class="mut">Noch keine Läufe gespeichert. Lauf laden, Abschnitt wählen, Setup eintragen und speichern.</p>';
+    return `<div class="hr"><input type="checkbox" data-id="${esc(h.id)}" ${picks.includes(h.id) ? 'checked' : ''} aria-label="Zum Vergleich wählen"><div><div class="n">${esc(h.track || h.name)}${h.demo ? ' <span class="mut small">· Demo</span>' : ''}${h.bike ? ` <span class="chip">${esc(h.bike)}</span>` : ''}${(h.tags || []).map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div><div class="mut small">${esc(h.date)} · ${esc(h.name)}${f ? ` · Gabel max ${P(f.maxP)}` : ''}${r ? ` · Dämpfer max ${P(r.maxP)}, ${bt}× Durchschlag` : ''}${h.rate != null ? ' · Bewertung ' + Number(h.rate) + '/10' : ''}${h.note ? ' · ' + esc(h.note) : ''}</div></div><button class="ghost" data-del="${esc(h.id)}">Löschen</button></div>`;
+  }).join('') : (fq ? '<p class="mut">Kein gespeicherter Lauf passt zum Filter.</p>' : '<p class="mut">Noch keine Läufe gespeichert. Lauf laden, Abschnitt wählen, Setup eintragen und speichern.</p>');
   renderCompare();
 }
 $('#hist').addEventListener('change', e => {
@@ -454,7 +533,7 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 $('#exp').addEventListener('click', () => {
-  download(`nisa-suspension-${today()}.json`, JSON.stringify({ format: 'nisa-suspension', version: 1, config: cfg, runs: history }), 'application/json');
+  download(`nisa-suspension-${today()}.json`, JSON.stringify({ format: 'nisa-suspension', version: 1, config: cfg, bikes: (saveBike(), bikes), runs: history }), 'application/json');
   say(`${history.length === 1 ? '1 Lauf' : history.length + ' Läufe'} und die Einstellungen gesichert`);
 });
 
@@ -473,11 +552,11 @@ const cEntry = e => {
   if (rear) st.rear = rear; if (front) st.front = front;
   if (!rear && !front) return null;
   const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = txt(e.setup?.[id], 40);
-  return { id: e.id, saved: fin(e.saved), date: txt(e.date, 40), name: txt(e.name, 120), demo: !!e.demo, track: txt(e.track), note: txt(e.note, 400), rate: isFinite(+e.rate) && e.rate !== null && e.rate !== '' ? Math.min(10, Math.max(0, Math.round(+e.rate))) : null, sel: nums(e.sel, 2), setup, stats: st };
+  return { id: e.id, saved: fin(e.saved), date: txt(e.date, 40), name: txt(e.name, 120), demo: !!e.demo, track: txt(e.track), note: txt(e.note, 400), tags: Array.isArray(e.tags) ? e.tags.slice(0, 10).map(x => txt(x, 30)).filter(Boolean) : [], bike: txt(e.bike, 60), rate: isFinite(+e.rate) && e.rate !== null && e.rate !== '' ? Math.min(10, Math.max(0, Math.round(+e.rate))) : null, sel: nums(e.sel, 2), setup, stats: st };
 };
 const cCal = c => { const p = Array.isArray(c) ? c.slice(0, 60).map(q => [fin(q?.[0], NaN), fin(q?.[1], NaN)]).filter(q => isFinite(q[0]) && isFinite(q[1])) : []; return p.length >= 2 ? p : null; };
 const cSide = (o, d, extra) => ({ hub: Math.max(1, fin(o?.hub, d.hub)), sag: [fin(o?.sag?.[0], d.sag[0]), fin(o?.sag?.[1], d.sag[1])], cal: cCal(o?.cal), ...extra });
-const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil' }) });
+const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), minLen: Math.max(1, fin(c?.minLen, 10)), minDur: Math.max(0, fin(c?.minDur, 20)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil' }) });
 
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -490,8 +569,17 @@ $('#imp').addEventListener('change', async e => {
     const have = new Set(history.map(h => h.id));
     const fresh = ok.filter(r => !have.has(r.id));
     history = history.concat(fresh); lsSet(LS.runs, history);
+    if (Array.isArray(j.bikes)) {
+      const haveB = new Set(bikes.list.map(x => x.id));
+      for (const x of j.bikes.slice(0, 30)) {
+        if (!x || typeof x.id !== 'string' || !/^b\d+$/.test(x.id) || haveB.has(x.id)) continue;
+        const su = {}; for (const [id] of [...FORK, ...SHOCK]) su[id] = txt(x.setup?.[id], 40);
+        bikes.list.push({ id: x.id, name: txt(x.name, 60) || 'Bike', cfg: cCfg(x.cfg), setup: su });
+      }
+      lsSet(LSB, bikes); renderBikes();
+    }
     if (j.config) {
-      cfg = cCfg(j.config); lsSet(LS.cfg, cfg); fillCfg();
+      cfg = cCfg(j.config); lsSet(LS.cfg, cfg); fillCfg(); saveBike();
       const curName = cur?.name; runs = runs.map(rebuild); cur = runs.find(r => r.name === curName) || runs[0] || null;
       refresh();
     }

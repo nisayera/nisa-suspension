@@ -42,3 +42,14 @@ Der Bereich „Zum Ideal“ rechnet aus den Messwerten **und deinem eingetragene
 3. **Tokens** gibt es nur bei passendem Sag, als zweiter Schritt hinter dem Klick-Regler.
 
 Klicks werden von ganz zu gezählt: weniger Klicks heißt mehr Dämpfung. Die Schrittgrößen (1 bis 2 Klicks, 1 Token) sind bewusst klein. Alle Faktoren sind Richtwerte und noch nicht an echten Fahrten geprüft.
+
+## Erkennungen
+
+Grundlage ist die Zerlegung in Hübe: ein Hub ist eine Bewegung in eine Richtung, die erst zählt, wenn sich die Richtung um mindestens den **Mindesthub** (Vorgabe 10 mm) umkehrt und die mindestens die **Mindestdauer** (Vorgabe 20 ms) dauert.
+
+| Erkennung | Regel | Vorschlag in „Zum Ideal“ |
+|---|---|---|
+| Pack-down | Druckhübe kommen in weniger als 0,5 s Abstand, und mindestens vier davon beginnen nacheinander jeweils tiefer, insgesamt um mindestens 12 % des Federwegs | ab 2 Ereignissen: LSR 1 Klick auf, bei vielen schnellen Zugbewegungen auch HSR |
+| Pogo | Nach einem Druckhub über mindestens 30 % des Federwegs endet der Zughub mehr als 8 Punkte oberhalb der Sag-Lage und ist mindestens 1,3-mal so schnell wie der Druckhub | ab 2 Ereignissen: LSR 1 Klick zu |
+| Wippen (nur Hinterbau) | In 4-Sekunden-Fenstern mindestens 5 kleine Druckhübe (3 bis 25 mm, unter 400 mm/s) im Abstand von 0,25 bis 1 s, ohne größere Schläge | ab 10 % der Zeit: LSC 2 Klicks zu, bergauf Climb-Hebel |
+| Balance-Steigung | Hauptachsen-Ausgleichsgerade Gabel gegen Heck während der Druckstufe, nur bei erkennbarem Zusammenhang (r² ≥ 0,15) | außerhalb 0,90 bis 1,10: Gabel-HSC 1 Klick |

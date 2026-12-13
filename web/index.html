@@ -136,6 +136,21 @@ a{color:var(--bl)}
 #tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 #tools button{min-height:40px;font-size:15px}
 #warnline{color:var(--warn);font-weight:600;margin-top:6px}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:8px 20px}
+.tbl{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;margin-top:10px}
+.tbl th,.tbl td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right}
+.tbl th:first-child,.tbl td:first-child{text-align:left}
+.tbl th{color:var(--mut);font-weight:600;font-size:14px}
+#dets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;margin-top:12px}
+.det{border:1px solid var(--line);background:var(--card2);border-radius:12px;padding:12px 14px}
+.det h4{margin:0 0 8px;font:700 19px "Barlow Condensed",sans-serif}
+.det .row2{display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:4px 0}
+.det .row2 b{font-variant-numeric:tabular-nums}
+.det .row2 b.bad{color:var(--warn)}
+.tt{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
+.tt button{min-height:30px;padding:0 10px;font-size:13px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:12px;margin-left:4px;color:var(--mut)}
+.bikerow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;align-items:end;margin-top:10px}
 .seg{display:flex;gap:6px;margin:10px 0 2px;flex-wrap:wrap}
 .seg button{min-height:34px;padding:0 14px;font-size:14px}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -226,6 +241,10 @@ a{color:var(--bl)}
       <div class="hc"><h3>Federweg-Nutzung über die Zeit</h3><div class="mut small">Je heller, desto länger war das Fahrwerk in diesem Federwegbereich. Oben = ganz eingefedert.</div>
         <div class="mut small hi" style="margin-top:8px">Dämpfer</div><canvas id="heatR" style="height:120px"></canvas>
         <div class="mut small vo" style="margin-top:6px">Gabel</div><canvas id="heatF" style="height:120px"></canvas></div>
+      <div class="hc" style="grid-column:1/-1"><h3>Hübe</h3><div class="mut small" id="stnote"></div>
+        <div class="g2"><div><div class="mut small" style="margin-top:8px">Hublänge, Anteil der Hübe in %</div><canvas id="hL" style="height:200px"></canvas></div><div><div class="mut small" style="margin-top:8px">Geschwindigkeit je Hub (Ø mm/s), Anteil der Hübe in %</div><canvas id="hS" style="height:200px"></canvas></div></div>
+        <div class="scroll"><table class="tbl" id="sttab"></table></div></div>
+      <div class="hc" style="grid-column:1/-1"><h3>Erkennungen</h3><div class="mut small">Typische Fehlbilder: Pack-down (Fahrwerk sackt in Schlagfolgen ab), Pogo (federt nach großen Schlägen über die Sag-Lage hinaus), Wippen im Pedaltakt. Klick auf eine Zeit springt zur Stelle, zurück mit „Ganze Aufnahme“.</div><div id="dets"></div></div>
       <div class="hc" style="grid-column:1/-1"><h3>Low- und Highspeed</h3><div class="mut small" id="hsnote"></div><div id="speeds"></div></div>
     </div>
   </div>
@@ -242,6 +261,7 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
 <section id="setup" class="band" style="padding-top:8px">
   <div class="wrap">
     <h2>Setup zu diesem Lauf</h2>
+    <p class="mut small" id="bikeline" style="margin:-8px 0 14px"></p>
     <form id="sf">
       <div class="cols">
         <fieldset><div class="lg vo">Gabel</div><div class="g" id="fsF"></div></fieldset>
@@ -250,6 +270,7 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
       <div class="cols">
         <label>Strecke / Abschnitt<input id="s_track" placeholder="z. B. Hometrail Abfahrt 2"></label>
         <label>Notiz<input id="s_note" placeholder="Gefühl, Bedingungen, Reifendruck"></label>
+        <label>Stichwörter, mit Komma getrennt<input id="s_tags" placeholder="z. B. nass, Bikepark, neue Reifen"></label>
         <label>Bewertung (0 bis 10)<input id="s_rate" type="number" min="0" max="10" step="1" inputmode="numeric" placeholder="Wie gut hat es sich angefühlt?"></label>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center"><button type="submit">Lauf mit Setup speichern</button><span id="saved"></span></div>
@@ -313,6 +334,7 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
   <div class="wrap">
     <h2>Gespeicherte Läufe vergleichen</h2>
     <p class="mut small" style="margin-top:-6px">Zwei Läufe ankreuzen. A ist der ältere, B der neuere.</p>
+    <label style="max-width:420px;margin-bottom:12px">Läufe filtern<input id="hfilter" type="search" placeholder="Strecke, Stichwort, Bike, Notiz"></label>
     <div id="hist"></div>
     <div id="cmp"></div>
   </div>
@@ -327,6 +349,8 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
 <section id="einst" class="band" style="padding-top:8px">
   <div class="wrap">
     <h2>Einstellungen und Kalibrierung</h2>
+    <div class="hc" style="margin-bottom:16px"><h3>Bike</h3><div class="mut small">Jedes Bike hat eigene Kalibrierung, Federwege, Sag-Ziele und ein eigenes Setup.</div>
+      <div class="bikerow"><label>Aktives Bike<select id="bike"></select></label><label>Name<input id="bikeName" maxlength="60"></label><button type="button" id="bikeNew" class="ghost">Neues Bike</button><button type="button" id="bikeDel" class="ghost">Bike löschen</button></div></div>
     <form id="cf">
       <div class="cols">
         <fieldset><div class="lg vo">Gabel</div><div class="g">
@@ -346,6 +370,8 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
       <div class="hc" style="margin-top:16px"><h3>Kalibrierkurven</h3><div class="mut small" id="calnote">Radweg über dem Drehwinkel. Eine gerade Linie heißt: gleichmäßige Übersetzung. Knicke zeigen die Progression.</div><canvas id="calc" style="height:220px" aria-label="Kalibrierkurven"></canvas></div>
       <div class="cols" style="margin-top:16px">
         <label>Grenze Low-/Highspeed (mm/s Radgeschwindigkeit)<input id="c_hs" type="number"></label>
+        <label>Mindesthub für die Hub-Auswertung (mm)<input id="c_minlen" type="number" step="1"></label>
+        <label>Mindestdauer je Hub (ms)<input id="c_mindur" type="number" step="1"></label>
         <div style="display:flex;align-items:end;gap:12px;flex-wrap:wrap"><button type="submit">Übernehmen und neu berechnen</button><span id="cfok" class="mut"></span></div>
       </div>
       <p class="mut small">Winkel von der Live-Seite des Loggers (http://192.168.4.1) ablesen. Zum Kalibrieren die Feder ausbauen (bei Luft: Luft ablassen), dann den Hinterbau in Schritten einfedern und je Schritt Winkel und Radweg an der Achse notieren. Ohne Kalibrierung rechnet die Seite linear über den gemessenen Bereich, das ist nur eine grobe Schätzung. Läuft der Winkel über 0°/360°, wird das automatisch herausgerechnet.</p>
