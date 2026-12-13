@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nisa-suspension · Fahrwerks-Telemetrie</title>
+<meta name="description" content="Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ESP32-Logger mit AS5600-Winkelsensoren und Auswertung im Browser mit Setup-Hinweisen.">
+<meta name="theme-color" content="#ff5a1f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(fonts/barlow-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:500;font-display:swap;src:url(fonts/barlow-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(fonts/barlow-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:600;font-display:swap;src:url(fonts/barlow-condensed-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121418);--ink:light-dark(#15181c,#eceef0);--mut:light-dark(#5b626a,#9aa3ad);--line:light-dark(#e2e4e7,#2a2f36);--card:light-dark(#f4f5f6,#1a1d22);--or:#ff5a1f;--bl:light-dark(#1f6fd6,#5aa2ff);--bad:light-dark(#c81e33,#ff6b7d);--warn:light-dark(#b86e00,#ffb54a);--ok:light-dark(#18804a,#4fd08a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,3.4vw,38px);margin-bottom:14px}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,.btn{font:600 16px Barlow,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button.ghost,.btn.ghost{background:transparent;color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.btn:focus-within{outline:3px solid var(--bl);outline-offset:2px}
+input,select,textarea{font:16px Barlow,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:8px 10px;width:100%}
+label{font-size:14px;color:var(--mut);display:grid;gap:4px}
+.mut{color:var(--mut)}.small{font-size:14px}
+.scroll{overflow-x:auto}
+.vo{color:var(--bl)}.hi{color:var(--or)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#head{background:var(--or);color:#111}
+#head h1{font-size:clamp(36px,5vw,52px)}
+#head .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+#head button,#head .btn{border-color:#111;background:#111;color:#fff}
+#head button.ghost,#head .btn.ghost{background:transparent;color:#111}
+#head p{margin:6px 0 0;max-width:70ch}
+#runs{display:flex;flex-wrap:wrap;gap:8px}
+#runs button{min-height:36px;padding:0 12px;font-size:15px;background:transparent;color:#111;border-color:#111a}
+#runs button[aria-pressed=true]{background:#111;color:#fff;border-color:#111}
+#file,#imp{position:absolute;opacity:0;width:1px;height:1px}
+#nav{display:flex;gap:18px;margin-top:18px;font-weight:600}
+#nav a{color:#111;flex:none}
+#drop{display:none;position:fixed;inset:0;background:#ff5a1fcc;z-index:9;align-items:center;justify-content:center;font:700 40px "Barlow Condensed",sans-serif;color:#111}
+body.dragging #drop{display:flex}
+</style>
+<header id="head" class="band">
+  <div class="wrap">
+    <h1>Fahrwerks-Telemetrie</h1>
+    <p>Log vom ESP32 laden, Abfahrt im Verlauf markieren, Hinweise lesen, Klicks ändern, neuen Lauf vergleichen.</p>
+    <div class="row">
+      <label class="btn" for="file" style="color:#fff">Logdatei öffnen</label>
+      <input id="file" type="file" accept=".bin,.BIN" multiple>
+      <button id="demo" class="ghost">Demo-Lauf laden</button>
+      <button id="exp" class="ghost" title="Gespeicherte Läufe und Einstellungen als Datei sichern">Läufe sichern</button>
+      <label class="btn ghost" for="imp" title="Gesicherte Läufe und Einstellungen aus einer Datei laden">Läufe laden</label>
+      <input id="imp" type="file" accept=".json,application/json">
+      <div id="runs" aria-label="Geladene Läufe"></div>
+    </div>
+    <div id="msg" class="small" role="status" style="min-height:22px;margin-top:10px;font-weight:600"></div>
+    <nav id="nav" class="scroll"><a href="#verlauf">Verlauf</a><a href="#hinweise">Hinweise</a><a href="#histo">Histogramme</a><a href="#setup">Setup</a><a href="#vergleich">Vergleich</a><a href="#einst">Einstellungen</a></nav>
+  </div>
+</header>
+<div id="drop">Datei loslassen</div>
+
+<style>
+#verlauf .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 20px;align-items:baseline}
+#title{font-size:clamp(26px,3vw,34px)}
+.leg{display:flex;gap:16px;font-weight:600}
+.leg i{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+#tlbox{position:relative;margin-top:10px}
+#tl,#tlo,#ov{display:block;width:100%;touch-action:pan-y}
+#tl{height:clamp(240px,38vh,380px)}
+#tlo{position:absolute;inset:0;height:100%}
+#ov{height:56px;margin-top:8px;cursor:ew-resize}
+#read{min-height:24px;font-variant-numeric:tabular-nums;margin-top:6px}
+#tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#tools button{min-height:40px;font-size:15px}
+#warnline{color:var(--warn);font-weight:600;margin-top:6px}
+</style>
+<section id="verlauf" class="band">
+  <div class="wrap">
+    <div class="top">
+      <h2 id="title">Kein Lauf geladen</h2>
+      <div class="leg"><span><i style="background:var(--bl)"></i>Gabel</span><span><i style="background:var(--or)"></i>Dämpfer</span></div>
+    </div>
+    <div id="sub" class="mut small"></div>
+    <div id="tlbox"><canvas id="tl" aria-label="Federweg über die Zeit in Prozent"></canvas><canvas id="tlo" aria-hidden="true"></canvas></div>
+    <canvas id="ov" aria-label="Übersicht der ganzen Aufnahme, ziehen zum Auswählen"></canvas>
+    <div id="read" class="small mut">Im Verlauf ziehen = Abschnitt auswerten · Doppelklick = alles</div>
+    <div id="tools">
+      <button id="all" class="ghost">Ganze Aufnahme</button>
+      <button id="trim" class="ghost">Stillstand am Anfang/Ende abschneiden</button>
+      <button id="csv" class="ghost" title="Markierten Abschnitt mit 200 Hz exportieren, Semikolon und Dezimalkomma für deutsches Excel">Abschnitt als CSV</button>
+    </div>
+    <div id="warnline"></div>
+  </div>
+</section>
+
+<style>
+#figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:16px}
+.fig{background:var(--card);border-radius:14px;padding:16px 18px}
+.fig h3{margin:0 0 10px;font:700 22px "Barlow Condensed",sans-serif}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px}
+.nums div{display:grid}
+.nums b{font:700 34px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.nums span{font-size:13px;color:var(--mut)}
+.bar{height:8px;border-radius:4px;background:var(--line);margin-top:12px;position:relative;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;border-radius:4px}
+.bar em{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink)}
+</style>
+<section class="band" style="padding-top:0">
+  <div class="wrap"><div id="figs"></div></div>
+</section>
+
+<style>
+#tips{display:grid;gap:12px}
+.tip{border-left:6px solid var(--mut);background:var(--card);border-radius:0 12px 12px 0;padding:14px 16px}
+.tip.bad{border-color:var(--bad)}.tip.warn{border-color:var(--warn)}.tip.info{border-color:var(--bl)}.tip.ok{border-color:var(--ok)}
+.tip h3{margin:0;font:700 21px/1.15 "Barlow Condensed",sans-serif}
+.tip p{margin:6px 0 0;max-width:80ch}
+.tip .act{font-weight:600}
+</style>
+<section id="hinweise" class="band" style="padding-top:8px">
+  <div class="wrap">
+    <h2>Setup-Hinweise</h2>
+    <p class="mut small" style="margin-top:-6px">Regelbasierte Richtwerte für den markierten Abschnitt. Immer nur eine Sache ändern und dann einen neuen Lauf auf derselben Strecke vergleichen.</p>
+    <div id="tips"></div>
+  </div>
+</section>
+
+<style>
+#histo .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:16px}
+.hc{background:var(--card);border-radius:14px;padding:16px 18px}
+.hc h3{margin:0;font:700 22px "Barlow Condensed",sans-serif}
+.hc canvas{display:block;width:100%;height:230px;margin-top:8px}
+#speeds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px 28px;margin-top:8px}
+#speeds>div{display:grid;gap:10px;align-content:start}
+.sp{display:grid;grid-template-columns:5.5em minmax(0,1fr) 3.5em;gap:10px;align-items:center;font-size:14px}
+.sp .tr{height:14px;background:var(--line);border-radius:4px;position:relative}
+.sp .tr i{position:absolute;inset:0 auto 0 0;border-radius:4px}
+.sp b{font-variant-numeric:tabular-nums;text-align:right}
+</style>
+<section id="histo" class="band" style="padding-top:8px">
+  <div class="wrap">
+    <h2>Histogramme</h2>
+    <div class="g">
+      <div class="hc"><h3>Federweg</h3><div class="mut small">Zeitanteil je Federwegbereich in %</div><canvas id="hT"></canvas></div>
+      <div class="hc"><h3>Geschwindigkeit</h3><div class="mut small">← Zugstufe · Druckstufe →, Radgeschwindigkeit in mm/s</div><canvas id="hV"></canvas></div>
+      <div class="hc" style="grid-column:1/-1"><h3>Low- und Highspeed</h3><div class="mut small" id="hsnote"></div><div id="speeds"></div></div>
+    </div>
+  </div>
+</section>
+
+<style>
+#setup form{display:grid;gap:16px}
+#setup .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+fieldset{border:0;background:var(--card);border-radius:14px;padding:14px 16px;margin:0}
+fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.lg{font:700 22px "Barlow Condensed",sans-serif;margin-bottom:8px}
+#saved{font-weight:600;color:var(--ok);min-height:24px}
+</style>
+<section id="setup" class="band" style="padding-top:8px">
+  <div class="wrap">
+    <h2>Setup zu diesem Lauf</h2>
+    <form id="sf">
+      <div class="cols">
+        <fieldset><div class="lg vo">Gabel</div><div class="g" id="fsF"></div></fieldset>
+        <fieldset><div class="lg vo hi">Dämpfer</div><div class="g" id="fsR"></div></fieldset>
+      </div>
+      <div class="cols">
+        <label>Strecke / Abschnitt<input id="s_track" placeholder="z. B. Hometrail Abfahrt 2"></label>
+        <label>Notiz<input id="s_note" placeholder="Gefühl, Bedingungen, Reifendruck"></label>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center"><button type="submit">Lauf mit Setup speichern</button><span id="saved"></span></div>
+      <p class="mut small" style="margin:0">Klicks immer von ganz zu (im Uhrzeigersinn) zählen. Gespeichert werden Kennzahlen und Histogramme des markierten Abschnitts, nicht die Rohdaten.</p>
+    </form>
+  </div>
+</section>
+
+<style>
+#hist{display:grid;gap:8px}
+.hr{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:8px 12px}
+.hr input{width:24px;min-height:24px;height:24px;accent-color:var(--or)}
+.hr .n{font-weight:600}
+.hr button{min-height:40px;padding:0 12px;font-size:14px}
+#cmp{margin-top:20px}
+#cmp table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+#cmp th,#cmp td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}
+#cmp th:first-child,#cmp td:first-child{text-align:left}
+.up{color:var(--ok)}.dn{color:var(--bad)}
+#cmpch{display:flex;gap:8px;margin:12px 0}
+#cmpch button[aria-pressed=false]{background:transparent;color:var(--ink)}
+</style>
+<section id="vergleich" class="band" style="padding-top:8px">
+  <div class="wrap">
+    <h2>Gespeicherte Läufe vergleichen</h2>
+    <p class="mut small" style="margin-top:-6px">Zwei Läufe ankreuzen. A ist der ältere, B der neuere.</p>
+    <div id="hist"></div>
+    <div id="cmp"></div>
+  </div>
+</section>
+
+<style>
+#einst .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+#einst fieldset .g{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+#einst textarea{min-height:150px;font-family:ui-monospace,Menlo,monospace;font-size:15px;grid-column:1/-1}
+#einst .full{grid-column:1/-1}
+</style>
+<section id="einst" class="band" style="padding-top:8px">
+  <div class="wrap">
+    <h2>Einstellungen und Kalibrierung</h2>
+    <form id="cf">
+      <div class="cols">
+        <fieldset><div class="lg vo">Gabel</div><div class="g">
+          <label>Federweg (mm)<input id="c_fhub" type="number" inputmode="decimal"></label>
+          <label>Sag-Ziel von (%)<input id="c_fs0" type="number"></label>
+          <label>Sag-Ziel bis (%)<input id="c_fs1" type="number"></label>
+          <label class="full">Kalibrierung: eine Zeile je Punkt „Winkel, Radweg in mm“<textarea id="c_fcal" placeholder="60, 0&#10;100, 80&#10;140, 160"></textarea></label>
+        </div></fieldset>
+        <fieldset><div class="lg hi">Dämpfer / Hinterbau</div><div class="g">
+          <label>Federweg Rad (mm)<input id="c_rhub" type="number" inputmode="decimal"></label>
+          <label>Sag-Ziel von (%)<input id="c_rs0" type="number"></label>
+          <label>Sag-Ziel bis (%)<input id="c_rs1" type="number"></label>
+          <label>Feder<select id="c_spring"><option value="coil">Stahlfeder</option><option value="air">Luft</option></select></label>
+          <label class="full">Kalibrierung: eine Zeile je Punkt „Winkel, Radweg in mm“<textarea id="c_rcal" placeholder="212.0, 0&#10;206.6, 30&#10;201.3, 60"></textarea></label>
+        </div></fieldset>
+      </div>
+      <div class="cols" style="margin-top:16px">
+        <label>Grenze Low-/Highspeed (mm/s Radgeschwindigkeit)<input id="c_hs" type="number"></label>
+        <div style="display:flex;align-items:end;gap:12px;flex-wrap:wrap"><button type="submit">Übernehmen und neu berechnen</button><span id="cfok" class="mut"></span></div>
+      </div>
+      <p class="mut small">Winkel von der Live-Seite des Loggers (http://192.168.4.1) ablesen. Zum Kalibrieren die Feder ausbauen (bei Luft: Luft ablassen), dann den Hinterbau in Schritten einfedern und je Schritt Winkel und Radweg an der Achse notieren. Ohne Kalibrierung rechnet die Seite linear über den gemessenen Bereich, das ist nur eine grobe Schätzung. Läuft der Winkel über 0°/360°, wird das automatisch herausgerechnet.</p>
+    </form>
+  </div>
+</section>
+
+
+<style>
+#foot{background:var(--card)}
+#foot a{color:var(--ink)}
+</style>
+<footer id="foot" class="band">
+  <div class="wrap small mut">
+    nisa-suspension · Selbstbau-Fahrwerkstelemetrie · <a href="https://github.com/nisayera/nisa-suspension">Quellcode und Bauanleitung auf GitHub</a> · MIT-Lizenz<br>
+    Alle Daten bleiben in deinem Browser, es wird nichts hochgeladen. Die Setup-Hinweise sind Richtwerte und ersetzen kein Fahrgefühl.
+  </div>
+</footer>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

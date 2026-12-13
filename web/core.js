@@ -1,0 +1,293 @@
+// ===== Analyse-Kern (ohne DOM) =====
+const COUNTS = 4096, INV = 0xFFFF;
+
+function parseBin(buf) {
+  const dv = new DataView(buf);
+  const magic = buf.byteLength >= 16 ? String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3)) : '';
+  if (magic !== 'SUSP') throw new Error('Keine gültige Logdatei (Header „SUSP“ fehlt)');
+  const rate = dv.getUint16(6, true) || 1000, mask = dv.getUint8(8);
+  const n = Math.floor((buf.byteLength - 16) / 8);
+  if (n < rate) throw new Error('Aufnahme kürzer als 1 Sekunde');
+  const t = new Float64Array(n), rear = new Uint16Array(n), front = new Uint16Array(n);
+  let wrap = 0, prev = 0;
+  for (let i = 0; i < n; i++) {
+    const o = 16 + i * 8, us = dv.getUint32(o, true);
+    if (i && us < prev) wrap += 4294967296;
+    prev = us;
+    t[i] = (us + wrap) / 1e6;
+    rear[i] = dv.getUint16(o + 4, true);
+    front[i] = dv.getUint16(o + 6, true);
+  }
+  let gaps = 0;
+  for (let i = 1; i < n; i++) if (t[i] - t[i - 1] > 2.5 / rate) gaps++;
+  return { rate, mask, t, raw: { rear, front }, gaps };
+}
+
+// Rohwerte -> Winkel in Grad, über 0/360 hinweg entwickelt, Lücken interpoliert
+function toAngle(raw) {
+  const n = raw.length;
+  let first = -1, valid = 0;
+  for (let i = 0; i < n; i++) if (raw[i] !== INV) { valid++; if (first < 0) first = i; }
+  if (valid < 10) return null;
+  const a = new Float64Array(n);
+  let p = first;
+  a[first] = raw[first] * 360 / COUNTS;
+  for (let i = first + 1; i < n; i++) {
+    if (raw[i] === INV) continue;
+    let x = raw[i] * 360 / COUNTS;
+    x += 360 * Math.round((a[p] - x) / 360);
+    a[i] = x;
+    for (let j = p + 1; j < i; j++) a[j] = a[p] + (x - a[p]) * (j - p) / (i - p);
+    p = i;
+  }
+  for (let i = 0; i < first; i++) a[i] = a[first];
+  for (let i = p + 1; i < n; i++) a[i] = a[p];
+  const med = sampledMedian(a);
+  const k = 360 * Math.floor(med / 360);
+  if (k) for (let i = 0; i < n; i++) a[i] -= k;
+  return { deg: a, bad: n - valid };
+}
+
+function sampledMedian(a, i0 = 0, i1 = a.length) {
+  const step = Math.max(1, Math.floor((i1 - i0) / 4000)), s = [];
+  for (let i = i0; i < i1; i += step) s.push(a[i]);
+  s.sort((x, y) => x - y);
+  return s[s.length >> 1];
+}
+
+// Kalibrierpunkte [[grad, mm], ...] in Eingabereihenfolge
+function prepCal(pts) {
+  const ok = (pts || []).filter(p => isFinite(p[0]) && isFinite(p[1]));
+  if (ok.length < 2) return null;
+  const d = [ok[0][0]];
+  for (let i = 1; i < ok.length; i++) { let x = ok[i][0]; x += 360 * Math.round((d[i - 1] - x) / 360); d.push(x); }
+  const pairs = d.map((x, i) => [x, ok[i][1]]).sort((p, q) => p[0] - q[0]);
+  return { x: pairs.map(p => p[0]), y: pairs.map(p => p[1]) };
+}
+
+function interpLin(x, xs, ys) {
+  const n = xs.length;
+  if (x <= xs[0]) return ys[0] + (x - xs[0]) * (ys[1] - ys[0]) / (xs[1] - xs[0]);
+  if (x >= xs[n - 1]) return ys[n - 1] + (x - xs[n - 1]) * (ys[n - 1] - ys[n - 2]) / (xs[n - 1] - xs[n - 2]);
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; }
+  return ys[lo] + (x - xs[lo]) * (ys[hi] - ys[lo]) / (xs[hi] - xs[lo]);
+}
+
+// Winkel -> Federweg in mm. Ohne Kalibrierung: lineare Schätzung über den gemessenen Bereich.
+function angleToMm(deg, cal, hub) {
+  const n = deg.length, mm = new Float64Array(n);
+  if (cal) {
+    const mid = (cal.x[0] + cal.x[cal.x.length - 1]) / 2;
+    const shift = 360 * Math.round((sampledMedian(deg) - mid) / 360);
+    for (let i = 0; i < n; i++) mm[i] = interpLin(deg[i] - shift, cal.x, cal.y);
+    return { mm, calibrated: true };
+  }
+  const step = Math.max(1, Math.floor(n / 20000)), s = [];
+  for (let i = 0; i < n; i += step) s.push(deg[i]);
+  s.sort((a, b) => a - b);
+  const lo = s[Math.floor(s.length * 0.001)], hi = s[Math.floor(s.length * 0.999)];
+  const med = s[s.length >> 1];
+  const span = Math.max(hi - lo, 1e-6);
+  const topIsLow = (med - lo) < (hi - med); // Fahrer sitzt näher am ausgefederten Ende
+  for (let i = 0; i < n; i++) mm[i] = (topIsLow ? (deg[i] - lo) : (hi - deg[i])) / span * hub * 0.9;
+  return { mm, calibrated: false };
+}
+
+// Geschwindigkeit: Savitzky-Golay 1. Ableitung (Fenster ±halfMs)
+function velocity(mm, rate, halfMs = 10) {
+  const n = mm.length, m = Math.max(2, Math.round(rate * halfMs / 1000)), v = new Float64Array(n);
+  let S = 0;
+  for (let k = 1; k <= m; k++) S += 2 * k * k;
+  for (let i = 0; i < n; i++) {
+    let acc = 0;
+    if (i >= m && i < n - m) {
+      for (let k = 1; k <= m; k++) acc += k * (mm[i + k] - mm[i - k]);
+      v[i] = acc / S * rate;
+    }
+  }
+  for (let i = 0; i < Math.min(m, n); i++) v[i] = v[Math.min(m, n - 1)];
+  for (let i = Math.max(n - m, 0); i < n; i++) v[i] = v[Math.max(n - m - 1, 0)];
+  return v;
+}
+
+const TB = 20, VB = 80, VW = 100, DEAD = 20; // Weg-Bins, Geschw.-Bins, Breite mm/s, Totband
+
+function channelStats(ch, t, i0, i1, hub, hs, rate) {
+  const { mm, v } = ch, n = i1 - i0;
+  const th = new Array(TB).fill(0), vh = new Array(VB).fill(0), fine = new Array(200).fill(0);
+  let max = -1e9, sum = 0, deep = 0, bott = 0, inBott = false;
+  let air = 0, airRun = 0, landings = [];
+  const airMin = Math.round(0.12 * rate);
+  const c = { n: 0, s: 0, ls: 0, lsn: 0, hsn: 0, hss: 0, max: 0 }, r = { n: 0, s: 0, ls: 0, lsn: 0, hsn: 0, hss: 0, max: 0 };
+  for (let i = i0; i < i1; i++) {
+    const x = mm[i], p = x / hub;
+    if (x > max) max = x;
+    sum += x;
+    th[Math.min(TB - 1, Math.max(0, Math.floor(p * TB)))]++;
+    fine[Math.min(199, Math.max(0, Math.floor(p * 200)))]++;
+    if (p >= 0.9) deep++;
+    if (!inBott && p >= 0.97) { bott++; inBott = true; } else if (inBott && p < 0.9) inBott = false;
+    if (p < 0.03) airRun++;
+    else {
+      if (airRun >= airMin) {
+        air++;
+        let pk = 0;
+        for (let j = i; j < Math.min(i1, i + Math.round(0.6 * rate)); j++) if (mm[j] > pk) pk = mm[j];
+        landings.push(pk / hub);
+      }
+      airRun = 0;
+    }
+    const s = v[i];
+    vh[Math.min(VB - 1, Math.max(0, Math.floor(s / VW + VB / 2)))]++;
+    if (s > DEAD) { c.n++; c.s += s; if (s > c.max) c.max = s; if (s > hs) { c.hsn++; c.hss += s; } else { c.lsn++; c.ls += s; } }
+    else if (s < -DEAD) { r.n++; r.s -= s; if (-s > r.max) r.max = -s; if (-s > hs) { r.hsn++; r.hss -= s; } else { r.lsn++; r.ls -= s; } }
+  }
+  const pct = q => { let acc = 0; for (let b = 0; b < 200; b++) { acc += fine[b]; if (acc >= q * n) return (b + 0.5) / 200 * hub; } return hub; };
+  const avg = (s, k) => k ? s / k : 0;
+  return {
+    dur: n / rate, hub,
+    max, maxP: max / hub, avg: sum / n, avgP: sum / n / hub, p95: pct(0.95), p95P: pct(0.95) / hub,
+    deepP: deep / n, bottoms: bott, jumps: air, landAvg: landings.length ? landings.reduce((a, b) => a + b, 0) / landings.length : null,
+    comp: { avg: avg(c.s, c.n), ls: avg(c.ls, c.lsn), hs: avg(c.hss, c.hsn), hsShare: c.n ? c.hsn / c.n : 0, max: c.max, share: c.n / n },
+    reb: { avg: avg(r.s, r.n), ls: avg(r.ls, r.lsn), hs: avg(r.hss, r.hsn), hsShare: r.n ? r.hsn / r.n : 0, max: r.max, share: r.n / n },
+    travelHist: th.map(x => x / n * 100), velHist: vh.map(x => x / n * 100)
+  };
+}
+
+// Stand-Sag: ruhige erste 2 Sekunden der Aufnahme
+function standSag(mm, rate, hub) {
+  const k = Math.min(mm.length, 2 * rate);
+  if (k < rate) return null;
+  let s = 0, q = 0;
+  for (let i = 0; i < k; i++) { s += mm[i]; q += mm[i] * mm[i]; }
+  const m = s / k, sd = Math.sqrt(Math.max(0, q / k - m * m));
+  if (sd > 0.02 * hub || m < 0.05 * hub) return null;
+  return m / hub;
+}
+
+function processRun(parsed, cfg, name, extra = {}) {
+  const run = { name, rate: parsed.rate, t: parsed.t, gaps: parsed.gaps, ch: {}, notes: [], demo: !!extra.demo };
+  for (const key of ['rear', 'front']) {
+    const a = toAngle(parsed.raw[key]);
+    if (!a) continue;
+    const hub = cfg[key].hub;
+    const cal = prepCal(extra.cal ? extra.cal[key] : cfg[key].cal);
+    const { mm, calibrated } = angleToMm(a.deg, cal, hub);
+    const v = velocity(mm, parsed.rate);
+    run.ch[key] = { mm, v, hub, calibrated, bad: a.bad, sag: standSag(mm, parsed.rate, hub) };
+  }
+  if (!run.ch.rear && !run.ch.front) throw new Error('Keine gültigen Sensordaten in der Datei');
+  return run;
+}
+
+function idxAt(t, time) { let lo = 0, hi = t.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= time) lo = m; else hi = m; } return lo; }
+
+function analyze(run, sel, cfg) {
+  const i0 = idxAt(run.t, sel[0]), i1 = Math.max(i0 + run.rate, idxAt(run.t, sel[1]) + 1);
+  const out = {};
+  for (const key of ['rear', 'front']) {
+    const ch = run.ch[key];
+    if (!ch) continue;
+    out[key] = channelStats(ch, run.t, i0, Math.min(i1, run.t.length), ch.hub, cfg.hs, run.rate);
+    out[key].sag = ch.sag;
+    out[key].calibrated = ch.calibrated;
+  }
+  return out;
+}
+
+// ===== Setup-Hinweise (Richtwerte, regelbasiert) =====
+function advise(st, cfg) {
+  const tips = [], P = x => Math.round(x * 100) + ' %', V = x => Math.round(x) + ' mm/s';
+  const name = { rear: 'Dämpfer', front: 'Gabel' };
+  const coil = cfg.rear.spring === 'coil';
+  for (const key of ['front', 'rear']) {
+    const s = st[key];
+    if (!s) continue;
+    const N = name[key], isFork = key === 'front';
+    const tgt = cfg[key].sag;
+    if (!s.calibrated) tips.push({ lvl: 'info', ch: key, t: `${N}: nicht kalibriert`, d: 'Alle mm-Werte sind eine lineare Schätzung aus dem gemessenen Winkelbereich. Für echte Zahlen im Bereich Einstellungen die Kalibrierung eintragen.', a: '' });
+    if (s.sag != null) {
+      if (s.sag < tgt[0] / 100 - 0.02) tips.push({ lvl: 'warn', ch: key, t: `${N}: Sag zu gering (${P(s.sag)})`, d: `Ziel ${tgt[0]}–${tgt[1]} %. Das Fahrwerk steht zu hoch im Federweg und spricht schlechter an.`, a: isFork ? 'Luftdruck in 3–5-psi-Schritten senken.' : (coil ? 'Weichere Feder (ca. 25–50 lb). Vorspannung nicht zum Sag-Einstellen nutzen.' : 'Luftdruck senken.') });
+      else if (s.sag > tgt[1] / 100 + 0.02) tips.push({ lvl: 'warn', ch: key, t: `${N}: Sag zu groß (${P(s.sag)})`, d: `Ziel ${tgt[0]}–${tgt[1]} %. Das Fahrwerk hängt tief und hat weniger Reserve.`, a: isFork ? 'Luftdruck in 3–5-psi-Schritten erhöhen.' : (coil ? 'Härtere Feder (ca. 25–50 lb). Mehr als 1 Umdrehung Vorspannung ist keine Lösung.' : 'Luftdruck erhöhen.') });
+    }
+    if (s.bottoms >= 3 || s.deepP > 0.03) tips.push({ lvl: 'bad', ch: key, t: `${N}: ${s.bottoms}× Durchschlag`, d: `${P(s.deepP)} der Zeit in den letzten 10 % Federweg. ${s.comp.hsShare > 0.35 ? 'Viel Highspeed-Druckstufe: harte Schläge und Landungen.' : 'Passiert eher bei langsamen Bewegungen: das Fahrwerk sackt durch.'}`, a: s.comp.hsShare > 0.35 ? (isFork ? 'HSC 1–2 Klicks zu. Reicht das nicht: 1 Token mehr für mehr Endprogression.' : 'HSC 1–2 Klicks zu. Reicht das nicht: härtere Feder.') : (isFork ? 'LSC 2 Klicks zu oder 3–5 psi mehr.' : 'LSC 2 Klicks zu. Bei zu großem Sag: härtere Feder.') });
+    else if (s.maxP < 0.78 && s.dur > 20) tips.push({ lvl: 'warn', ch: key, t: `${N}: nur ${P(s.maxP)} Federweg genutzt`, d: 'Auf einer ruppigen Abfahrt sollten etwa 85–95 % genutzt werden, mit höchstens 1–2 weichen Durchschlägen. Prüf vorher, ob der Abschnitt wirklich hart genug war.', a: isFork ? 'Erst HSC 1–2 Klicks auf. Danach Token raus oder 3–5 psi weniger.' : 'HSC 1–2 Klicks auf. Ist der Sag dabei schon an der Grenze: weichere Feder.' });
+    if (s.avgP > 0.42) tips.push({ lvl: 'warn', ch: key, t: `${N}: sitzt tief im Federweg (Ø ${P(s.avgP)})`, d: 'Ein hoher Durchschnitt kostet Reserve und Geometrie (Lenkwinkel, Tretlager).', a: isFork ? 'LSC 1–2 Klicks zu oder 3–5 psi mehr.' : 'LSC 1–2 Klicks zu. Bleibt es so: härtere Feder.' });
+    else if (s.avgP < 0.15 && s.dur > 20) tips.push({ lvl: 'warn', ch: key, t: `${N}: arbeitet kaum (Ø ${P(s.avgP)})`, d: 'Das Fahrwerk bleibt im oberen Bereich. Das kostet Grip und Komfort.', a: isFork ? 'LSC 1–2 Klicks auf oder 3 psi weniger.' : 'LSC 1–2 Klicks auf.' });
+    // Zug vs. Druck
+    if (s.comp.avg > 0 && s.reb.avg > 0) {
+      const q = s.reb.avg / s.comp.avg;
+      const knob = s.reb.hsShare > 0.35 ? 'LSR, nach harten Schlägen auch HSR,' : 'LSR';
+      if (q > 1.35) tips.push({ lvl: q > 1.5 ? 'warn' : 'info', ch: key, t: `${N}: Zugstufe schnell (Zug Ø ${V(s.reb.avg)}, Druck Ø ${V(s.comp.avg)})`, d: `Der Zug ist ${Math.round((q - 1) * 100)} % schneller als die Druckstufe. Typisch dafür: hektisches Ausfedern, das Bike kickt nach Kanten.`, a: `${knob} 1–2 Klicks zu.` });
+      else if (q < 0.65) tips.push({ lvl: q < 0.55 ? 'warn' : 'info', ch: key, t: `${N}: Zugstufe langsam (Zug Ø ${V(s.reb.avg)}, Druck Ø ${V(s.comp.avg)})`, d: 'Der Zug ist deutlich langsamer als die Druckstufe. In Wurzelfeldern kommt das Fahrwerk dann nicht schnell genug zurück und sackt immer tiefer (Packing).', a: `${knob} 1–2 Klicks auf.` });
+    }
+  }
+  const f = st.front, r = st.rear;
+  if (f && r && f.calibrated && r.calibrated) {
+    const d = f.avgP - r.avgP;
+    if (Math.abs(d) > 0.08) tips.push({ lvl: 'warn', ch: 'both', t: `Balance: ${d > 0 ? 'Front' : 'Heck'} sitzt tiefer (${P(f.avgP)} vorne / ${P(r.avgP)} hinten)`, d: 'Vorne und hinten sollten im Mittel ähnlich tief im Federweg arbeiten. Sonst kippt das Bike nach vorn oder hinten und das Handling leidet.', a: d > 0 ? 'Gabel straffer (psi oder LSC) oder Heck weicher.' : 'Heck straffer (LSC/Feder) oder Gabel weicher.' });
+    const fr = f.reb.avg / f.hub, rr = r.reb.avg / r.hub;
+    if (fr > 0 && rr > 0 && Math.abs(fr / rr - 1) > 0.2) tips.push({ lvl: 'info', ch: 'both', t: `Zugstufen-Balance: ${fr > rr ? 'Gabel' : 'Dämpfer'} federt schneller aus`, d: `Bezogen auf den Federweg ist die Zugstufe vorne ${Math.round(fr / rr * 100)} % so schnell wie hinten. Gleich schnelle Zugstufen halten das Bike ruhig.`, a: fr > rr ? 'Gabel-LSR 1 Klick zu oder Dämpfer-LSR 1 Klick auf.' : 'Dämpfer-LSR 1 Klick zu oder Gabel-LSR 1 Klick auf.' });
+  }
+  const order = { bad: 0, warn: 1, info: 2 };
+  tips.sort((a, b) => order[a.lvl] - order[b.lvl]);
+  if (!tips.some(x => x.lvl !== 'info')) tips.push({ lvl: 'ok', ch: 'both', t: 'Keine Auffälligkeiten in diesem Abschnitt', d: 'Federwegnutzung, Durchschläge, Zug/Druck-Verhältnis und Balance liegen in den Richtwerten.', a: 'Feintuning nach Gefühl, dann mit einem neuen Lauf vergleichen.' });
+  return tips;
+}
+
+// ===== Demo-Daten (physikalisch grob simuliert) =====
+const DEMO_CAL = {
+  rear: [[212, 0], [206.6, 30], [201.3, 60], [196.2, 90], [191.4, 120], [185.0, 160]],
+  front: [[60, 0], [100, 80], [140, 160]]
+};
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function makeDemo(seed = 7) {
+  const rate = 1000, dur = 150, n = rate * dur, R = rng(seed);
+  const events = [];
+  for (let s = 4; s < dur - 4; s += 0.06 + R() * 0.12) events.push({ t: s, imp: 250 + R() * 650 });
+  for (let s = 6; s < dur - 4; s += 0.6 + R() * 1.4) events.push({ t: s, imp: 1300 + R() * 1400 });
+  const jumps = [24, 51, 77, 104, 128];
+  const air = new Uint8Array(n);
+  for (const j of jumps) {
+    const len = 0.45 + R() * 0.35;
+    for (let i = Math.round(j * rate); i < Math.round((j + len) * rate); i++) air[i] = 1;
+    events.push({ t: j + len, imp: 3200 + R() * 900, land: 1 });
+  }
+  events.sort((a, b) => a.t - b.t);
+  const sim = (hub, sag, kBase, cC, cR, delay, scale, prog) => {
+    const out = new Float64Array(n);
+    let s = sag * hub, ds = 0, e = 0;
+    const dt = 1 / rate, del = Math.round(delay * rate);
+    for (let i = 0; i < n; i++) {
+      const ia = Math.max(0, i - del), inAir = air[ia];
+      while (e < events.length && events[e].t * rate + del <= i) { if (!inAir || events[e].land) ds += events[e].imp * scale * (events[e].land ? 1.12 : 1); e++; }
+      const p = s / hub, k = kBase * (1 + prog * p * p * p);
+      const eq = inAir ? 0 : sag * hub;
+      const acc = -k * (s - eq) - (ds > 0 ? cC : cR) * ds;
+      ds += acc * dt; s += ds * dt;
+      if (s > hub) { s = hub; ds = -0.25 * Math.abs(ds); }
+      if (s < 0) { s = 0; ds = 0; }
+      out[i] = s;
+    }
+    return out;
+  };
+  const rearMm = sim(160, 0.31, 520, 26, 14, 0.2, 1.18, 1.8);
+  const frontMm = sim(160, 0.19, 650, 24, 22, 0, 0.7, 6);
+  const toRaw = (mm, pts) => {
+    const cal = prepCal(pts), inv = { x: cal.y.slice(), y: cal.x.slice() };
+    const ord = inv.x.map((x, i) => [x, inv.y[i]]).sort((a, b) => a[0] - b[0]);
+    const xs = ord.map(o => o[0]), ys = ord.map(o => o[1]);
+    const raw = new Uint16Array(mm.length);
+    for (let i = 0; i < mm.length; i++) {
+      const d = interpLin(mm[i], xs, ys) + (R() - 0.5) * 0.12;
+      raw[i] = Math.round((((d % 360) + 360) % 360) / 360 * COUNTS) & 0xFFF;
+    }
+    return raw;
+  };
+  const t = new Float64Array(n);
+  for (let i = 0; i < n; i++) t[i] = i / rate + R() * 2e-5;
+  return { rate, mask: 3, t, raw: { rear: toRaw(rearMm, DEMO_CAL.rear), front: toRaw(frontMm, DEMO_CAL.front) }, gaps: 0 };
+}
+// ===== Ende Analyse-Kern =====

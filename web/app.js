@@ -1,0 +1,404 @@
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const P = x => x == null || !isFinite(x) ? '–' : Math.round(x * 100) + ' %';
+const KEYS = ['front', 'rear'], NAME = { front: 'Gabel', rear: 'Dämpfer' };
+const LS = { cfg: 'fwt.v1.cfg', runs: 'fwt.v1.runs', setup: 'fwt.v1.lastsetup' };
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+
+const DEF = { hs: 200, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, sag: [25, 32], spring: 'coil', cal: null } };
+let cfg = Object.assign(structuredClone(DEF), lsGet(LS.cfg, {}));
+let runs = [], cur = null, sel = [0, 1], stats = null, history = lsGet(LS.runs, []), cmpKey = 'rear', picks = [];
+
+const FORK = [['f_psi', 'Luftdruck', 'psi'], ['f_tok', 'Tokens', ''], ['f_hsc', 'HSC', 'Klicks'], ['f_lsc', 'LSC', 'Klicks'], ['f_hsr', 'HSR', 'Klicks'], ['f_lsr', 'LSR', 'Klicks']];
+const SHOCK = [['r_spring', 'Feder / Druck', 'lb oder psi'], ['r_pre', 'Vorspannung', 'Umdr.'], ['r_hsc', 'HSC', 'Klicks'], ['r_lsc', 'LSC', 'Klicks'], ['r_hsr', 'HSR', 'Klicks'], ['r_lsr', 'LSR', 'Klicks']];
+const field = ([id, l, u]) => `<label>${l}${u ? ' <span class="small">(' + u + ')</span>' : ''}<input id="${id}" inputmode="decimal"></label>`;
+$('#fsF').insertAdjacentHTML('beforeend', FORK.map(field).join(''));
+$('#fsR').insertAdjacentHTML('beforeend', SHOCK.map(field).join(''));
+const last = lsGet(LS.setup, {});
+for (const [id] of [...FORK, ...SHOCK]) $('#' + id).value = last[id] ?? '';
+
+const col = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#888';
+function themeCol(name) { const el = document.createElement('i'); el.style.color = `var(${name})`; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return c; }
+let C = {};
+const readColors = () => { C = { bl: themeCol('--bl'), or: themeCol('--or'), ink: themeCol('--ink'), mut: themeCol('--mut'), line: themeCol('--line'), card: themeCol('--card') }; };
+
+function sizeCanvas(cv) {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const w = Math.max(10, Math.round(r.width)), h = Math.max(10, Math.round(r.height));
+  if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+  const g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
+  return { g, w, h };
+}
+const alpha = (c, a) => c.replace(/^rgb\(([^)]+)\)$/, `rgba($1,${a})`);
+
+// ---------- Konfiguration ----------
+const calText = pts => (pts || []).map(p => p.join(', ')).join('\n');
+const calParse = s => { const pts = s.split(/\n/).map(l => l.replace(/;/g, ',').split(/[,\t ]+/).filter(Boolean).map(x => parseFloat(x.replace(',', '.')))).filter(p => p.length >= 2 && isFinite(p[0]) && isFinite(p[1])).map(p => [p[0], p[1]]); return pts.length >= 2 ? pts : null; };
+function fillCfg() {
+  $('#c_fhub').value = cfg.front.hub; $('#c_rhub').value = cfg.rear.hub;
+  $('#c_fs0').value = cfg.front.sag[0]; $('#c_fs1').value = cfg.front.sag[1];
+  $('#c_rs0').value = cfg.rear.sag[0]; $('#c_rs1').value = cfg.rear.sag[1];
+  $('#c_spring').value = cfg.rear.spring; $('#c_hs').value = cfg.hs;
+  $('#c_fcal').value = calText(cfg.front.cal); $('#c_rcal').value = calText(cfg.rear.cal);
+}
+fillCfg();
+$('#cf').addEventListener('submit', e => {
+  e.preventDefault();
+  const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : d; };
+  cfg = { hs: num('#c_hs', 200),
+    front: { hub: num('#c_fhub', 160), sag: [num('#c_fs0', 15), num('#c_fs1', 20)], cal: calParse($('#c_fcal').value) },
+    rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, cal: calParse($('#c_rcal').value) } };
+  lsSet(LS.cfg, cfg);
+  const curName = cur?.name;
+  runs = runs.map(rebuild);
+  cur = runs.find(r => r.name === curName) || runs[0] || null;
+  fillCfg(); $('#cfok').textContent = 'Übernommen'; setTimeout(() => $('#cfok').textContent = '', 2500);
+  refresh();
+});
+
+// ---------- Läufe laden ----------
+function rebuild(r) {
+  const n = processRun(r.parsed, cfg, r.name, r.demo ? { demo: 1, cal: DEMO_CAL } : {});
+  n.parsed = r.parsed; return n;
+}
+function addRun(parsed, name, demo) {
+  const r = processRun(parsed, cfg, name, demo ? { demo: 1, cal: DEMO_CAL } : {});
+  r.parsed = parsed;
+  runs = runs.filter(x => x.name !== name && (demo || !x.demo)).concat(r);
+  select(r);
+}
+function select(r) {
+  cur = r;
+  sel = [r.t[0], r.t[r.t.length - 1]];
+  $('#runs').innerHTML = runs.map((x, i) => `<button data-i="${i}" aria-pressed="${x === cur}">${esc(x.name)}</button>`).join('');
+  refresh();
+}
+$('#runs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) select(runs[+b.dataset.i]); });
+$('#demo').addEventListener('click', () => addRun(makeDemo(Math.floor(Math.random() * 1e6)), 'Demo-Lauf', true));
+async function loadFiles(files) {
+  for (const f of files) {
+    try { addRun(parseBin(await f.arrayBuffer()), f.name, false); }
+    catch (err) { $('#warnline').textContent = `${f.name}: ${err.message}`; }
+  }
+}
+$('#file').addEventListener('change', e => { loadFiles([...e.target.files]); e.target.value = ''; });
+let dragN = 0;
+addEventListener('dragenter', e => { e.preventDefault(); dragN++; document.body.classList.add('dragging'); });
+addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; document.body.classList.remove('dragging'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dragN = 0; document.body.classList.remove('dragging'); loadFiles([...e.dataTransfer.files]); });
+
+// ---------- Zeitverlauf ----------
+const tl = $('#tl'), tlo = $('#tlo'), ov = $('#ov');
+const PAD = { l: 42, r: 8, t: 10, b: 24 };
+function drawSeries(g, x0, y0, w, h, a, b, dense) {
+  for (const key of KEYS) {
+    const ch = cur.ch[key]; if (!ch) continue;
+    const t = cur.t, i0 = idxAt(t, a), i1 = Math.min(t.length - 1, idxAt(t, b) + 1);
+    const span = b - a, per = (i1 - i0) / w;
+    g.strokeStyle = key === 'front' ? C.bl : C.or; g.lineWidth = dense ? 1.4 : 1;
+    g.beginPath();
+    const Y = mm => y0 + h - Math.max(0, Math.min(1.05, mm / ch.hub)) * h / 1.05;
+    if (per <= 2) {
+      for (let i = i0; i <= i1; i++) { const x = x0 + (t[i] - a) / span * w, y = Y(ch.mm[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+    } else {
+      for (let px = 0; px < w; px++) {
+        const s = i0 + Math.floor(px * per), e = Math.min(i1, i0 + Math.floor((px + 1) * per));
+        let lo = Infinity, hi = -Infinity;
+        for (let i = s; i <= e; i++) { const v = ch.mm[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        g.moveTo(x0 + px + 0.5, Y(lo)); g.lineTo(x0 + px + 0.5, Y(hi));
+      }
+    }
+    g.stroke();
+  }
+}
+function drawTL() {
+  const { g, w, h } = sizeCanvas(tl);
+  if (!cur) return;
+  const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
+  g.font = '12px Barlow, sans-serif'; g.fillStyle = C.mut; g.strokeStyle = C.line; g.lineWidth = 1;
+  for (const p of [0, 25, 50, 75, 100]) {
+    const y = PAD.t + ph - p / 105 * ph;
+    g.beginPath(); g.moveTo(PAD.l, y + 0.5); g.lineTo(w - PAD.r, y + 0.5); g.stroke();
+    g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(p + ' %', PAD.l - 6, y);
+  }
+  const span = sel[1] - sel[0], step = niceStep(span / Math.max(2, pw / 90));
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  for (let s = Math.ceil(sel[0] / step) * step; s <= sel[1]; s += step) g.fillText(fmtT(s, step), PAD.l + (s - sel[0]) / span * pw, h - PAD.b + 6);
+  g.save(); g.beginPath(); g.rect(PAD.l, PAD.t - 2, pw, ph + 4); g.clip();
+  drawSeries(g, PAD.l, PAD.t, pw, ph, sel[0], sel[1], true);
+  g.restore();
+}
+const niceStep = x => { const p = 10 ** Math.floor(Math.log10(x)), m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
+const fmtT = (s, st) => st >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : (st < 1 ? s.toFixed(1) : Math.round(s)) + ' s';
+function drawOV() {
+  const { g, w, h } = sizeCanvas(ov);
+  if (!cur) return;
+  g.fillStyle = C.card; g.fillRect(0, 0, w, h);
+  const T0 = cur.t[0], T1 = cur.t[cur.t.length - 1];
+  drawSeries(g, 0, 4, w, h - 8, T0, T1, false);
+  const xa = (sel[0] - T0) / (T1 - T0) * w, xb = (sel[1] - T0) / (T1 - T0) * w;
+  g.fillStyle = alpha(C.ink, 0.12); g.fillRect(0, 0, xa, h); g.fillRect(xb, 0, w - xb, h);
+  g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(xa + 1, 1, Math.max(2, xb - xa - 2), h - 2);
+}
+function overlay(x, x2) {
+  const { g, w, h } = sizeCanvas(tlo);
+  if (!cur || x == null) return;
+  if (x2 != null) { g.fillStyle = alpha(C.or, 0.18); g.fillRect(Math.min(x, x2), PAD.t, Math.abs(x2 - x), h - PAD.t - PAD.b); }
+  g.strokeStyle = C.ink; g.lineWidth = 1; g.beginPath(); g.moveTo(x + 0.5, PAD.t); g.lineTo(x + 0.5, h - PAD.b); g.stroke();
+}
+const xToT = x => { const pw = tl.getBoundingClientRect().width - PAD.l - PAD.r; return sel[0] + Math.max(0, Math.min(1, (x - PAD.l) / pw)) * (sel[1] - sel[0]); };
+function readout(x) {
+  if (!cur) return;
+  const t = xToT(x), i = idxAt(cur.t, t);
+  const parts = KEYS.filter(k => cur.ch[k]).map(k => { const c = cur.ch[k]; return `<span class="${k === 'front' ? 'vo' : 'hi'}">${NAME[k]} ${Math.round(c.mm[i])} mm (${P(c.mm[i] / c.hub)}) · ${Math.round(c.v[i])} mm/s</span>`; });
+  $('#read').innerHTML = `${t.toFixed(2)} s · ${parts.join(' · ')}`;
+}
+let dragX = null;
+tlo.addEventListener('pointerdown', e => { if (!cur) return; dragX = e.offsetX; tlo.setPointerCapture(e.pointerId); });
+tlo.addEventListener('pointermove', e => { if (!cur) return; readout(e.offsetX); overlay(e.offsetX, dragX); });
+tlo.addEventListener('pointerup', e => {
+  if (dragX != null && Math.abs(e.offsetX - dragX) > 8) {
+    const a = xToT(Math.min(dragX, e.offsetX)), b = xToT(Math.max(dragX, e.offsetX));
+    if (b - a > 1) { sel = [a, b]; refresh(); }
+  }
+  dragX = null; overlay(e.offsetX);
+});
+tlo.addEventListener('pointerleave', () => { if (dragX == null) overlay(null); });
+tlo.addEventListener('pointercancel', () => { dragX = null; overlay(null); });
+tlo.addEventListener('dblclick', () => { if (cur) { sel = [cur.t[0], cur.t[cur.t.length - 1]]; refresh(); } });
+let ovDrag = null;
+const ovT = e => { const r = ov.getBoundingClientRect(), T0 = cur.t[0], T1 = cur.t[cur.t.length - 1]; return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); };
+ov.addEventListener('pointerdown', e => { if (!cur) return; ovDrag = ovT(e); ov.setPointerCapture(e.pointerId); });
+ov.addEventListener('pointermove', e => { if (ovDrag == null) return; const t = ovT(e); if (Math.abs(t - ovDrag) > 1) { sel = [Math.min(t, ovDrag), Math.max(t, ovDrag)]; drawTL(); drawOV(); } });
+ov.addEventListener('pointerup', () => { if (ovDrag != null) { ovDrag = null; refresh(); } });
+$('#all').addEventListener('click', () => { if (cur) { sel = [cur.t[0], cur.t[cur.t.length - 1]]; refresh(); } });
+$('#trim').addEventListener('click', () => {
+  if (!cur) return;
+  const t = cur.t, n = t.length, w = cur.rate;
+  const moving = i => KEYS.some(k => cur.ch[k] && Math.abs(cur.ch[k].v[i]) > 60);
+  let a = 0, b = n - 1;
+  for (let i = 0; i < n; i += w / 10) if (moving(i | 0)) { a = Math.max(0, (i | 0) - w); break; }
+  for (let i = n - 1; i > 0; i -= w / 10) if (moving(i | 0)) { b = Math.min(n - 1, (i | 0) + w); break; }
+  if (t[b] - t[a] > 2) { sel = [t[a], t[b]]; refresh(); }
+});
+
+// ---------- Kennzahlen ----------
+function renderFigs() {
+  $('#figs').innerHTML = KEYS.filter(k => stats[k]).map(k => {
+    const s = stats[k], c = k === 'front' ? 'var(--bl)' : 'var(--or)', tgt = cfg[k].sag;
+    const n = [[P(s.maxP), 'max. Federweg'], [P(s.avgP), 'Ø Federweg'], [P(s.p95P), '95 %-Wert'], [s.bottoms, 'Durchschläge'], [P(s.sag), `Stand-Sag (Ziel ${tgt[0]}–${tgt[1]} %)`], [s.jumps + (s.landAvg ? ` <small style="font-size:16px">· ${P(s.landAvg)}</small>` : ''), 'Sprünge · Ø Landung']];
+    return `<div class="fig"><h3 style="color:${c}">${NAME[k]}${s.calibrated ? '' : ' <span class="mut small">· unkalibriert</span>'}</h3>
+      <div class="nums">${n.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+      <div class="bar" title="Ø und max. Federweg"><i style="width:${Math.min(100, s.maxP * 100)}%;background:${c};opacity:.35"></i><i style="width:${Math.min(100, s.avgP * 100)}%;background:${c}"></i><em style="left:calc(${tgt[0]}% - 1px)"></em><em style="left:calc(${tgt[1]}% - 1px)"></em></div>
+      <div class="mut small" style="margin-top:6px">Balken: Ø (voll) und Maximum (hell), Striche: Sag-Ziel</div></div>`;
+  }).join('');
+}
+function renderTips() {
+  $('#tips').innerHTML = advise(stats, cfg).map(t => `<div class="tip ${t.lvl}"><h3>${esc(t.t)}</h3><p>${esc(t.d)}</p>${t.a ? `<p class="act">→ ${esc(t.a)}</p>` : ''}</div>`).join('');
+}
+
+// ---------- Histogramme ----------
+function hist(cv, series, kind) {
+  const { g, w, h } = sizeCanvas(cv);
+  const pl = 34, pb = 22, pt = 6, pw = w - pl - 6, ph = h - pb - pt;
+  let lo = 0, hi = series[0]?.vals.length || 1;
+  if (kind === 'v') { const m = VB / 2, half = Math.min(m, 30); lo = m - half; hi = m + half; }
+  let max = 0;
+  for (const s of series) for (let i = lo; i < hi; i++) max = Math.max(max, s.vals[i]);
+  max = max || 1; const ys = niceStep(max / 3);
+  g.font = '12px Barlow, sans-serif'; g.fillStyle = C.mut; g.strokeStyle = C.line; g.lineWidth = 1;
+  for (let y = 0; y <= max + 1e-9; y += ys) { const yy = pt + ph - y / max * ph; g.beginPath(); g.moveTo(pl, yy + .5); g.lineTo(w - 6, yy + .5); g.stroke(); g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(+y.toFixed(1) + '', pl - 5, yy); }
+  const nb = hi - lo, bw = pw / nb;
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  if (kind === 'v') {
+    for (let mm = -3000; mm <= 3000; mm += 1000) g.fillText(mm === 0 ? '0' : (mm / 1000) + 'k', pl + ((mm / VW + VB / 2) - lo) / nb * pw, h - pb + 5);
+    const zx = pl + (VB / 2 - lo) / nb * pw; g.strokeStyle = C.ink; g.beginPath(); g.moveTo(zx + .5, pt); g.lineTo(zx + .5, pt + ph); g.stroke();
+    for (const sgn of [-1, 1]) { const x = pl + ((sgn * cfg.hs / VW + VB / 2) - lo) / nb * pw; g.setLineDash([3, 3]); g.strokeStyle = C.mut; g.beginPath(); g.moveTo(x + .5, pt); g.lineTo(x + .5, pt + ph); g.stroke(); g.setLineDash([]); }
+  } else for (let p = 0; p <= 100; p += 25) g.fillText(p + ' %', pl + p / 100 * pw, h - pb + 5);
+  for (const s of series) {
+    g.beginPath(); g.moveTo(pl, pt + ph);
+    for (let i = lo; i < hi; i++) { const y = pt + ph - s.vals[i] / max * ph, x = pl + (i - lo) * bw; g.lineTo(x, y); g.lineTo(x + bw, y); }
+    g.lineTo(pl + pw, pt + ph); g.closePath();
+    if (s.fill) { g.fillStyle = alpha(s.color, 0.28); g.fill(); }
+    g.strokeStyle = s.color; g.lineWidth = s.fill ? 1.5 : 2; if (s.dash) g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]);
+  }
+}
+function renderHist() {
+  const ser = f => KEYS.filter(k => stats[k]).map(k => ({ vals: stats[k][f], color: k === 'front' ? C.bl : C.or, fill: true }));
+  hist($('#hT'), ser('travelHist'), 't'); hist($('#hV'), ser('velHist'), 'v');
+  $('#hsnote').textContent = `Ø Geschwindigkeit in mm/s, Grenze ${cfg.hs} mm/s`;
+  let mx = 1;
+  for (const k of KEYS) { const s = stats[k]; if (s) mx = Math.max(mx, s.comp.ls, s.comp.hs, s.reb.ls, s.reb.hs); }
+  $('#speeds').innerHTML = KEYS.filter(k => stats[k]).map(k => { const s = stats[k];
+    const rows = [['Druck LS', s.comp.ls], ['Druck HS', s.comp.hs], ['Zug LS', s.reb.ls], ['Zug HS', s.reb.hs]];
+    return `<div><b class="${k === 'front' ? 'vo' : 'hi'}">${NAME[k]}</b>${rows.map(([l, v]) => `<div class="sp"><span>${l}</span><div class="tr"><i style="width:${v / mx * 100}%;background:var(${k === 'front' ? '--bl' : '--or'})"></i></div><b>${Math.round(v)}</b></div>`).join('')}<div class="mut small">Highspeed-Anteil: Druck ${P(s.comp.hsShare)}, Zug ${P(s.reb.hsShare)}</div></div>`; }).join('');
+}
+
+// ---------- Gesamtaktualisierung ----------
+function refresh() {
+  readColors();
+  if (!cur) { drawTL(); drawOV(); return; }
+  stats = analyze(cur, sel, cfg);
+  const dur = cur.t[cur.t.length - 1] - cur.t[0];
+  $('#title').textContent = cur.name;
+  $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
+  const w = [];
+  if (cur.gaps) w.push(`${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
+  for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
+  if (!cur.ch.front) w.push('Kein Gabelsensor in dieser Aufnahme');
+  $('#warnline').textContent = w.join(' · ');
+  drawTL(); drawOV(); overlay(null);
+  renderFigs(); renderTips(); renderHist();
+}
+
+// ---------- Speichern & Verlauf ----------
+$('#sf').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!cur || !stats) return;
+  const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = $('#' + id).value.trim();
+  lsSet(LS.setup, setup);
+  const now = new Date();
+  const entry = { id: 'r' + now.getTime(), saved: now.getTime(), date: now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), name: cur.name, demo: cur.demo, track: $('#s_track').value.trim(), note: $('#s_note').value.trim(), sel: sel.map(x => +x.toFixed(2)), setup, stats: JSON.parse(JSON.stringify(stats)) };
+  history = history.filter(h => h.id !== entry.id).concat(entry);
+  lsSet(LS.runs, history);
+  $('#saved').textContent = 'Gespeichert';
+  setTimeout(() => $('#saved').textContent = '', 3000);
+  renderHistory();
+});
+function renderHistory() {
+  const list = history.slice().sort((a, b) => b.saved - a.saved);
+  picks = picks.filter(id => list.some(h => h.id === id));
+  $('#hist').innerHTML = list.length ? list.map(h => {
+    const r = h.stats.rear, f = h.stats.front, bt = r ? Number(r.bottoms) || 0 : 0;
+    return `<div class="hr"><input type="checkbox" data-id="${esc(h.id)}" ${picks.includes(h.id) ? 'checked' : ''} aria-label="Zum Vergleich wählen"><div><div class="n">${esc(h.track || h.name)}${h.demo ? ' <span class="mut small">· Demo</span>' : ''}</div><div class="mut small">${esc(h.date)} · ${esc(h.name)}${f ? ` · Gabel max ${P(f.maxP)}` : ''}${r ? ` · Dämpfer max ${P(r.maxP)}, ${bt}× Durchschlag` : ''}${h.note ? ' · ' + esc(h.note) : ''}</div></div><button class="ghost" data-del="${esc(h.id)}">Löschen</button></div>`;
+  }).join('') : '<p class="mut">Noch keine Läufe gespeichert. Lauf laden, Abschnitt wählen, Setup eintragen und speichern.</p>';
+  renderCompare();
+}
+$('#hist').addEventListener('change', e => {
+  const id = e.target.dataset.id; if (!id) return;
+  picks = e.target.checked ? picks.concat(id).slice(-2) : picks.filter(x => x !== id);
+  renderHistory();
+});
+const delArm = {};
+$('#hist').addEventListener('click', e => {
+  const id = e.target.dataset.del; if (!id) return;
+  if (!delArm[id]) { delArm[id] = 1; e.target.textContent = 'Wirklich?'; setTimeout(() => { delete delArm[id]; renderHistory(); }, 3000); return; }
+  history = history.filter(h => h.id !== id); lsSet(LS.runs, history);
+  renderHistory();
+});
+const MET = [['Max. Federweg', 'maxP', 'p', 0], ['Ø Federweg', 'avgP', 'p', 0], ['95 %-Wert', 'p95P', 'p', 0], ['Durchschläge', 'bottoms', 'n', -1], ['Zeit über 90 %', 'deepP', 'p', -1], ['Stand-Sag', 'sag', 'p', 0], ['Druck Ø (mm/s)', 'comp.avg', 'n', 0], ['Druck Highspeed-Anteil', 'comp.hsShare', 'p', 0], ['Zug Ø (mm/s)', 'reb.avg', 'n', 0], ['Zug Highspeed-Anteil', 'reb.hsShare', 'p', 0]];
+const getp = (o, p) => p.split('.').reduce((a, k) => a == null ? a : a[k], o);
+function renderCompare() {
+  const box = $('#cmp');
+  if (picks.length < 2) { box.innerHTML = picks.length ? '<p class="mut">Noch einen zweiten Lauf ankreuzen.</p>' : ''; return; }
+  const [A, B] = picks.map(id => history.find(h => h.id === id)).sort((a, b) => a.saved - b.saved);
+  const keys = KEYS.filter(k => A.stats[k] && B.stats[k]);
+  if (!keys.includes(cmpKey)) cmpKey = keys[0];
+  if (!cmpKey) { box.innerHTML = '<p class="mut">Die Läufe haben keinen gemeinsamen Sensor.</p>'; return; }
+  const a = A.stats[cmpKey], b = B.stats[cmpKey];
+  const fmt = (v, t) => v == null ? '–' : t === 'p' ? P(v) : Math.round(v);
+  const rows = MET.map(([l, p, t, good]) => {
+    const va = getp(a, p), vb = getp(b, p), d = va != null && vb != null ? vb - va : null;
+    const ds = d == null ? '–' : (d > 0 ? '+' : '') + (t === 'p' ? Math.round(d * 100) + ' Pkt.' : Math.round(d));
+    const cls = d && good === -1 ? (d < 0 ? 'up' : 'dn') : '';
+    return `<tr><td>${l}</td><td>${fmt(va, t)}</td><td>${fmt(vb, t)}</td><td class="${cls}">${ds}</td></tr>`;
+  }).join('');
+  const lab = Object.fromEntries([...FORK, ...SHOCK].map(([id, l]) => [id, (id[0] === 'f' ? 'Gabel ' : 'Dämpfer ') + l]));
+  const diffs = Object.keys(lab).filter(id => (A.setup[id] || '') !== (B.setup[id] || '')).map(id => `<li>${lab[id]}: ${esc(A.setup[id] || '–')} → <b>${esc(B.setup[id] || '–')}</b></li>`).join('');
+  box.innerHTML = `<div id="cmpch">${keys.map(k => `<button data-k="${k}" aria-pressed="${k === cmpKey}">${NAME[k]}</button>`).join('')}</div>
+    <div class="cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px">
+      <div class="hc"><h3>Kennzahlen</h3><div class="mut small">A: ${esc(A.track || A.name)}, ${esc(A.date)} · B: ${esc(B.track || B.name)}, ${esc(B.date)}</div>
+        <div class="scroll"><table><thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <h3 style="margin-top:14px">Setup-Änderungen</h3>${diffs ? `<ul style="margin:6px 0 0;padding-left:20px">${diffs}</ul>` : '<p class="mut">Keine Änderungen eingetragen.</p>'}</div>
+      <div class="hc"><h3>Federweg</h3><div class="mut small">A gestrichelt, B gefüllt</div><canvas id="cT"></canvas><h3 style="margin-top:10px">Geschwindigkeit</h3><canvas id="cV"></canvas></div>
+    </div>`;
+  const colr = cmpKey === 'front' ? C.bl : C.or;
+  hist($('#cT'), [{ vals: a.travelHist, color: C.mut, dash: 1 }, { vals: b.travelHist, color: colr, fill: 1 }], 't');
+  hist($('#cV'), [{ vals: a.velHist, color: C.mut, dash: 1 }, { vals: b.velHist, color: colr, fill: 1 }], 'v');
+}
+$('#cmp').addEventListener('click', e => { const k = e.target.closest('#cmpch button')?.dataset.k; if (k) { cmpKey = k; renderCompare(); } });
+
+
+// ---------- Sichern, Laden, CSV ----------
+const say = t => { $('#msg').textContent = t; clearTimeout(say.t); say.t = setTimeout(() => $('#msg').textContent = '', 6000); };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$('#exp').addEventListener('click', () => {
+  download(`nisa-suspension-${today()}.json`, JSON.stringify({ format: 'nisa-suspension', version: 1, config: cfg, runs: history }), 'application/json');
+  say(`${history.length === 1 ? '1 Lauf' : history.length + ' Läufe'} und die Einstellungen gesichert`);
+});
+
+const fin = (x, d = 0) => { x = Number(x); return Number.isFinite(x) ? x : d; };
+const txt = (x, n = 200) => String(x ?? '').slice(0, n);
+const nums = (a, n) => Array.from({ length: n }, (_, i) => fin(a?.[i]));
+const cDir = d => ({ avg: fin(d?.avg), ls: fin(d?.ls), hs: fin(d?.hs), hsShare: fin(d?.hsShare), max: fin(d?.max), share: fin(d?.share) });
+const cStats = s => (s && typeof s === 'object') ? {
+  dur: fin(s.dur), hub: fin(s.hub, 160), max: fin(s.max), maxP: fin(s.maxP), avg: fin(s.avg), avgP: fin(s.avgP), p95: fin(s.p95), p95P: fin(s.p95P),
+  deepP: fin(s.deepP), bottoms: fin(s.bottoms), jumps: fin(s.jumps), landAvg: s.landAvg == null ? null : fin(s.landAvg),
+  comp: cDir(s.comp), reb: cDir(s.reb), travelHist: nums(s.travelHist, TB), velHist: nums(s.velHist, VB),
+  sag: s.sag == null ? null : fin(s.sag), calibrated: !!s.calibrated } : null;
+const cEntry = e => {
+  if (!e || typeof e.id !== 'string' || !/^r\d{6,}$/.test(e.id)) return null;
+  const st = {}; const rear = cStats(e.stats?.rear), front = cStats(e.stats?.front);
+  if (rear) st.rear = rear; if (front) st.front = front;
+  if (!rear && !front) return null;
+  const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = txt(e.setup?.[id], 40);
+  return { id: e.id, saved: fin(e.saved), date: txt(e.date, 40), name: txt(e.name, 120), demo: !!e.demo, track: txt(e.track), note: txt(e.note, 400), sel: nums(e.sel, 2), setup, stats: st };
+};
+const cCal = c => { const p = Array.isArray(c) ? c.slice(0, 60).map(q => [fin(q?.[0], NaN), fin(q?.[1], NaN)]).filter(q => isFinite(q[0]) && isFinite(q[1])) : []; return p.length >= 2 ? p : null; };
+const cSide = (o, d, extra) => ({ hub: Math.max(1, fin(o?.hub, d.hub)), sag: [fin(o?.sag?.[0], d.sag[0]), fin(o?.sag?.[1], d.sag[1])], cal: cCal(o?.cal), ...extra });
+const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil' }) });
+
+$('#imp').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    if (f.size > 20e6) throw new Error('Datei zu groß');
+    const j = JSON.parse(await f.text());
+    if (j?.format !== 'nisa-suspension' || !Array.isArray(j.runs)) throw new Error('keine nisa-suspension-Sicherung');
+    const ok = j.runs.map(cEntry).filter(Boolean);
+    const have = new Set(history.map(h => h.id));
+    const fresh = ok.filter(r => !have.has(r.id));
+    history = history.concat(fresh); lsSet(LS.runs, history);
+    if (j.config) {
+      cfg = cCfg(j.config); lsSet(LS.cfg, cfg); fillCfg();
+      const curName = cur?.name; runs = runs.map(rebuild); cur = runs.find(r => r.name === curName) || runs[0] || null;
+      refresh();
+    }
+    renderHistory();
+    say(`${fresh.length === 1 ? '1 neuer Lauf' : fresh.length + ' neue Läufe'} geladen${ok.length - fresh.length ? `, ${ok.length - fresh.length} schon vorhanden` : ''}${j.config ? ', Einstellungen übernommen' : ''}`);
+  } catch (err) { say('Laden fehlgeschlagen: ' + err.message); }
+});
+
+$('#csv').addEventListener('click', () => {
+  if (!cur) return;
+  const i0 = idxAt(cur.t, sel[0]), i1 = Math.min(cur.t.length - 1, idxAt(cur.t, sel[1]) + 1), step = Math.max(1, Math.round(cur.rate / 200));
+  const ks = KEYS.filter(k => cur.ch[k]), nm = { front: 'gabel', rear: 'daempfer' };
+  const rows = [['zeit_s', ...ks.flatMap(k => [nm[k] + '_mm', nm[k] + '_mm_pro_s'])].join(';')];
+  for (let i = i0; i <= i1; i += step) rows.push([cur.t[i].toFixed(3), ...ks.flatMap(k => [cur.ch[k].mm[i].toFixed(2), cur.ch[k].v[i].toFixed(1)])].join(';').replace(/\./g, ','));
+  download(`${cur.name.replace(/\.[^.]*$/, '').replace(/[^\w.-]+/g, '_')}_${sel[0].toFixed(0)}-${sel[1].toFixed(0)}s.csv`, rows.join('\r\n'), 'text/csv');
+  say(`CSV mit ${rows.length - 1} Zeilen (200 Hz, Dezimalkomma, Semikolon) gespeichert`);
+});
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+document.fonts?.ready.then(() => { if (cur) refresh(); });
+
+// ---------- Start ----------
+let lastW = 0;
+const ro = new ResizeObserver(() => { const w = document.documentElement.clientWidth; if (w === lastW) return; lastW = w; if (cur) { readColors(); drawTL(); drawOV(); renderHist(); renderCompare(); } });
+ro.observe(document.documentElement);
+const mq = matchMedia('(prefers-color-scheme: dark)');
+mq.addEventListener?.('change', refresh);
+new MutationObserver(refresh).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+readColors();
+addRun(makeDemo(7), 'Demo-Lauf', true);
+renderHistory();
+}
