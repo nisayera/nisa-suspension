@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firmware aufspielen · nisa-suspension</title>
+<meta name="theme-color" content="#0a0e12">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(fonts/barlow-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(fonts/barlow-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
+:root{color-scheme:dark;--bg:#0a0e12;--ink:#e8edf2;--mut:#8794a3;--line:#1f2833;--card:#111820;--card2:#17202a;--or:#ff6a2c;--bl:#35c7e2;--ok:#4fd08a;--warn:#ffb54a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Barlow,system-ui,sans-serif;background-image:radial-gradient(1000px 420px at 85% -120px,color-mix(in srgb,var(--or) 14%,transparent),transparent 70%);background-repeat:no-repeat}
+main{max-width:760px;margin:0 auto;padding:clamp(20px,4vw,48px) 18px 60px}
+a{color:var(--bl)}
+.back{color:var(--mut);text-decoration:none;font-weight:600}
+h1{font:700 clamp(40px,7vw,64px)/1.02 "Barlow Condensed",sans-serif;margin:22px 0 10px}
+.lead{color:var(--mut);font-size:19px;margin:0 0 26px;max-width:52ch}
+.card{border:1px solid var(--line);background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--card) 80%,var(--bg)));border-radius:18px;padding:22px}
+.flash{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;justify-content:space-between}
+.ver{color:var(--mut);font-size:15px}
+.ver b{color:var(--ink);font-weight:600}
+esp-web-install-button button,.btn{font:600 18px Barlow,sans-serif;min-height:54px;padding:0 26px;border-radius:14px;border:0;background:var(--or);color:#1a0b03;cursor:pointer}
+.warn{border-left:4px solid var(--warn);padding:2px 0 2px 14px;color:var(--ink)}
+ol{padding-left:22px;margin:0}ol li{margin:0 0 12px}
+h2{font:700 28px "Barlow Condensed",sans-serif;margin:34px 0 12px}
+.mut{color:var(--mut)}
+code{background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:15px}
+</style>
+<script type="module" src="vendor/esp-web-tools/install-button.js"></script>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← Zur Auswertung</a>
+  <h1>Firmware aufspielen</h1>
+  <p class="lead">ESP32 per USB an den Computer, Knopf drücken, fertig. Du brauchst keine Arduino IDE.</p>
+
+  <div class="card flash">
+    <div class="ver" id="ver">Firmware wird geladen …</div>
+    <esp-web-install-button manifest="firmware/manifest.json">
+      <button slot="activate">ESP32 verbinden und flashen</button>
+      <span slot="unsupported" class="warn">Dein Browser kann nicht auf USB zugreifen. Nimm Chrome oder Edge am Computer (Mac, Windows oder Linux). Safari, Firefox und iPhone gehen nicht.</span>
+      <span slot="not-allowed" class="warn">Das geht nur über eine sichere Verbindung (https).</span>
+    </esp-web-install-button>
+  </div>
+
+  <h2>So geht’s</h2>
+  <ol>
+    <li>ESP32 mit einem <b>Datenkabel</b> an den Computer stecken. Viele Kabel sind reine Ladekabel und der ESP32 taucht dann nicht auf.</li>
+    <li>Auf <b>ESP32 verbinden und flashen</b> klicken und im Fenster den Anschluss wählen. Er heißt meist <code>CP2102</code>, <code>CH340</code> oder <code>USB Serial</code>.</li>
+    <li>„Install“ bestätigen. Das Aufspielen dauert etwa eine Minute.</li>
+    <li>Bleibt es bei „Connecting“ hängen: die Taste <b>BOOT</b> am ESP32 gedrückt halten, bis der Fortschritt losläuft.</li>
+    <li>Danach den ESP32 kurz vom Strom nehmen oder <b>EN</b> drücken. Nach ein paar Sekunden erscheint das WLAN <b>Fahrwerk-Logger</b>.</li>
+  </ol>
+
+  <h2>Gut zu wissen</h2>
+  <p class="mut">Die Aufnahmen auf der SD-Karte bleiben beim Flashen erhalten. Es wird immer die neueste Firmware aus dem Repo aufgespielt, also mit dem WLAN-Passwort <code>federweg123</code>. Wer ein eigenes Passwort will, ändert es in der Firmware und flasht über die Arduino IDE.</p>
+  <p class="mut">Erscheint kein Anschluss: Am Mac und unter Windows fehlt manchmal der Treiber für den USB-Chip. Die Downloadlinks zeigt das Fenster an, wenn kein Gerät gefunden wird.</p>
+  <p class="mut"><a href="https://github.com/nisayera/nisa-suspension/tree/main/firmware">Quellcode der Firmware</a> · Flasher: <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a> (Apache-2.0)</p>
+</main>
+<script>
+fetch('firmware/manifest.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : Promise.reject()).then(m => {
+  document.getElementById('ver').innerHTML = 'Aktuelle Firmware: <b></b>';
+  document.querySelector('#ver b').textContent = m.version;
+}).catch(() => { document.getElementById('ver').textContent = 'Die Firmware ist noch nicht gebaut. Sie erscheint nach dem nächsten Durchlauf bei GitHub.'; });
+</script>
+</body>
+</html>

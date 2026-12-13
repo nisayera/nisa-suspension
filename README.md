@@ -44,6 +44,10 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 
 **Firmware aufspielen**
 
+Am einfachsten im Browser: <https://nisayera.github.io/nisa-suspension/flash.html> in Chrome oder Edge am Computer öffnen, ESP32 per USB anstecken, auf „ESP32 verbinden und flashen“ klicken. GitHub baut die Firmware bei jeder Änderung automatisch neu.
+
+Alternativ mit der Arduino IDE, z. B. um das WLAN-Passwort zu ändern:
+
 1. Arduino IDE öffnen, unter *Einstellungen* bei „Zusätzliche Boardverwalter-URLs“ `https://espressif.github.io/arduino-esp32/package_esp32_index.json` eintragen.
 2. Im Boardverwalter „esp32 by Espressif Systems“ installieren.
 3. Board „ESP32 Dev Module“ wählen, [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](firmware/fahrwerk_logger/fahrwerk_logger.ino) öffnen und hochladen. Zusätzliche Bibliotheken sind nicht nötig.
@@ -67,7 +71,7 @@ Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](
 
 ```
 firmware/   ESP32-Firmware (Arduino)
-web/        Auswertung im Browser (HTML, JavaScript, ohne Build-Schritt)
+web/        Auswertung im Browser (HTML, JavaScript, ohne Build-Schritt) und Flash-Seite
 tools/      auswertung.py, ein Auswertungsskript für die Kommandozeile
 docs/       Bauanleitung
 beispiel/   Beispielaufnahme
