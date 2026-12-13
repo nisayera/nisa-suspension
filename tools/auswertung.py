@@ -38,8 +38,14 @@ def lade_bin(pfad):
         sys.exit(f"{pfad}: kein gültiges Logfile (Header fehlt)")
     version, rate = struct.unpack_from("<HH", daten, 4)
     maske = daten[8]
-    roh = np.frombuffer(daten[16:16 + (len(daten) - 16) // 8 * 8],
-                        dtype=np.dtype([("t", "<u4"), ("h", "<u2"), ("v", "<u2")]))
+    if version >= 2:
+        # Version 2: 16 Byte je Datensatz, GPS- und Pin-Datensätze (Zeit 0xFFFFFFFF / 0xFFFFFFFE) werden hier übersprungen
+        alle = np.frombuffer(daten[16:16 + (len(daten) - 16) // 16 * 16],
+                             dtype=np.dtype([("t", "<u4"), ("h", "<u2"), ("v", "<u2"), ("ax", "<i2"), ("ay", "<i2"), ("az", "<i2"), ("rad", "<u2")]))
+        roh = alle[alle["t"] < 0xFFFFFFFE]
+    else:
+        roh = np.frombuffer(daten[16:16 + (len(daten) - 16) // 8 * 8],
+                            dtype=np.dtype([("t", "<u4"), ("h", "<u2"), ("v", "<u2")]))
     return rate, maske, roh
 
 

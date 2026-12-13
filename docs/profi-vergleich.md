@@ -18,23 +18,21 @@ Stand: Dezember 2026. Verglichen habe ich mit der Anleitung von MotionIQ (Motion
 | Notizen, Setup, Bewertung 0 bis 10, Stichwörter | MotionIQ | ja, mit Filter (ohne Diktat) |
 | Hebelverhältnis des Hinterbaus | MotionIQ rechnet mit Geometrie und Leverage | über die Kalibriertabelle (Winkel zu Radweg), mit Kurvenansicht |
 | Rohdaten-Export | BYB: nur in der Pro-Version | ja, CSV und alle Läufe als JSON |
-| Abtastrate | BYB: 500 Hz (V3), 1000 Hz (V3 Pro) | 1000 Hz |
+| Abtastrate | BYB: 500 Hz (V3), 1000 Hz (V3 Pro) | 1000 Hz Federweg, 500 Hz Beschleunigung, 5 Hz GPS |
+| Pins setzen und Abschnitt zwischen Pins auswerten | MotionIQ (per App oder Lenkertaste) | ja, per Taster am Logger |
 | Bericht drucken oder als PDF | – | ja |
-| GPS, Karte, Strava, Geschwindigkeit | MotionIQ | nein, braucht Zusatzhardware |
-| Beschleunigung, Vibration, Bremsen | MotionIQ (g-Kräfte, Vibration), BYB V3 Pro (Beschleunigungs- und Drehratensensor) | nein, braucht Zusatzhardware |
+| GPS, Karte, Geschwindigkeit | MotionIQ (mit Export als GPX, KML, Strava) | ja, mit GPS-Modul oder Radsensor; Karte ohne Kartenhintergrund, Export als GPX |
+| Beschleunigung, Vibration, Bremsen | MotionIQ (g-Kräfte, Vibration), BYB V3 Pro (Beschleunigungs- und Drehratensensor) | ja, mit MPU-6050 (ohne Drehrate); Bremsphasen aus dem Tempo |
 | Erkennung von Pogo, Pack-down, Bob | ShockWiz | ja, mit Sprung zur Stelle im Verlauf |
 | Bike-Profile mit mehreren Rädern | MotionIQ, ShockWiz | ja, je Bike Kalibrierung, Federwege und Setup |
 | Cloud und Teilen | MotionIQ | nein, bewusst alles lokal; Teilen per JSON-Datei |
 
-## Was als Nächstes fehlt
+## Was noch fehlt
 
-Alles, was reine Software ist, ist drin. Es fehlen die Funktionen, für die die Profis zusätzliche Sensoren verbauen:
-
-1. **Beschleunigungssensor** (z. B. MPU-6050 am selben I²C-Bus): g-Kräfte und Vibration, Bremsphasen.
-2. **GPS-Modul** (z. B. NEO-6M über UART): Geschwindigkeit und Streckenkarte, Aufnahme zwischen zwei Markierungen.
-3. **Radgeschwindigkeit** per Hall-Sensor und Magnet an der Bremsscheibe oder den Speichen.
-
-Dafür braucht es eine neue Version des Dateiformats. Die Kanalmaske im Dateikopf ist dafür schon vorgesehen.
+- **Kartenhintergrund:** Die Strecke wird ohne Karte darunter gezeichnet, weil die Seite keine Daten an fremde Server schicken soll. Die GPX-Datei lässt sich in jeder Karten-App öffnen.
+- **Drehrate (Gyroskop):** Der MPU-6050 könnte sie liefern, sie wird aber noch nicht aufgezeichnet.
+- **Strava-Segmente und Cloud:** bewusst nicht eingebaut.
+- **Bremsdruck oder Bremshebel-Sensor:** gibt es bei keinem der drei Systeme als Standard. Bremsphasen kommen hier aus dem Tempo.
 
 ## Quellen
 

@@ -18,6 +18,14 @@ Preise habe ich bewusst weggelassen, sie schwanken stark. Die Sensormodule koste
 | Steckverbinder | optional | M8 (4-polig) oder GX12, damit der Sensor abnehmbar ist |
 | Halter | | Gedruckt aus PETG oder ASA, **nicht** PLA (wird in der Sonne weich und spröde) |
 
+## Erweiterungen (optional)
+
+| Teil | Wofür | Hinweis |
+|---|---|---|
+| MPU-6050 Modul (GY-521) | Beschleunigung, Vibration, Schläge | MPU-6500 oder MPU-9250 funktionieren auch |
+| GPS-Modul NEO-6M oder NEO-M8N mit Keramikantenne | Strecke, Tempo, GPX-Export | M8N findet schneller einen Fix |
+| Hall-Schalter A3144 und kleiner Neodym-Magnet | Raddrehzahl, genaues Tempo, Bremsphasen | Alternativ ein Reedkontakt vom Fahrradtacho |
+
 ## Werkzeug und Kleinteile
 - Lötkolben, Schrumpfschlauch, Kabelbinder, Spiralschlauch
 - Sekundenkleber oder Zweikomponentenkleber für den Magneten (er muss **genau mittig** auf der Drehachse sitzen)

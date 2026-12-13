@@ -5,22 +5,38 @@ function parseBin(buf) {
   const dv = new DataView(buf);
   const magic = buf.byteLength >= 16 ? String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3)) : '';
   if (magic !== 'SUSP') throw new Error('Keine gültige Logdatei (Header „SUSP“ fehlt)');
-  const rate = dv.getUint16(6, true) || 1000, mask = dv.getUint8(8);
-  const n = Math.floor((buf.byteLength - 16) / 8);
+  const ver = dv.getUint16(4, true), rate = dv.getUint16(6, true) || 1000, mask = dv.getUint8(8);
+  if (ver > 2) throw new Error(`Dateiformat Version ${ver} ist neuer als diese Seite. Seite neu laden.`);
+  const RS = ver >= 2 ? 16 : 8, nr = Math.floor((buf.byteLength - 16) / RS);
+  // erst zählen, wie viele echte Messwerte es gibt
+  let n = 0;
+  for (let i = 0; i < nr; i++) { const us = dv.getUint32(16 + i * RS, true); if (ver < 2 || us < 0xFFFFFFFE) n++; }
   if (n < rate) throw new Error('Aufnahme kürzer als 1 Sekunde');
   const t = new Float64Array(n), rear = new Uint16Array(n), front = new Uint16Array(n);
-  let wrap = 0, prev = 0;
-  for (let i = 0; i < n; i++) {
-    const o = 16 + i * 8, us = dv.getUint32(o, true);
-    if (i && us < prev) wrap += 4294967296;
+  const imu = ver >= 2 && (mask & 4) ? { ax: new Float32Array(n), ay: new Float32Array(n), az: new Float32Array(n) } : null;
+  const wheel = ver >= 2 ? new Uint32Array(n) : null;
+  const gps = [], pins = [];
+  let wrap = 0, prev = 0, k = 0, wAcc = 0, wPrev = -1;
+  for (let i = 0; i < nr; i++) {
+    const o = 16 + i * RS, us = dv.getUint32(o, true);
+    if (ver >= 2 && us === 0xFFFFFFFF) {
+      const tt = k ? t[k - 1] : 0, fix = dv.getUint8(o + 15) & 1;
+      if (fix) gps.push({ t: tt, lat: dv.getInt32(o + 4, true) / 1e7, lon: dv.getInt32(o + 8, true) / 1e7, v: dv.getUint16(o + 12, true) / 100, sats: dv.getUint8(o + 14) });
+      continue;
+    }
+    if (ver >= 2 && us === 0xFFFFFFFE) { pins.push({ t: k ? t[k - 1] : 0, n: dv.getUint16(o + 4, true) }); continue; }
+    if (k && us < prev) wrap += 4294967296;
     prev = us;
-    t[i] = (us + wrap) / 1e6;
-    rear[i] = dv.getUint16(o + 4, true);
-    front[i] = dv.getUint16(o + 6, true);
+    t[k] = (us + wrap) / 1e6;
+    rear[k] = dv.getUint16(o + 4, true);
+    front[k] = dv.getUint16(o + 6, true);
+    if (imu) { imu.ax[k] = dv.getInt16(o + 8, true) / 2048; imu.ay[k] = dv.getInt16(o + 10, true) / 2048; imu.az[k] = dv.getInt16(o + 12, true) / 2048; }
+    if (wheel) { const w = dv.getUint16(o + 14, true); if (wPrev >= 0) wAcc += (w - wPrev + 65536) % 65536; wPrev = w; wheel[k] = wAcc; }
+    k++;
   }
   let gaps = 0;
   for (let i = 1; i < n; i++) if (t[i] - t[i - 1] > 2.5 / rate) gaps++;
-  return { rate, mask, t, raw: { rear, front }, gaps };
+  return { rate, mask, ver, t, raw: { rear, front }, gaps, imu, wheel: wheel && wheel[n - 1] > 0 ? wheel : null, gps, pins };
 }
 
 // Rohwerte -> Winkel in Grad, über 0/360 hinweg entwickelt, Lücken interpoliert
@@ -178,7 +194,86 @@ function processRun(parsed, cfg, name, extra = {}) {
     run.ch[key] = { mm, v, hub, calibrated, bad: a.bad, sag: standSag(mm, parsed.rate, hub) };
   }
   if (!run.ch.rear && !run.ch.front) throw new Error('Keine gültigen Sensordaten in der Datei');
+  run.ride = rideChannels(parsed, cfg);
   return run;
+}
+
+// ===== Fahrt: Geschwindigkeit, Bremsen, Beschleunigung, GPS =====
+// Geschwindigkeit als Reihe mit 50 Hz. Quelle: Radsensor, sonst GPS.
+function rideChannels(p, cfg) {
+  const out = { pins: p.pins || [], gps: p.gps || [], src: null, imu: p.imu || null, sp: null };
+  const T0 = p.t[0], T1 = p.t[p.t.length - 1], dt = 0.02, m = Math.max(2, Math.floor((T1 - T0) / dt) + 1);
+  const st = new Float64Array(m), sv = new Float32Array(m);
+  for (let j = 0; j < m; j++) st[j] = T0 + j * dt;
+  if (p.wheel) {
+    const circ = (cfg.wheel?.circ ?? 2300) / 1000, mag = Math.max(1, cfg.wheel?.magnets ?? 1);
+    // Impulszeiten sammeln, Geschwindigkeit aus dem Abstand der Impulse, ab 2 s ohne Impuls Stillstand
+    const pt = []; for (let i = 1; i < p.t.length; i++) if (p.wheel[i] > p.wheel[i - 1]) pt.push(p.t[i]);
+    let q = 0;
+    for (let j = 0; j < m; j++) {
+      while (q + 1 < pt.length && pt[q + 1] <= st[j]) q++;
+      if (!pt.length || pt[q] > st[j] || q + 1 >= pt.length && st[j] - pt[q] > 2) { sv[j] = 0; continue; }
+      const nxt = q + 1 < pt.length ? pt[q + 1] : Infinity, period = Math.max(st[j] - pt[q], q > 0 ? pt[q] - pt[q - 1] : Infinity);
+      const per = Math.min(period, nxt - pt[q]);
+      sv[j] = per > 2 || !isFinite(per) ? 0 : circ / mag / per;
+    }
+    out.src = 'Radsensor';
+  } else if (out.gps.length >= 2) {
+    let q = 0;
+    for (let j = 0; j < m; j++) {
+      while (q + 1 < out.gps.length && out.gps[q + 1].t <= st[j]) q++;
+      const a = out.gps[q], b = out.gps[Math.min(q + 1, out.gps.length - 1)];
+      sv[j] = b.t > a.t && st[j] >= a.t ? a.v + (b.v - a.v) * Math.min(1, (st[j] - a.t) / (b.t - a.t)) : a.v;
+    }
+    out.src = 'GPS';
+  }
+  if (out.src) {
+    // leicht glätten (0,2 s), damit Bremsen nicht auf Messrauschen reagiert
+    const w = 5, sm = new Float32Array(m); let acc = 0;
+    for (let j = 0; j < m; j++) { acc += sv[j]; if (j >= w) acc -= sv[j - w]; sm[j] = acc / Math.min(j + 1, w); }
+    out.sp = { t: st, v: sm };
+  }
+  return out;
+}
+function haversine(a, b) { const R = 6371000, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+function rideStats(run, sel) {
+  const rd = run.ride; if (!rd) return null;
+  const res = { src: rd.src, speed: null, brake: null, acc: null, gps: null };
+  if (rd.sp) {
+    const { t, v } = rd.sp; let a = idxAt(t, sel[0]), b = idxAt(t, sel[1]);
+    let mx = 0, sum = 0, nMove = 0, dist = 0;
+    for (let j = a; j <= b; j++) { if (v[j] > mx) mx = v[j]; if (v[j] > 1) { sum += v[j]; nMove++; } if (j > a) dist += (v[j] + v[j - 1]) / 2 * (t[j] - t[j - 1]); }
+    // Bremsphasen: Verzögerung über 2 m/s² für mindestens 0,3 s
+    const ev = []; let st = -1, peak = 0, v0 = 0;
+    for (let j = a + 1; j <= b; j++) {
+      const dec = -(v[j] - v[j - 1]) / (t[j] - t[j - 1]);
+      if (dec > 2 && v[j - 1] > 1.5) { if (st < 0) { st = j - 1; peak = 0; v0 = v[j - 1]; } peak = Math.max(peak, dec); }
+      else if (st >= 0) { if (t[j - 1] - t[st] >= 0.3) ev.push({ t: t[st], dur: t[j - 1] - t[st], peak, dv: v0 - v[j - 1] }); st = -1; }
+    }
+    const btime = ev.reduce((x, e) => x + e.dur, 0);
+    res.speed = { max: mx * 3.6, avg: nMove ? sum / nMove * 3.6 : 0, dist, moving: nMove * 0.02 };
+    res.brake = { n: ev.length, share: (t[b] - t[a]) > 0 ? btime / (t[b] - t[a]) : 0, maxDec: ev.reduce((x, e) => Math.max(x, e.peak), 0) / 9.81, ev };
+  }
+  if (rd.imu) {
+    const i0 = idxAt(run.t, sel[0]), i1 = idxAt(run.t, sel[1]), { ax, ay, az } = rd.imu;
+    // Vibration: Effektivwert des Betrags ohne den langsamen Anteil (gleitender Mittelwert über 0,25 s)
+    const W = Math.max(5, Math.round(run.rate * 0.25)); let acc = 0, sq = 0, n = 0, mx = 0, hits = 0, inHit = false;
+    const mag = i => Math.sqrt(ax[i] * ax[i] + ay[i] * ay[i] + az[i] * az[i]);
+    const buf = new Float32Array(W);
+    for (let i = i0; i <= i1; i++) {
+      const g = mag(i); if (g > mx) mx = g;
+      if (!inHit && g > 3) { hits++; inHit = true; } else if (inHit && g < 2) inHit = false;
+      const k = (i - i0) % W; acc += g - buf[k]; buf[k] = g;
+      if (i - i0 >= W) { const d = g - acc / W; sq += d * d; n++; }
+    }
+    res.acc = { max: mx, vib: n ? Math.sqrt(sq / n) : 0, hits };
+  }
+  if (rd.gps.length) {
+    const pts = rd.gps.filter(q => q.t >= sel[0] && q.t <= sel[1]);
+    let d = 0; for (let j = 1; j < pts.length; j++) d += haversine(pts[j - 1], pts[j]);
+    res.gps = { n: pts.length, dist: d, sats: pts.length ? Math.round(pts.reduce((x, q) => x + q.sats, 0) / pts.length) : 0 };
+  }
+  return res;
 }
 
 function idxAt(t, time) { let lo = 0, hi = t.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= time) lo = m; else hi = m; } return lo; }
@@ -507,6 +602,27 @@ function makeDemo(seed = 7) {
   };
   const t = new Float64Array(n);
   for (let i = 0; i < n; i++) t[i] = i / rate + R() * 2e-5;
-  return { rate, mask: 3, t, raw: { rear: toRaw(rearMm, DEMO_CAL.rear), front: toRaw(frontMm, DEMO_CAL.front) }, gaps: 0 };
+  // Fahrt: Geschwindigkeit mit Bremsungen vor Sprüngen, Radsensor (1 Magnet, 2,3 m), Beschleunigung aus dem Hinterbau, GPS-Spur mit 5 Hz
+  const vel = new Float64Array(n), circ = 2.3, wheel = new Uint32Array(n), ax = new Float32Array(n), ay = new Float32Array(n), az = new Float32Array(n);
+  let x = 0, wAcc = 0, lastV = 0;
+  for (let i = 0; i < n; i++) {
+    const s = i / rate;
+    let v = s < 3 ? s * 2.4 : 7.5 + 2.5 * Math.sin(s / 9) + 1.2 * Math.sin(s / 2.3);
+    for (const j of jumps) { const d = j - s; if (d > 0 && d < 2.5) v -= 4.5 * Math.sin(Math.PI * (2.5 - d) / 2.5) * (d > 1.2 ? 1 : d / 1.2); }
+    if (s > dur - 4) v *= Math.max(0, (dur - s) / 4);
+    v = Math.max(0, v); vel[i] = v; x += v / rate;
+    wAcc = Math.floor(x / circ); wheel[i] = wAcc;
+    lastV += (v - lastV) * 0.02;
+    const along = i >= 100 ? Math.max(-1.5, Math.min(1.5, (vel[i] - vel[i - 100]) * 10 / 9.81)) : 0;
+    const bump = i >= 5 ? Math.max(-1.5, Math.min(5, (rearMm[i] - rearMm[i - 5]) * 0.12)) : 0;
+    ax[i] = along + (R() - 0.5) * 0.25; ay[i] = (R() - 0.5) * 0.35; az[i] = (air[i] ? 0.1 : 1) + bump + (R() - 0.5) * 0.4;
+  }
+  const gps = [], lat0 = 53.9934, lon0 = 10.6889; let hd = 0.6, la = lat0, lo = lon0;
+  for (let i = 0; i < n; i += 200) {
+    const s = i / rate; hd += Math.sin(s / 7) * 0.05 + Math.sin(s / 2.7) * 0.03;
+    const d = vel[i] * 0.2; la += d * Math.cos(hd) / 111320; lo += d * Math.sin(hd) / (111320 * Math.cos(lat0 * Math.PI / 180));
+    gps.push({ t: s, lat: la, lon: lo, v: vel[i], sats: 9 });
+  }
+  return { rate, mask: 0x1F, ver: 2, t, raw: { rear: toRaw(rearMm, DEMO_CAL.rear), front: toRaw(frontMm, DEMO_CAL.front) }, gaps: 0, imu: { ax, ay, az }, wheel, gps, pins: [{ t: 5, n: 1 }, { t: dur - 5, n: 2 }] };
 }
 // ===== Ende Analyse-Kern =====

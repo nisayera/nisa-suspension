@@ -82,7 +82,7 @@ body.dragging #drop{display:flex}
       <div id="runs" aria-label="Geladene Läufe"></div>
     </div>
     <div id="msg" class="small" role="status" style="min-height:22px;margin-top:10px;font-weight:600"></div>
-    <nav id="nav" class="scroll"><a href="#verlauf">Verlauf</a><a href="#hinweise">Hinweise</a><a href="#histo">Histogramme</a><a href="#setup">Setup</a><a href="#ideal">Zum Ideal</a><a href="#vergleich">Vergleich</a><a href="#einst">Einstellungen</a></nav>
+    <nav id="nav" class="scroll"><a href="#verlauf">Verlauf</a><a href="#fahrt" id="navfahrt" hidden>Fahrt</a><a href="#hinweise">Hinweise</a><a href="#histo">Histogramme</a><a href="#setup">Setup</a><a href="#ideal">Zum Ideal</a><a href="#vergleich">Vergleich</a><a href="#einst">Einstellungen</a></nav>
   </div>
 </header>
 <div id="drop">Datei loslassen</div>
@@ -169,7 +169,7 @@ a{color:var(--bl)}
   <div class="wrap">
     <div class="top">
       <h2 id="title">Kein Lauf geladen</h2>
-      <div class="leg"><span><i style="background:var(--bl)"></i>Gabel</span><span><i style="background:var(--or)"></i>Dämpfer</span></div>
+      <div class="leg"><span><i style="background:var(--bl)"></i>Gabel</span><span><i style="background:var(--or)"></i>Dämpfer</span><span id="legv" hidden><i style="background:var(--ok)"></i>Tempo</span></div>
     </div>
     <div id="sub" class="mut small"></div>
     <div id="tlbox"><canvas id="tl" aria-label="Federweg über die Zeit in Prozent"></canvas><canvas id="tlo" aria-hidden="true"></canvas></div>
@@ -181,6 +181,7 @@ a{color:var(--bl)}
       <button id="csv" class="ghost" title="Markierten Abschnitt mit 200 Hz exportieren, Semikolon und Dezimalkomma für deutsches Excel">Abschnitt als CSV</button>
       <button id="print" class="ghost">Bericht drucken oder als PDF</button>
     </div>
+    <div id="pinbar" class="tt" style="margin-top:10px"></div>
     <div id="warnline"></div>
   </div>
 </section>
@@ -209,6 +210,23 @@ a{color:var(--bl)}
 .tip p{margin:6px 0 0;max-width:80ch}
 .tip .act{font-weight:600}
 </style>
+<style>
+#fahrt .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+#fahrt .big3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:8px}
+#fahrt .big3 b{display:block;font:700 34px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+#fahrt .big3 span{font-size:13px;color:var(--mut)}
+#map{display:block;width:100%;height:340px;margin-top:8px;border-radius:12px;background:var(--card2);border:1px solid var(--line)}
+</style>
+<section id="fahrt" class="band" style="padding-top:8px" hidden>
+  <div class="wrap">
+    <h2>Fahrt</h2>
+    <p class="mut small" style="margin:-6px 0 14px" id="fahrtnote"></p>
+    <div class="g" id="ridecards"></div>
+    <div class="hc" id="mapbox" style="margin-top:16px" hidden><h3>Strecke</h3><div class="mut small">GPS-Spur, eingefärbt nach Tempo (langsam blau, schnell orange). Der markierte Abschnitt ist kräftig, der Rest blass. Norden ist oben.</div><canvas id="map" aria-label="GPS-Spur der Aufnahme"></canvas>
+      <div style="margin-top:10px"><button id="gpx" class="ghost">Strecke als GPX</button></div></div>
+  </div>
+</section>
+
 <section id="hinweise" class="band" style="padding-top:8px">
   <div class="wrap">
     <h2>Setup-Hinweise</h2>
@@ -372,6 +390,8 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
         <label>Grenze Low-/Highspeed (mm/s Radgeschwindigkeit)<input id="c_hs" type="number"></label>
         <label>Mindesthub für die Hub-Auswertung (mm)<input id="c_minlen" type="number" step="1"></label>
         <label>Mindestdauer je Hub (ms)<input id="c_mindur" type="number" step="1"></label>
+        <label>Radumfang am Radsensor (mm)<input id="c_circ" type="number" step="1" placeholder="z. B. 2300 bei 29 × 2,4"></label>
+        <label>Magnete am Rad<input id="c_mag" type="number" step="1" min="1"></label>
         <div style="display:flex;align-items:end;gap:12px;flex-wrap:wrap"><button type="submit">Übernehmen und neu berechnen</button><span id="cfok" class="mut"></span></div>
       </div>
       <p class="mut small">Winkel von der Live-Seite des Loggers (http://192.168.4.1) ablesen. Zum Kalibrieren die Feder ausbauen (bei Luft: Luft ablassen), dann den Hinterbau in Schritten einfedern und je Schritt Winkel und Radweg an der Achse notieren. Ohne Kalibrierung rechnet die Seite linear über den gemessenen Bereich, das ist nur eine grobe Schätzung. Läuft der Winkel über 0°/360°, wird das automatisch herausgerechnet.</p>

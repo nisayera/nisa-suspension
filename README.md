@@ -9,8 +9,8 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 ## So läuft eine Messung
 
 1. Bike hinstellen, Logger einschalten, Fahrer steht ruhig auf dem Bike (daraus wird der Sag berechnet).
-2. Taster drücken: Aufnahme startet (LED an, WLAN aus).
-3. Abfahrt fahren, am Ende Taster nochmal drücken.
+2. Taster kurz drücken: Aufnahme startet (LED an, WLAN aus).
+3. Abfahrt fahren. Kurz drücken setzt einen Pin (z. B. am Start und im Ziel), 2 Sekunden halten beendet die Aufnahme.
 4. SD-Karte in den Rechner (oder das Handy) stecken und die Datei `RUN_xxxx.BIN` auf der Webseite öffnen.
 5. Abfahrt im Verlauf markieren, Hinweise lesen, **eine** Einstellung ändern, nochmal fahren und die Läufe vergleichen.
 
@@ -26,6 +26,7 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 - Kalibrierkurven zur Kontrolle deiner Messpunkte, **Bericht drucken oder als PDF**
 - **Hübe** zählen und auswerten (Hublänge, Geschwindigkeit je Hub, Mindesthub-Filter) und **Erkennungen** für Pack-down, Pogo und Wippen
 - **Bike-Profile** für mehrere Räder, Stichwörter und Filter für gespeicherte Läufe
+- **Fahrt** (mit optionalen Sensoren): Tempo, Strecke, Bremsphasen, Beschleunigung, Vibration, GPS-Karte, GPX-Export und Pins zum Markieren von Start und Ziel
 - **Läufe sichern und laden** als Datei, **CSV-Export** des markierten Abschnitts
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen
 
@@ -52,7 +53,7 @@ Eine Aufnahme mit 1000 Hz läuft in einem eigenen Task, die SD-Karte wird über 
 
 ## Zum Ausprobieren ohne Hardware
 
-Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](beispiel/) liegt außerdem `DEMO_RUN.BIN` (60 Sekunden simulierte Daten im echten Dateiformat), mit [passender Kalibrierung](beispiel/KALIBRIERUNG_DEMO.md).
+Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](beispiel/) liegt außerdem `DEMO_RUN.BIN` (150 Sekunden simulierte Daten im Dateiformat Version 2, mit Beschleunigung, Radsensor, GPS und zwei Pins), mit [passender Kalibrierung](beispiel/KALIBRIERUNG_DEMO.md).
 
 ## Status und Grenzen
 

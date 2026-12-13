@@ -24,6 +24,43 @@ Alle Pins stehen am Anfang von [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](
 
 Beide Sensoren haben dieselbe I²C-Adresse (0x36). Deshalb hängt jeder an einem eigenen Bus, ein Multiplexer ist nicht nötig. Die Firmware erkennt beim Start automatisch, welche Sensoren angeschlossen sind.
 
+## Beschleunigungssensor MPU-6050 (optional)
+
+Hängt am selben Bus wie der Hinterbau-Sensor. Die Adressen unterscheiden sich (0x68 und 0x36).
+
+| MPU-6050 | ESP32 |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SDA | GPIO 21 |
+| SCL | GPIO 22 |
+| AD0 | GND (Adresse 0x68) |
+
+Den Sensor fest im Logger-Gehäuse verschrauben, nicht nur kleben, sonst misst er das Wackeln der Platine. Die Achsrichtung ist egal: Die Auswertung nutzt den Betrag der Beschleunigung.
+
+## GPS NEO-6M oder NEO-M8N (optional)
+
+| GPS-Modul | ESP32 |
+|---|---|
+| VCC | 3V3 (bei Modulen mit eigenem Spannungsregler auch 5V) |
+| GND | GND |
+| TX | GPIO 16 |
+| RX | GPIO 17 |
+
+Die Firmware stellt u-blox-Empfänger auf 5 Positionen pro Sekunde um. Die Antenne braucht freie Sicht nach oben, also mit der Keramikseite nach oben und nicht unter Metall. Vor der Abfahrt auf der Live-Seite warten, bis dort ein Fix steht.
+
+## Radsensor (optional)
+
+Ein Hall-Schalter wie der A3144 (oder ein Reedkontakt) an der Gabel, ein Magnet an einer Speiche oder an der Bremsscheibenschraube.
+
+| Hall-Sensor | ESP32 |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| OUT | GPIO 27 (interner Pull-up ist an) |
+
+Auf der Webseite unter *Einstellungen* den Radumfang und die Anzahl der Magnete eintragen. Ohne Radsensor nimmt die Auswertung das Tempo vom GPS.
+
 ## microSD-Modul (SPI)
 
 | Modul | ESP32 |
@@ -42,10 +79,16 @@ Beide Sensoren haben dieselbe I²C-Adresse (0x36). Deshalb hängt jeder an einem
 | Taster | GPIO 4 gegen GND (interner Pull-up, kein Widerstand nötig) |
 | LED | GPIO 2 (Onboard-LED bei den meisten Boards) |
 
+Taster:
+
+- **im Leerlauf kurz drücken:** Aufnahme starten
+- **während der Aufnahme kurz drücken:** Pin setzen, z. B. oben am Start und unten im Ziel. Auf der Webseite lässt sich dann mit einem Klick der Abschnitt zwischen zwei Pins auswählen.
+- **während der Aufnahme 2 Sekunden halten:** Aufnahme beenden
+
 LED-Zustände:
 
 - **aus:** bereit, WLAN ist an
-- **an:** Aufnahme läuft, WLAN ist aus
+- **an:** Aufnahme läuft, WLAN ist aus (kurz aus: Pin gesetzt)
 - **schnelles Blinken:** Fehler (keine SD-Karte, Magnet nicht erkannt oder kein Sensor gefunden)
 
 ## Magnet und Abstand
@@ -56,4 +99,4 @@ Die Live-Seite zeigt den Magnetstatus: „kein Magnet“, „zu schwach (zu weit
 ## Live-Seite am Parkplatz
 
 Im Leerlauf spannt der ESP32 ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern).
-Unter <http://192.168.4.1> siehst du den Winkel beider Sensoren live und kannst nullen. Das brauchst du zum Kalibrieren und zum Prüfen des Magnetabstands.
+Unter <http://192.168.4.1> siehst du den Winkel beider Sensoren live und kannst nullen. Dazu zeigt die Seite Beschleunigung, GPS-Fix mit Satelliten und die Radimpulse, damit du jeden Sensor vor der Fahrt prüfen kannst. Das brauchst du zum Kalibrieren und zum Prüfen des Magnetabstands.

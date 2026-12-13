@@ -7,7 +7,7 @@ const LS = { cfg: 'fwt.v1.cfg', runs: 'fwt.v1.runs', setup: 'fwt.v1.lastsetup' }
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-const DEF = { hs: 200, minLen: 10, minDur: 20, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, sag: [25, 32], spring: 'coil', cal: null } };
+const DEF = { hs: 200, minLen: 10, minDur: 20, wheel: { circ: 2300, magnets: 1 }, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, sag: [25, 32], spring: 'coil', cal: null } };
 let cfg = Object.assign(structuredClone(DEF), lsGet(LS.cfg, {}));
 let runs = [], cur = null, sel = [0, 1], stats = null, history = lsGet(LS.runs, []), cmpKey = 'rear', picks = [];
 
@@ -22,7 +22,7 @@ for (const [id] of [...FORK, ...SHOCK]) $('#' + id).value = last[id] ?? '';
 const col = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#888';
 function themeCol(name) { const el = document.createElement('i'); el.style.color = `var(${name})`; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return c; }
 let C = {};
-const readColors = () => { C = { bl: themeCol('--bl'), or: themeCol('--or'), ink: themeCol('--ink'), mut: themeCol('--mut'), line: themeCol('--line'), card: themeCol('--card') }; };
+const readColors = () => { C = { bl: themeCol('--bl'), or: themeCol('--or'), ink: themeCol('--ink'), mut: themeCol('--mut'), line: themeCol('--line'), card: themeCol('--card'), ok: themeCol('--ok'), bad: themeCol('--bad') }; };
 
 function sizeCanvas(cv) {
   const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
@@ -40,14 +40,14 @@ function fillCfg() {
   $('#c_fhub').value = cfg.front.hub; $('#c_rhub').value = cfg.rear.hub;
   $('#c_fs0').value = cfg.front.sag[0]; $('#c_fs1').value = cfg.front.sag[1];
   $('#c_rs0').value = cfg.rear.sag[0]; $('#c_rs1').value = cfg.rear.sag[1];
-  $('#c_spring').value = cfg.rear.spring; $('#c_hs').value = cfg.hs; $('#c_minlen').value = cfg.minLen ?? 10; $('#c_mindur').value = cfg.minDur ?? 20;
+  $('#c_spring').value = cfg.rear.spring; $('#c_hs').value = cfg.hs; $('#c_minlen').value = cfg.minLen ?? 10; $('#c_mindur').value = cfg.minDur ?? 20; $('#c_circ').value = cfg.wheel?.circ ?? 2300; $('#c_mag').value = cfg.wheel?.magnets ?? 1;
   $('#c_fcal').value = calText(cfg.front.cal); $('#c_rcal').value = calText(cfg.rear.cal);
 }
 fillCfg();
 $('#cf').addEventListener('submit', e => {
   e.preventDefault();
   const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : d; };
-  cfg = { hs: num('#c_hs', 200), minLen: num('#c_minlen', 10), minDur: num('#c_mindur', 20),
+  cfg = { hs: num('#c_hs', 200), minLen: num('#c_minlen', 10), minDur: num('#c_mindur', 20), wheel: { circ: num('#c_circ', 2300), magnets: Math.max(1, Math.round(num('#c_mag', 1))) },
     front: { hub: num('#c_fhub', 160), sag: [num('#c_fs0', 15), num('#c_fs1', 20)], cal: calParse($('#c_fcal').value) },
     rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, cal: calParse($('#c_rcal').value) } };
   lsSet(LS.cfg, cfg);
@@ -129,6 +129,21 @@ function drawTL() {
   for (let s = Math.ceil(sel[0] / step) * step; s <= sel[1]; s += step) g.fillText(fmtT(s, step), PAD.l + (s - sel[0]) / span * pw, h - PAD.b + 6);
   g.save(); g.beginPath(); g.rect(PAD.l, PAD.t - 2, pw, ph + 4); g.clip();
   drawSeries(g, PAD.l, PAD.t, pw, ph, sel[0], sel[1], true);
+  const sp = cur.ride?.sp;
+  if (sp) {
+    let vm = 1; for (let j = 0; j < sp.v.length; j++) if (sp.v[j] > vm) vm = sp.v[j];
+    const a = idxAt(sp.t, sel[0]), b = Math.min(sp.t.length - 1, idxAt(sp.t, sel[1]) + 1), span = sel[1] - sel[0];
+    g.strokeStyle = alpha(C.ok, 0.7); g.lineWidth = 1.3; g.beginPath();
+    for (let j = a; j <= b; j++) { const x = PAD.l + (sp.t[j] - sel[0]) / span * pw, y = PAD.t + ph - sp.v[j] / vm * ph * 0.95; j === a ? g.moveTo(x, y) : g.lineTo(x, y); }
+    g.stroke();
+    $('#legv').lastChild.textContent = `Tempo, max. ${Math.round(vm * 3.6)} km/h`;
+  }
+  for (const q of cur.ride?.pins || []) {
+    if (q.t < sel[0] || q.t > sel[1]) continue;
+    const x = PAD.l + (q.t - sel[0]) / (sel[1] - sel[0]) * pw;
+    g.strokeStyle = C.ink; g.setLineDash([4, 3]); g.lineWidth = 1; g.beginPath(); g.moveTo(x + .5, PAD.t); g.lineTo(x + .5, PAD.t + ph); g.stroke(); g.setLineDash([]);
+    g.fillStyle = C.ink; g.textAlign = 'left'; g.textBaseline = 'top'; g.fillText('Pin ' + q.n, x + 4, PAD.t + 2);
+  }
   g.restore();
 }
 const niceStep = x => { const p = 10 ** Math.floor(Math.log10(x)), m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
@@ -425,6 +440,72 @@ $('#dets').addEventListener('click', e => {
   $('#verlauf').scrollIntoView({ behavior: 'smooth' });
 });
 
+// ---------- Fahrt ----------
+let rideS = null;
+const kmh = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
+function renderPins() {
+  const pins = cur?.ride?.pins || [], bar = $('#pinbar');
+  if (!pins.length) { bar.innerHTML = ''; return; }
+  const T0 = cur.t[0], T1 = cur.t[cur.t.length - 1], edges = [{ t: T0, l: 'Start' }, ...pins.map(q => ({ t: q.t, l: 'Pin ' + q.n })), { t: T1, l: 'Ende' }];
+  const segs = []; for (let j = 0; j + 1 < edges.length; j++) if (edges[j + 1].t - edges[j].t > 2) segs.push([edges[j], edges[j + 1]]);
+  bar.innerHTML = '<span class="mut small" style="align-self:center">Abschnitt zwischen Pins:</span>' + segs.map(([a, b]) => `<button class="ghost" data-a="${a.t.toFixed(3)}" data-b="${b.t.toFixed(3)}">${a.l} bis ${b.l} (${Math.round(b.t - a.t)} s)</button>`).join('');
+}
+$('#pinbar').addEventListener('click', e => { const a = +e.target.dataset.a, b = +e.target.dataset.b; if (isFinite(a) && isFinite(b)) { sel = [a, b]; refresh(); } });
+function renderRide() {
+  const has = !!(cur && (cur.ride?.sp || cur.ride?.imu || cur.ride?.gps?.length));
+  $('#fahrt').hidden = !has; $('#navfahrt').hidden = !has; $('#legv').hidden = !cur?.ride?.sp;
+  renderPins();
+  if (!has) { rideS = null; return; }
+  rideS = rideStats(cur, sel);
+  const R = rideS, cards = [];
+  const card = (title, cls, items, note) => `<div class="hc"><h3>${title}</h3><div class="big3">${items.map(([v, l]) => `<div><b class="${cls}">${v}</b><span>${l}</span></div>`).join('')}</div>${note ? `<p class="mut small" style="margin:10px 0 0">${note}</p>` : ''}</div>`;
+  if (R.speed) cards.push(card('Tempo', '', [[kmh(R.speed.max), 'km/h max.'], [kmh(R.speed.avg), 'km/h Ø in Fahrt'], [(R.speed.dist / 1000).toFixed(2).replace('.', ','), 'km Strecke']], `Quelle: ${esc(R.src)}. ${Math.round(R.speed.moving)} s in Bewegung.`));
+  if (R.brake) cards.push(card('Bremsen', '', [[String(R.brake.n), 'Bremsphasen'], [P(R.brake.share), 'der Zeit'], [R.brake.maxDec.toFixed(2).replace('.', ','), 'g stärkste Verzögerung']], 'Bremsphase: mindestens 0,3 s lang über 2 m/s² Verzögerung, gemessen am Tempo.'));
+  if (R.acc) cards.push(card('Beschleunigung', '', [[R.acc.max.toFixed(1).replace('.', ','), 'g Spitze'], [R.acc.vib.toFixed(2).replace('.', ','), 'g Vibration (Effektivwert)'], [String(R.acc.hits), 'Schläge über 3 g']], 'Gemessen am Logger, also am Rahmen. Vibration ist der schnelle Anteil ohne Schwerkraft und Fahrmanöver.'));
+  if (R.gps) cards.push(card('GPS', '', [[String(R.gps.n), 'Positionen'], [(R.gps.dist / 1000).toFixed(2).replace('.', ','), 'km laut GPS'], [String(R.gps.sats), 'Satelliten Ø']], ''));
+  $('#ridecards').innerHTML = cards.join('');
+  $('#fahrtnote').textContent = 'Alle Werte für den markierten Abschnitt.';
+  $('#mapbox').hidden = !(cur.ride.gps.length >= 2);
+  drawMap();
+}
+function drawMap() {
+  const cv = $('#map'), pts = cur?.ride?.gps || [];
+  if ($('#mapbox').hidden || pts.length < 2) return;
+  const { g, w, h } = sizeCanvas(cv);
+  const k = Math.cos(pts[0].lat * Math.PI / 180);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const q of pts) { const x = q.lon * k, y = q.lat; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const pad = 22, sc = Math.min((w - 2 * pad) / Math.max(1e-9, x1 - x0), (h - 2 * pad) / Math.max(1e-9, y1 - y0));
+  const ox = (w - (x1 - x0) * sc) / 2, oy = (h - (y1 - y0) * sc) / 2;
+  const X = q => ox + (q.lon * k - x0) * sc, Y = q => h - oy - (q.lat - y0) * sc;
+  // Maßstab
+  const mPerPx = 111320 / sc, bar = niceStep(mPerPx * 120), bpx = bar / mPerPx;
+  g.strokeStyle = C.mut; g.fillStyle = C.mut; g.lineWidth = 2; g.beginPath(); g.moveTo(14, h - 14); g.lineTo(14 + bpx, h - 14); g.stroke();
+  g.font = '12px Barlow, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText(bar >= 1000 ? bar / 1000 + ' km' : bar + ' m', 14, h - 18);
+  let vm = 1; for (const q of pts) vm = Math.max(vm, q.v);
+  const mix = (a, b, f) => a.map((x, i) => Math.round(x + (b[i] - x) * f));
+  const toArr = c => (c.match(/\d+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+  const cb = toArr(C.bl), co = toArr(C.or);
+  g.lineCap = 'round'; g.lineWidth = 4;
+  for (let j = 1; j < pts.length; j++) {
+    const a = pts[j - 1], b = pts[j], inSel = b.t >= sel[0] && a.t <= sel[1];
+    const c = mix(cb, co, Math.min(1, b.v / vm));
+    g.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${inSel ? 1 : 0.18})`;
+    g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke();
+  }
+  const dot = (q, col, lab) => { g.fillStyle = col; g.beginPath(); g.arc(X(q), Y(q), 6, 0, 7); g.fill(); g.fillStyle = C.ink; g.textBaseline = 'middle'; g.fillText(lab, X(q) + 9, Y(q)); };
+  dot(pts[0], C.ok, 'Start'); dot(pts[pts.length - 1], C.bad, 'Ende');
+  for (const pn of cur.ride.pins) { const q = pts[Math.max(0, pts.findIndex(z => z.t >= pn.t))]; if (q) { g.fillStyle = C.ink; g.beginPath(); g.arc(X(q), Y(q), 4, 0, 7); g.fill(); g.fillText('Pin ' + pn.n, X(q) + 7, Y(q) - 8); } }
+}
+$('#gpx').addEventListener('click', () => {
+  const pts = cur?.ride?.gps || []; if (pts.length < 2) return;
+  const start = Date.now() - (pts[pts.length - 1].t - pts[0].t) * 1000;
+  const xe = s => String(s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+  const trk = pts.map(q => `<trkpt lat="${q.lat.toFixed(7)}" lon="${q.lon.toFixed(7)}"><time>${new Date(start + (q.t - pts[0].t) * 1000).toISOString()}</time></trkpt>`).join('\n');
+  download(`${cur.name.replace(/\.[^.]*$/, '').replace(/[^\w.-]+/g, '_')}.gpx`, `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="nisa-suspension" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xe(cur.name)}</name><trkseg>\n${trk}\n</trkseg></trk></gpx>\n`, 'application/gpx+xml');
+  say('GPX gespeichert. Die Uhrzeiten sind relativ, der Logger kennt das Datum nicht.');
+});
+
 function renderHist() {
   const ser = f => KEYS.filter(k => stats[k]).map(k => ({ vals: stats[k][f], color: k === 'front' ? C.bl : C.or, fill: true }));
   hist($('#hT'), ser('travelHist'), 't'); hist($('#hV'), ser('velHist'), 'v'); renderExtras(); renderStrokes(); drawCalCurves();
@@ -451,7 +532,7 @@ function refresh() {
   if (!cur.ch.front) w.push('Kein Gabelsensor in dieser Aufnahme');
   $('#warnline').textContent = w.join(' · ');
   drawTL(); drawOV(); overlay(null);
-  renderFigs(); renderTips(); renderIdeal(); renderHist();
+  renderFigs(); renderTips(); renderIdeal(); renderHist(); renderRide();
 }
 
 // ---------- Speichern & Verlauf ----------
@@ -461,7 +542,7 @@ $('#sf').addEventListener('submit', e => {
   const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = $('#' + id).value.trim();
   lsSet(LS.setup, setup);
   const now = new Date();
-  const entry = { id: 'r' + now.getTime(), saved: now.getTime(), date: now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), name: cur.name, demo: cur.demo, track: $('#s_track').value.trim(), note: $('#s_note').value.trim(), tags: $('#s_tags').value.split(',').map(x => x.trim().slice(0, 30)).filter(Boolean).slice(0, 10), bike: activeBike().name, rate: $('#s_rate').value === '' ? null : Math.min(10, Math.max(0, Math.round(+$('#s_rate').value) || 0)), sel: sel.map(x => +x.toFixed(2)), setup, stats: JSON.parse(JSON.stringify(stats)) };
+  const entry = { id: 'r' + now.getTime(), saved: now.getTime(), date: now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), name: cur.name, demo: cur.demo, ride: rideS ? { maxKmh: rideS.speed?.max ?? null, avgKmh: rideS.speed?.avg ?? null, dist: rideS.speed?.dist ?? rideS.gps?.dist ?? null, brakes: rideS.brake?.n ?? null, maxG: rideS.acc?.max ?? null, vib: rideS.acc?.vib ?? null } : null, track: $('#s_track').value.trim(), note: $('#s_note').value.trim(), tags: $('#s_tags').value.split(',').map(x => x.trim().slice(0, 30)).filter(Boolean).slice(0, 10), bike: activeBike().name, rate: $('#s_rate').value === '' ? null : Math.min(10, Math.max(0, Math.round(+$('#s_rate').value) || 0)), sel: sel.map(x => +x.toFixed(2)), setup, stats: JSON.parse(JSON.stringify(stats)) };
   history = history.filter(h => h.id !== entry.id).concat(entry);
   lsSet(LS.runs, history);
   $('#saved').textContent = 'Gespeichert';
@@ -492,6 +573,13 @@ $('#hist').addEventListener('click', e => {
 });
 const MET = [['Max. Federweg', 'maxP', 'p', 0], ['Ø Federweg', 'avgP', 'p', 0], ['95 %-Wert', 'p95P', 'p', 0], ['Durchschläge', 'bottoms', 'n', -1], ['Zeit über 90 %', 'deepP', 'p', -1], ['Stand-Sag', 'sag', 'p', 0], ['Druck Ø (mm/s)', 'comp.avg', 'n', 0], ['Druck Highspeed-Anteil', 'comp.hsShare', 'p', 0], ['Zug Ø (mm/s)', 'reb.avg', 'n', 0], ['Zug Highspeed-Anteil', 'reb.hsShare', 'p', 0]];
 const getp = (o, p) => p.split('.').reduce((a, k) => a == null ? a : a[k], o);
+function rideCmp(A, B) {
+  const a = A.ride, b = B.ride; if (!a || !b) return '';
+  const rows = [['Tempo max. (km/h)', 'maxKmh', 1], ['Tempo Ø (km/h)', 'avgKmh', 1], ['Strecke (m)', 'dist', 0], ['Bremsphasen', 'brakes', 0], ['Beschleunigung Spitze (g)', 'maxG', 1], ['Vibration (g)', 'vib', 2]]
+    .filter(([, k]) => a[k] != null && b[k] != null)
+    .map(([l, k, d]) => { const f = x => Number(x).toFixed(d).replace('.', ','), df = b[k] - a[k]; return `<tr><td>${l}</td><td>${f(a[k])}</td><td>${f(b[k])}</td><td>${df > 0 ? '+' : ''}${f(df)}</td></tr>`; }).join('');
+  return rows ? `<h3 style="margin-top:14px">Fahrt</h3><div class="scroll"><table><thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead><tbody>${rows}</tbody></table></div>` : '';
+}
 function renderCompare() {
   const box = $('#cmp');
   if (picks.length < 2) { box.innerHTML = picks.length ? '<p class="mut">Noch einen zweiten Lauf ankreuzen.</p>' : ''; return; }
@@ -513,6 +601,7 @@ function renderCompare() {
     <div class="cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px">
       <div class="hc"><h3>Kennzahlen</h3><div class="mut small">A: ${esc(A.track || A.name)}, ${esc(A.date)}${A.rate != null ? ', Bewertung ' + Number(A.rate) + '/10' : ''} · B: ${esc(B.track || B.name)}, ${esc(B.date)}${B.rate != null ? ', Bewertung ' + Number(B.rate) + '/10' : ''}</div>
         <div class="scroll"><table><thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${rideCmp(A, B)}
         <h3 style="margin-top:14px">Setup-Änderungen</h3>${diffs ? `<ul style="margin:6px 0 0;padding-left:20px">${diffs}</ul>` : '<p class="mut">Keine Änderungen eingetragen.</p>'}</div>
       <div class="hc"><h3>Federweg</h3><div class="mut small">A gestrichelt, B gefüllt</div><canvas id="cT"></canvas><h3 style="margin-top:10px">Geschwindigkeit</h3><canvas id="cV"></canvas></div>
     </div>`;
@@ -552,11 +641,11 @@ const cEntry = e => {
   if (rear) st.rear = rear; if (front) st.front = front;
   if (!rear && !front) return null;
   const setup = {}; for (const [id] of [...FORK, ...SHOCK]) setup[id] = txt(e.setup?.[id], 40);
-  return { id: e.id, saved: fin(e.saved), date: txt(e.date, 40), name: txt(e.name, 120), demo: !!e.demo, track: txt(e.track), note: txt(e.note, 400), tags: Array.isArray(e.tags) ? e.tags.slice(0, 10).map(x => txt(x, 30)).filter(Boolean) : [], bike: txt(e.bike, 60), rate: isFinite(+e.rate) && e.rate !== null && e.rate !== '' ? Math.min(10, Math.max(0, Math.round(+e.rate))) : null, sel: nums(e.sel, 2), setup, stats: st };
+  return { id: e.id, saved: fin(e.saved), date: txt(e.date, 40), name: txt(e.name, 120), demo: !!e.demo, track: txt(e.track), note: txt(e.note, 400), ride: e.ride && typeof e.ride === 'object' ? Object.fromEntries(['maxKmh', 'avgKmh', 'dist', 'brakes', 'maxG', 'vib'].map(k => [k, e.ride[k] == null || !isFinite(+e.ride[k]) ? null : +e.ride[k]])) : null, tags: Array.isArray(e.tags) ? e.tags.slice(0, 10).map(x => txt(x, 30)).filter(Boolean) : [], bike: txt(e.bike, 60), rate: isFinite(+e.rate) && e.rate !== null && e.rate !== '' ? Math.min(10, Math.max(0, Math.round(+e.rate))) : null, sel: nums(e.sel, 2), setup, stats: st };
 };
 const cCal = c => { const p = Array.isArray(c) ? c.slice(0, 60).map(q => [fin(q?.[0], NaN), fin(q?.[1], NaN)]).filter(q => isFinite(q[0]) && isFinite(q[1])) : []; return p.length >= 2 ? p : null; };
 const cSide = (o, d, extra) => ({ hub: Math.max(1, fin(o?.hub, d.hub)), sag: [fin(o?.sag?.[0], d.sag[0]), fin(o?.sag?.[1], d.sag[1])], cal: cCal(o?.cal), ...extra });
-const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), minLen: Math.max(1, fin(c?.minLen, 10)), minDur: Math.max(0, fin(c?.minDur, 20)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil' }) });
+const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), minLen: Math.max(1, fin(c?.minLen, 10)), wheel: { circ: Math.max(100, fin(c?.wheel?.circ, 2300)), magnets: Math.max(1, Math.round(fin(c?.wheel?.magnets, 1))) }, minDur: Math.max(0, fin(c?.minDur, 20)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil' }) });
 
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -603,7 +692,7 @@ document.fonts?.ready.then(() => { if (cur) refresh(); });
 
 // ---------- Start ----------
 let lastW = 0;
-const ro = new ResizeObserver(() => { const w = document.documentElement.clientWidth; if (w === lastW) return; lastW = w; if (cur) { readColors(); drawTL(); drawOV(); renderHist(); renderCompare(); } });
+const ro = new ResizeObserver(() => { const w = document.documentElement.clientWidth; if (w === lastW) return; lastW = w; if (cur) { readColors(); drawTL(); drawOV(); renderHist(); drawMap(); renderCompare(); } });
 ro.observe(document.documentElement);
 const mq = matchMedia('(prefers-color-scheme: dark)');
 mq.addEventListener?.('change', refresh);
