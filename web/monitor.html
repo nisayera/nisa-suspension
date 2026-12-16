@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serieller Monitor · nisa-suspension</title>
+<meta name="theme-color" content="#0a0e12">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(fonts/barlow-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(fonts/barlow-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
+:root{color-scheme:dark;--bg:#0a0e12;--ink:#e8edf2;--mut:#8794a3;--line:#1f2833;--card:#111820;--card2:#17202a;--or:#ff6a2c;--bl:#35c7e2;--ok:#4fd08a;--warn:#ffb54a;--bad:#ff6b7d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Barlow,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:clamp(20px,4vw,40px) 18px 40px}
+a{color:var(--bl)}
+.back{color:var(--mut);text-decoration:none;font-weight:600}
+h1{font:700 clamp(36px,6vw,56px)/1.02 "Barlow Condensed",sans-serif;margin:18px 0 8px}
+.lead{color:var(--mut);margin:0 0 20px;max-width:60ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+button{font:600 16px Barlow,sans-serif;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid transparent;background:var(--or);color:#1a0b03;cursor:pointer}
+button.ghost{background:var(--card2);color:var(--ink);border-color:var(--line)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--bl);outline-offset:2px}
+select{font:16px Barlow,sans-serif;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:10px;min-height:46px;padding:0 10px}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:15px}
+#state{font-weight:600;margin-left:auto}
+#log{background:#05080b;border:1px solid var(--line);border-radius:14px;padding:14px 16px;height:min(62vh,640px);overflow:auto;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+#log .ok{color:var(--ok)}#log .warn{color:var(--warn)}#log .bad{color:var(--bad);font-weight:600}#log .sys{color:var(--bl)}
+.warnbox{border-left:4px solid var(--warn);padding:2px 0 2px 14px;margin:0 0 16px}
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← Zur Auswertung</a> · <a class="back" href="flash.html">Firmware aufspielen</a>
+  <h1>Serieller Monitor</h1>
+  <p class="lead">ESP32 per USB anstecken, verbinden, und du siehst, was der Logger beim Start meldet: welche Sensoren gefunden wurden, ob die SD-Karte läuft, und das WLAN.</p>
+  <p class="warnbox" id="nosupport" hidden>Dein Browser kann nicht auf USB zugreifen. Nimm Chrome oder Edge am Computer.</p>
+
+  <div class="bar">
+    <button id="conn">Verbinden</button>
+    <button id="reset" class="ghost" disabled>ESP32 neu starten</button>
+    <select id="baud" aria-label="Baudrate"><option>9600</option><option>57600</option><option selected>115200</option><option>230400</option><option>921600</option></select>
+    <label class="chk"><input type="checkbox" id="autoreset" checked> beim Verbinden neu starten</label>
+    <span id="state" class="mut">nicht verbunden</span>
+  </div>
+  <div id="log" role="log" aria-live="polite"></div>
+  <div class="bar" style="margin-top:12px">
+    <button id="copy" class="ghost">Alles kopieren</button>
+    <button id="clear" class="ghost">Leeren</button>
+    <label class="chk"><input type="checkbox" id="follow" checked> automatisch mitscrollen</label>
+  </div>
+  <p class="lead" style="font-size:15px">Grün = gefunden bzw. OK, gelb = fehlt, rot = Fehler. Der Flasher und dieser Monitor können nicht gleichzeitig verbunden sein: erst hier trennen, dann flashen.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const logEl = $('log');
+let port = null, reader = null, readDone = null, keep = false, partial = '', lineCount = 0;
+const MAX_LINES = 5000;
+
+if (!('serial' in navigator)) { $('nosupport').hidden = false; $('conn').disabled = true; }
+
+function classify(line) {
+  if (/FEHLT|Fehler|nicht möglich|konnte nicht/.test(line) || /Guru Meditation|panic|brownout/i.test(line)) return 'bad';
+  if (/fehlt|kein Magnet|zu schwach|zu stark|verlorene Messwerte: [1-9]/i.test(line)) return 'warn';
+  if (/gefunden|: OK|OK mit|aktiv|Aufnahme läuft|Aufnahme beendet/i.test(line)) return 'ok';
+  return '';
+}
+function addLine(text, cls) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  const c = cls ?? classify(text);
+  if (c) div.className = c;
+  logEl.appendChild(div);
+  if (++lineCount > MAX_LINES) { logEl.firstChild.remove(); lineCount--; }
+  if ($('follow').checked) logEl.scrollTop = logEl.scrollHeight;
+}
+function sys(text) { addLine('— ' + text, 'sys'); }
+function feed(chunk) {
+  partial += chunk;
+  const parts = partial.split(/\r?\n/);
+  partial = parts.pop();
+  for (const p of parts) addLine(p);
+  if (partial.length > 2000) { addLine(partial); partial = ''; }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function resetEsp() {
+  if (!port) return;
+  // Wie esptool: RTS zieht EN auf Low, DTR bleibt aus (sonst startet der ESP32 im Flash-Modus)
+  await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+  await sleep(120);
+  await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  sys('ESP32 neu gestartet');
+}
+
+async function readLoop() {
+  while (port && port.readable && keep) {
+    const dec = new TextDecoderStream();
+    readDone = port.readable.pipeTo(dec.writable).catch(() => {});
+    reader = dec.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) feed(value);
+      }
+    } catch (e) {
+      if (keep) sys('Lesefehler: ' + e.message);
+    } finally {
+      reader.releaseLock();
+    }
+    if (keep) await sleep(200);
+  }
+}
+
+async function connect() {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: +$('baud').value });
+  } catch (e) {
+    port = null;
+    if (e.name !== 'NotFoundError') sys('Verbinden fehlgeschlagen: ' + e.message + (/open/i.test(e.message) ? ' (ist der Flasher oder die Arduino IDE noch verbunden?)' : ''));
+    return;
+  }
+  keep = true;
+  $('conn').textContent = 'Trennen'; $('reset').disabled = false; $('baud').disabled = true;
+  $('state').textContent = 'verbunden mit ' + $('baud').value + ' Baud'; $('state').style.color = 'var(--ok)';
+  sys('verbunden');
+  readLoop();
+  if ($('autoreset').checked) await resetEsp();
+}
+
+async function disconnect() {
+  keep = false;
+  try { if (reader) await reader.cancel(); } catch {}
+  try { await readDone; } catch {}
+  try { await port.close(); } catch {}
+  port = null; reader = null;
+  if (partial) { addLine(partial); partial = ''; }
+  $('conn').textContent = 'Verbinden'; $('reset').disabled = true; $('baud').disabled = false;
+  $('state').textContent = 'nicht verbunden'; $('state').style.color = '';
+  sys('getrennt');
+}
+
+$('conn').addEventListener('click', () => port ? disconnect() : connect());
+$('reset').addEventListener('click', resetEsp);
+$('clear').addEventListener('click', () => { logEl.textContent = ''; lineCount = 0; });
+$('copy').addEventListener('click', async () => {
+  const text = [...logEl.children].map(d => d.textContent).join('\n');
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Kopiert'; }
+  catch { const r = document.createRange(); r.selectNodeContents(logEl); getSelection().removeAllRanges(); getSelection().addRange(r); $('copy').textContent = 'Markiert, jetzt Cmd+C'; }
+  setTimeout(() => $('copy').textContent = 'Alles kopieren', 2000);
+});
+if ('serial' in navigator) navigator.serial.addEventListener('disconnect', e => { if (port && e.target === port) { sys('USB-Kabel getrennt'); disconnect(); } });
+</script>
+</body>
+</html>
