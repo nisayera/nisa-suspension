@@ -662,8 +662,20 @@ void setup() {
   Serial.printf("GPS: %s\n", hasGPS ? "gefunden" : "fehlt (wird erkannt, sobald es sendet)");
 
   SPI.begin(18, 19, 23, PIN_SD_CS);
-  hasSD = SD.begin(PIN_SD_CS, SPI, 20000000);
-  Serial.printf("SD-Karte: %s\n", hasSD ? "OK" : "FEHLT");
+  // Erst schnell, dann langsamer: lange Steckbrett-Kabel schaffen oft keine 20 MHz
+  const uint32_t sdSpeeds[] = {20000000, 8000000, 4000000, 1000000};
+  for (uint32_t hz : sdSpeeds) {
+    hasSD = SD.begin(PIN_SD_CS, SPI, hz);
+    if (hasSD) { Serial.printf("SD-Karte: OK mit %u MHz\n", (unsigned)(hz / 1000000)); break; }
+    SD.end();
+    delay(50);
+  }
+  if (hasSD) {
+    const char* typ = SD.cardType() == CARD_SDHC ? "SDHC" : SD.cardType() == CARD_SD ? "SD" : SD.cardType() == CARD_MMC ? "MMC" : "unbekannt";
+    Serial.printf("SD-Karte: %s, %llu MB, frei %llu MB\n", typ, SD.cardSize() / (1024ULL * 1024ULL), (SD.totalBytes() - SD.usedBytes()) / (1024ULL * 1024ULL));
+  } else {
+    Serial.println("SD-Karte: FEHLT. Prüfen: VCC an 5V/VIN (blaues Modul), CS=5 SCK=18 MOSI=23 MISO=19, Karte FAT32 und max. 32 GB, Karte ganz eingesteckt.");
+  }
 
   freeQ = xQueueCreate(NUM_BLOCKS, sizeof(Block*));
   fullQ = xQueueCreate(NUM_BLOCKS + 1, sizeof(Block*));
