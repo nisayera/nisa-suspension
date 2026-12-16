@@ -32,6 +32,23 @@ jobs:
           arduino-cli core install esp32:esp32
       - name: Firmware bauen
         run: arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build firmware/fahrwerk_logger
+      - name: Partitionstabelle prüfen
+        run: |
+          python3 - <<'PY'
+          import struct, sys
+          d = open('build/fahrwerk_logger.ino.partitions.bin', 'rb').read()
+          parts = {}
+          for i in range(0, len(d), 32):
+              e = d[i:i + 32]
+              if e[:2] != b'\xaa\x50':
+                  break
+              off, size = struct.unpack('<II', e[4:12])
+              name = e[12:28].split(b'\0')[0].decode()
+              parts[name] = (off, size)
+              print(f'{name:10s} {off:#09x} {size:#09x}')
+          if parts.get('spiffs', (0, 0))[1] < 0x200000:
+              sys.exit('partitions.csv aus dem Sketch-Ordner wurde nicht verwendet')
+          PY
       - name: Firmware für den Browser-Flasher bereitlegen
         run: |
           set -e
