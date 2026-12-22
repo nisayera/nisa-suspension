@@ -32,6 +32,8 @@ QUER_D, QUER_L = 1.75, 3.0          # Querstueck aus Filament, an dem jede Schnu
 Z_STEG = -14.2                     # Auflage des Querstuecks im Steg
 X_KNOTEN = 7.8                     # Knotentasche der Innenschnur in der Rolle
 KAPPE_Z, KAPPE_X = -23.0, 10.9     # Schrauben der Sensorkappe
+EH_H, EH_D, EH_N = 6.6, 4.8, 2.6     # Einhaenger: Hoehe, Zapfen Durchmesser und Laenge
+SITZ_D, SITZ_T, KERBE = 5.3, 2.8, 1.6 # Sitz fuer den Zapfen, Breite der offenen Kerbe
 
 VARIANTS = {
     # slide: Schlittenweg, hooks: Haken-Positionen, zi: Innenkante unten, ties: Kabelbinder-Fuehrungen
@@ -206,15 +208,14 @@ def reverse_huelle():
     b = b.cut(cylZ(5.2, -1, 9)).cut(coneZ(6.4, 5.2, -0.01, 0.8)).cut(coneZ(5.2, 2.0, 9, 10.6)).cut(cylZ(2.0, 10, 15)).cut(coneZ(2.0, 4.2, 12.9, 14.01))
     for q in (-1, 1): b = b.cut(cq.Workplane('XY', origin=(-RV_IN, q*RV_PITCH/2, -1)).slot2D(3.5+3.4, 3.5, 90).extrude(6))
     return b
+RS_K = 16.0; RS_B = RS_K+0.9+EH_H+EH_N+0.3; RS_L = RS_B+SITZ_T+2.0   # Oberseite des M5-Klotzes, Unterseite der Bruecke, Gesamtlaenge
 def reverse_schnur():
-    """Ersetzt die Skala an der unteren Platte (z=0): M5 von z<0, Schnur kommt von z>27."""
-    L, F = 27.0, 3.7
-    b = cylZ(10.4, 0, L).cut(box(-9, -4.0, -9, 9, -1, L+1)).cut(box(F, 9, -9, 9, 13.5, L+1))
-    b = b.cut(cq.Workplane('XZ', origin=(0, 9, 0)).polyline([(F, 13.6), (5.3, 12.0), (9, 12.0), (9, 13.6)]).close().extrude(18))
-    b = b.cut(cylZ(4.4, -1, 15)).cut(coneZ(5.6, 4.4, -0.01, 0.7)).cut(coneZ(4.4, 0.4, 14.99, 17.0))
-    b = b.cut(cq.Workplane('YZ', origin=(F+0.01, 0, 0)).center(0, 19.6).circle(INS_D/2).extrude(-6.0)).cut(cq.Workplane('YZ', origin=(F, 0, 0)).center(0, 19.6).circle(1.6).extrude(-9))
-    b = b.cut(cylZ(1.8, 24.4, L+1)).cut(coneZ(1.8, 3.6, L-0.9, L+0.01))
-    return b.cut(cq.Workplane('XY').circle(0.9).extrude(7).rotate((0, 0, 0), (0, 1, 0), 115).translate((0, 0, 24.6)))
+    """Ersetzt die Skala an der unteren Platte (z=0): M5 von z<0, Schnur kommt von z>31. Der Einhaenger sitzt unter der Bruecke,
+    zum Aushaengen 3 mm Richtung Schraube ziehen und nach x+ (weg von der Feder) herausnehmen. Druckt mit der Bruecke nach unten."""
+    b = box(-4.0, 5.2, -7.8, 7.8, 0, RS_L).edges('|Z and >X').fillet(2.0).edges('|Z and <X').fillet(1.0)
+    b = b.cut(box(-9, 9, -5.2, 5.2, RS_K, RS_B)).cut(cylZ(SITZ_D, RS_B-1, RS_B+SITZ_T))
+    b = b.cut(kerbe(RS_B-1, RS_L+1, 6.2).rotate((0, 0, 0), (0, 0, 1), -90)).cut(coneZ(KERBE, KERBE+1.6, RS_L-0.8, RS_L+0.01))
+    return b.cut(cylZ(4.4, -1, 14.4)).cut(coneZ(5.6, 4.4, -0.01, 0.7))
 
 # ---------- Sensor: Abstandsrahmen und Kappe ----------
 def rahmen(t=2.4):
@@ -236,48 +237,52 @@ def kappe(hi, kw, kh):
         k = k.union(e).cut(cylY(SCR, -hi-w-1, 1, x=q*KAPPE_X, z=KAPPE_Z)).cut(kopf(SCR, 6.2, -4, hi+w, 1, x=q*KAPPE_X, z=KAPPE_Z))
     return k.cut(box(-kw/2, kw/2, -kh, 1, -o-1, -i+1))
 
-# ---------- Gabel: Klemme auf den 32er-Sechskant der Topcap ----------
+# ---------- Gabel: Halter unter der originalen Luftkappe ----------
 def zwoelfkant(af, z0, z1):
     ru = af/math.sqrt(3)
     a = cq.Workplane('XY', origin=(0, 0, z0)).polygon(6, 2*ru).extrude(z1-z0)
     return a.union(a.rotate((0, 0, 0), (0, 0, 1), 30))
-KL_H, KL_D = 9.6, 31.4             # Hoehe; Oeffnung fuer die blaue Luftkappe (30,2 mm, am 32er-Sechskant aus Fox-Fotos gemessen)
-def topcap_klemme(af=32.4, r=25.0, tasche=4.2):
-    """Geschlossener Ring, x+ = Arm (zeigt nach aussen), x- = zur Gabelmitte. z=0 liegt auf dem Flansch der Topcap (38,5 mm),
-    der Sechskant (3,5 mm hoch) steckt in der Tasche und verhindert das Verdrehen, die blaue Kappe endet buendig oben.
-    Ein Kabelbinder (4,8 bis 7,6 mm) laeuft durch die zwei Schlitze ueber den Ring und um den Kronenarm: er haelt gegen das Kippen."""
-    H = KL_H
-    k = cylZ(2*r, 0, H)
-    k = k.union(box(18, 51, -8, 8, 0, H).edges('|Z and >X').fillet(4)).union(cq.Workplane('XY').polyline([(12, r-3.5), (32, 8), (32, -8), (12, 3.5-r)]).close().extrude(H))
-    k = k.cut(zwoelfkant(af, -1, tasche)).cut(cylZ(KL_D, -1, H+1)).cut(coneZ(KL_D+1.6, KL_D, H-0.01-0.8, H-0.8).mirror('XY', (0, 0, H-0.4)))
-    k = k.union(box(-24.6, -13.0, -21.4, 21.4, 0, H).edges('|Z and <X').fillet(3).cut(cylZ(KL_D, -1, H+1)).cut(zwoelfkant(af, -1, tasche)))
-    for q in (-1, 1): k = k.cut(box(-23.4, -15.2, min(q*16.6, q*19.2), max(q*16.6, q*19.2), -1, H+1).edges('|Z').fillet(1.0))   # Schlitze fuer den Kabelbinder
-    k = k.cut(cq.Workplane('XZ', origin=(0, 40, 0)).polyline([(-30, -1), (-20.6, -1), (-20.6, 0), (-30, 9.4)]).close().extrude(80))   # Krone steigt zur Mitte an
-    k = k.cut(cq.Workplane('XY').center(37, 0).slot2D(27.7, 7.8).extrude(H-6))                  # Platz fuer Schraubenkopf und Scheibe von unten
-    return k.cut(cq.Workplane('XY').center(37, 0).slot2D(23.4, 3.5).extrude(H))
-def topcap_probe(af=32.4):
-    """Flacher Ring fuer die Druckprobe: muss auf den Sechskant passen, die blaue Kappe schaut durch."""
-    return cylZ(42, 0, 3).cut(zwoelfkant(af, -1, 4))
+TH_T, TH_P, TH_U = 3.4, 2.6, 4.2     # Topcap-Halter: Platte unter der Luftkappe, Tiefe der Sechskanttasche, Unterseite des Arms
+KERBEN = (32.0, 37.0, 42.0)          # moegliche Schnurpositionen am Arm, fuer Tauchrohre von 44 bis 56 mm
+def topcap_halter(af=32.4, r=22.6):
+    """Die originale Luftkappe (Fox 234-04-554, 30,2 mm) klemmt diese Platte fest. Sie schraubt sich mittig auf das Autoventil
+    und liegt mit dem Rand auf dem Sechskant, dazwischen kommt diese Platte. z=0 ist die Oberseite des Sechskants.
+    Die Tasche greift aussen um den Sechskant und verhindert das Verdrehen. x+ = Arm (nach aussen), innen bleibt Platz fuer die Krone."""
+    k = cylZ(2*r, -TH_P, TH_T).intersect(box(-8.5, 60, -40, 40, -9, 9)).union(cylZ(33.6, 0, TH_T))
+    arm = box(16, 46.5, -10, 8, -TH_U, TH_T).edges('|Z and >X').fillet(4)
+    arm = arm.union(cq.Workplane('XY', origin=(0, 0, -TH_U)).polyline([(8, r-2.0), (30, 8), (30, -10), (8, 2.0-r)]).close().extrude(TH_U+TH_T))
+    k = k.union(arm.cut(cylZ(41.6, -9, -TH_P)))                                 # ueber dem Flansch (38,5 mm) bleibt Luft
+    k = k.cut(zwoelfkant(af, -9, 0)).cut(cylZ(13.0, -1, 9))                      # Loch fuer den Gewindehals der Kappe (10,5 mm)
+    k = k.cut(cq.Workplane('XY', origin=(0, 0, TH_T-SITZ_T)).center((KERBEN[0]+KERBEN[-1])/2, 0).slot2D(KERBEN[-1]-KERBEN[0]+SITZ_D, SITZ_D).extrude(9))
+    for x in KERBEN: k = k.cut(kerbe(-9, 9, 9).translate((x, 0, 0)))
+    return k
+def kerbe(z0, z1, lang):
+    """Offene Kerbe in +y fuer die Schnur, Ende rund, Einlauf weit"""
+    return box(-KERBE/2, KERBE/2, 0, lang, z0, z1).union(cylZ(KERBE, z0, z1)).union(cq.Workplane('XY', origin=(0, 0, z0)).polyline([(-KERBE/2, lang-2.4), (KERBE/2, lang-2.4), (KERBE/2+1.0, lang-1.0), (KERBE/2+1.0, lang), (-KERBE/2-1.0, lang), (-KERBE/2-1.0, lang-1.0)]).close().extrude(z1-z0))
 
-# ---------- Schnurhalter (Gabel und Daempfer) ----------
-def schnurhalter():
-    """Sitzt auf dem Arm (Auflage z=0), Steg greift in den 3,5er-Schlitz. Schnur kommt bei x=0 von unten."""
-    s = box(-4.5, 21, -6, 6, 0, 8).edges('|Z').fillet(2.5)
-    s = s.union(box(-2.4, 4, -1.6, 1.6, -2.2, 0.5).edges('|Z').fillet(1.0))
-    s = s.cut(cylZ(2.0, -3, 9)).cut(coneZ(2.0, 4.0, 7, 8.01)).cut(coneZ(3.0, 2.0, -2.21, -1.4))
-    s = s.cut(cylZ(INS_D, -1, INS_T, x=8.2))                                 # Klemmschraube von unten
-    s = s.cut(cylZ(INS_D, 8-INS_T, 9, x=16))                                # Schnurklemme von oben
-    return s
+# ---------- Einhaenger: Schnellverschluss am Schnurende (Gabel und Daempfer) ----------
+def einhaenger():
+    """Liegt mit z=0 auf, der Zapfen steckt im Sitz. Schnur kommt von unten durch den Zapfen und klemmt oben unter M3 x 8 mit Scheibe.
+    Aushaengen: 3 mm anheben, seitlich aus der Kerbe ziehen."""
+    s = box(-2.9, 12.8, -4.7, 4.7, 0, EH_H).edges('|Z and >X').fillet(3).edges('|Z and <X').fillet(1.5)
+    for x in (3.4, 5.8, 10.6):
+        for q in (-1, 1): s = s.cut(cylZ(1.2, -1, 9, x=x, y=q*4.9))              # Rillen zum Greifen
+    s = s.union(cylZ(EH_D, 0.6-EH_N, 0.1)).union(coneZ(EH_D-1.0, EH_D, -EH_N, 0.61-EH_N))
+    s = s.cut(cylZ(1.6, -5, 9)).cut(coneZ(1.6, 4.2, EH_H-1.0, EH_H+0.01)).cut(coneZ(2.8, 1.6, -EH_N-0.01, 0.6-EH_N))
+    return s.cut(cylZ(INS_D, EH_H-INS_T, 9, x=8.0))
 
 # ---------- Daempfer: Anker an der Schwinge ----------
 def anker():
-    """Grundplatte z=0 liegt an der Schwinge, Schnur zieht nach -x, Halter sitzt hinten (+x) an der stehenden Platte.
+    """Grundplatte z=0 liegt an der Schwinge, Schnur zieht nach -x, der Einhaenger sitzt hinten (+x) an der stehenden Platte.
     Zwei Kabelbinder bis 7,6 mm laufen vor und hinter der Platte quer ueber den Fuss."""
     a = box(-22, 30, -14, 14, 0, 4).edges('|Z').fillet(3)
-    a = a.union(box(0, 6, -9, 9, 0, 36).edges('|X and >Z').fillet(4))
-    for y in (-9, 6.5):
-        a = a.union(cq.Workplane('XZ', origin=(0, y+2.5, 0)).polyline([(5, 3), (5, 26), (17, 6), (17, 3)]).close().extrude(2.5))
-    a = a.cut(cq.Workplane('YZ', origin=(-1, 0, 0)).center(0, (9+32)/2).slot2D(32-9+3.5, 3.5, 90).extrude(8))
+    a = a.union(box(0, 6.5, -13, 8, 0, 40).edges('|X and >Z').fillet(3))
+    for y, d in ((-13, 7.8),):                                            # Rippe nur links, rechts geht der Einhaenger raus
+        a = a.union(cq.Workplane('XZ', origin=(0, y+d, 0)).polyline([(5, 3), (5, 33), (10, 33), (15.5, 10), (18.4, 4.3), (18.4, 3)]).close().extrude(d))
+        a = a.union(cq.Workplane('XZ', origin=(0, y+d, 0)).polyline([(1, 3), (1, 36), (-1.5, 36), (-6.5, 12), (-9.0, 4.3), (-9.0, 3)]).close().extrude(d))
+    for z in (13.0, 20.5, 28.0):                                       # Kerben steigen unter 45 Grad an, so drucken die Zaehne ohne Stuetzen
+        a = a.cut(kerbe(-9, 9, 13).rotate((0, 0, 0), (0, 1, 0), 90).rotate((0, 0, 0), (1, 0, 0), 45).translate((0, 0, z)))
+        a = a.cut(cq.Workplane('YZ', origin=(6.5-SITZ_T, 0, 0)).center(0, z).circle(SITZ_D/2).extrude(9))
     for x in (-17.5, 18.5):
         for y in (-1, 1): a = a.cut(box(x, x+8.4, min(y*8.6, y*11.4), max(y*8.6, y*11.4), -1, 5))
         a = a.cut(box(x, x+8.4, -10, 10, 2.6, 5))                       # Rinne, Binder liegt vertieft
@@ -365,7 +370,7 @@ def passungstest():
 X90, X_90, X180 = ((1, 0, 0), 90), ((1, 0, 0), -90), ((1, 0, 0), 180)
 # Druckausrichtung: Drehung (Achse, Winkel), damit die gewuenschte Flaeche unten liegt
 PRINT = {'Rolle': X_90, 'Achsstift': X90, 'Gleitlager': X90, 'Umlenkrolle': X90, 'Schlitten': X90, 'Gehaeuse': X90, 'Deckel': X_90, 'Sattel': None,
-    'Reverse-Huelle': None, 'Reverse-Schnur': None, 'Huellenhalter': None, 'Rahmen': X90, 'Kappe': X90, 'Topcap-Klemme': X180, 'Topcap-Probe': None, 'Schnurhalter': X180, 'Anker': None, 'Logger-unten': None,
+    'Reverse-Huelle': None, 'Reverse-Schnur': X180, 'Huellenhalter': None, 'Rahmen': X90, 'Kappe': X90, 'Topcap-Halter': X180, 'Einhaenger': X180, 'Anker': None, 'Logger-unten': None,
     'Logger-Deckel': X180, 'Mini-unten': None, 'Mini-Deckel': X180, 'Passungstest': None}
 def teile():
     return {
@@ -373,7 +378,7 @@ def teile():
         'Gehaeuse-Gabel': gehaeuse('gabel'), 'Deckel-Gabel': deckel('gabel'),
         'Gehaeuse-Daempfer': gehaeuse('daempfer'), 'Deckel-Daempfer': deckel('daempfer'),
         'Sattel': sattel(), 'Reverse-Huelle': reverse_huelle(), 'Reverse-Schnur': reverse_schnur(), 'Huellenhalter': huellenhalter(), 'Rahmen': rahmen(), 'Kappe-flach': kappe(9.8, 6.5, 5.5), 'Kappe-hoch': kappe(25.0, 12, 7),
-        'Topcap-Klemme': topcap_klemme(), 'Topcap-Probe': topcap_probe(), 'Schnurhalter': schnurhalter(), 'Anker': anker(),
+        'Topcap-Halter': topcap_halter(), 'Einhaenger': einhaenger(), 'Anker': anker(),
         'Mini-unten': mini_unten(), 'Mini-Deckel': mini_deckel(), 'Logger-unten': logger_unten(), 'Logger-Deckel': logger_deckel(), 'Passungstest': passungstest(),
     }
 def druck(name, w):

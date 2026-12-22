@@ -54,13 +54,13 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
 
   <div class="note"><b>Noch ein Prototyp.</b> Die Teile sind am Rechner auf Kollisionen, Druckbarkeit und Schnurverhalten geprüft, aber noch nie an einem Rad gefahren. Eine Box, die sich an der Gabel löst, kann ins Vorderrad geraten. Sichere jede Box mit einem dritten Kabelbinder, prüf vor jeder Fahrt den Sitz und fahr die erste Runde langsam.</div>
 
-  <div class="note"><b>Version 2.1 vom 22. Dezember 2026.</b> Gegenüber Version 2 sind Topcap-Klemme, Rolle, Schlitten, Gehäuse und Deckel anders. Druck nur die Dateien von dieser Seite und lösch alle älteren, damit nichts durcheinanderkommt.</div>
+  <div class="note"><b>Version 2.2 vom 22. Dezember 2026.</b> Neu gegenüber Version 2.1: Der Halter an der Gabel klemmt jetzt unter der originalen Luftkappe, und die Schnur lässt sich ohne Werkzeug aushängen. Druck nur die Dateien von dieser Seite und lösch alle älteren, damit nichts durcheinanderkommt.</div>
 
   <h2 id="druck">1. Drucken</h2>
   <div class="dl">
-    <a href="druck/Platte-0-Passungstest.3mf" download><b>Platte 0: Passungstest</b><span>zuerst drucken, 10 g</span></a>
-    <a href="druck/Platte-1-Gabel.3mf" download><b>Platte 1: Gabel</b><span>82 g</span></a>
-    <a href="druck/Platte-2-Daempfer.3mf" download><b>Platte 2: Dämpfer</b><span>mit Reverse-Haltern für Stahlfederdämpfer, 65 g</span></a>
+    <a href="druck/Platte-0-Passungstest.3mf" download><b>Platte 0: Gabelhalter und Passungstest</b><span>zuerst drucken, mit 100 % Füllung, 22 g</span></a>
+    <a href="druck/Platte-1-Gabel.3mf" download><b>Platte 1: Gabel</b><span>68 g</span></a>
+    <a href="druck/Platte-2-Daempfer.3mf" download><b>Platte 2: Dämpfer</b><span>mit Reverse-Haltern für Stahlfederdämpfer, 68 g</span></a>
     <a href="druck/Platte-2b-Daempfer-ohne-Reverse.3mf" download><b>Platte 2b: andere Halter</b><span>nur ohne Reverse-Indikator, 20 g</span></a>
     <a href="druck/Platte-3-Logger-klein.3mf" download><b>Platte 3: kleines Logger-Gehäuse</b><span>ESP32 mit angelöteten Kabeln, 22 g</span></a>
     <a href="druck/Platte-4-Logger-mit-Steckbrett.3mf" download><b>Platte 4: großes Logger-Gehäuse</b><span>für Steckbrett und Steckkabel, mit 2 hohen Sensorkappen, 120 g</span></a>
@@ -71,14 +71,14 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
       <li><b>ESP32-Platine:</b> 51 bis 51,8 mm lang und höchstens 29 mm breit, dann passt Platte 3. Das ist die übliche Version mit 30 Pins. Sonst nimm Platte 4.</li>
       <li><b>Tauchrohr der Gabel,</b> oben unter dem Abstreifer: 44 bis 56 mm Durchmesser.</li>
       <li><b>Obere Reverse-Platte:</b> die zwei M3-Löcher liegen 19 bis 25 mm auseinander, Mitte zu Mitte.</li>
-      <li><b>32er-Sechskant der Topcap:</b> prüfst du mit dem Ring auf Platte 0.</li>
+      <li><b>Luftkappe der Gabel:</b> Die blaue Kappe am linken Holm muss sich von Hand abschrauben lassen, und in der Mitte muss ein Autoventil sitzen. So ist es bei der Fox 38. Ob der Halter passt, zeigt Platte 0.</li>
     </ul>
   </div>
   <table>
     <tr><th>Material</th><td>PETG. PLA wird im Sommer im Auto weich.</td></tr>
     <tr><th>Schichthöhe</th><td>0,2 mm, Düse 0,4 mm</td></tr>
     <tr><th>Wände</th><td>4</td></tr>
-    <tr><th>Füllung</th><td>25 % Gyroid</td></tr>
+    <tr><th>Füllung</th><td><b>Platte 0: 100 %</b>, weil der Gabelhalter darauf ist. Alle anderen: 25 % Gyroid</td></tr>
     <tr><th>Stützen</th><td><b>aus</b>, kein Teil braucht welche</td></tr>
     <tr><th>Rand (Brim)</th><td>automatisch lassen. Die Sättel stehen hochkant und brauchen ihn.</td></tr>
   </table>
@@ -92,9 +92,10 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <li>Die Zughülle muss stramm in das 5,2-mm-Loch darunter passen.</li>
     <li>Die kleine Umlenkrolle muss auf dem Schaft einer M3-Schraube frei laufen.</li>
     <li>In den Schlitten (der flache Klotz mit zwei Senkungen) zwei M3 × 8 von der Seite mit den Senkungen drehen. Die Köpfe müssen ganz einsinken und stramm sitzen, die Schrauben dürfen nicht wackeln.</li>
-    <li>Der flache Ring muss auf den 32er-Sechskant der Gabel-Topcap passen (links, unter der blauen Luftkappe). Die Kappe bleibt drauf.</li>
+    <li><b>Gabelhalter</b> (die Platte mit dem Arm): blaue Luftkappe am linken Holm abschrauben, Halter mit der Sechskanttasche nach unten auf den Sechskant stecken, Kappe wieder aufschrauben. Die Kappe muss <b>mindestens zwei volle Umdrehungen</b> greifen und den Halter so festklemmen, dass nichts wackelt.</li>
+    <li><b>Einhänger</b> (der kleine Block mit dem Zapfen): Der Zapfen muss locker in die Mulde am Arm fallen.</li>
   </ol>
-  <p>Passt alles, druck den Rest mit denselben Einstellungen. Ist alles zu eng oder zu weit, stell in Bambu Studio unter Qualität die „X-Y-Lochkompensation“ in Schritten von 0,05 mm nach und druck den Test noch einmal.</p>
+  <p>Gabelhalter, Einhänger und die kleinen Teile sind schon die echten, heb sie auf. Passt alles, druck den Rest mit denselben Einstellungen. Ist alles zu eng oder zu weit, stell in Bambu Studio unter Qualität die „X-Y-Lochkompensation“ in Schritten von 0,05 mm nach und druck den Test noch einmal.</p>
 
   <h2 id="teile">2. Teile, die du brauchst</h2>
   <div class="tw"><table>
@@ -106,13 +107,12 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <tr><td>Reverse Travel &amp; Sag Indicator 2.0</td><td>1</td><td>nur für Stahlfederdämpfer. Gebraucht werden die zwei Metallplatten und die Schrauben. Ohne ihn: Platte 2b.</td></tr>
     <tr><td>Bremszughülle, 5 mm außen</td><td>30 bis 40 cm</td><td>nur für den Dämpfer. Schaltzughülle hat meist 4 mm, dann mit Isolierband auf 5,2 mm bringen. Sie braucht das glatte Innenröhrchen.</td></tr>
     <tr><td>M3-Gewindeeinsätze</td><td>30 (großer Logger: 32)</td><td>Löcher 4,0 mm, höchstens 5,7 mm lang</td></tr>
-    <tr><td>Schrauben M3 × 8</td><td>20</td><td>Platine, Kappe, Schlitten, Schnurklemme, Deckel vom kleinen Logger. Zylinderkopf mit Innensechskant, Kopf höchstens 5,7 mm.</td></tr>
-    <tr><td>Schrauben M3 × 10</td><td>2 (großer Logger: 6)</td><td>Schnurhalter, Deckel vom großen Logger</td></tr>
+    <tr><td>Schrauben M3 × 8</td><td>20</td><td>Platine, Kappe, Schlitten, Einhänger, Deckel vom kleinen Logger. Zylinderkopf mit Innensechskant, Kopf höchstens 5,7 mm.</td></tr>
+    <tr><td>Schrauben M3 × 10</td><td>4</td><td>nur für den Deckel vom großen Logger</td></tr>
     <tr><td>Schrauben M3 × 12</td><td>12</td><td>Box zuschrauben, Gummihaken</td></tr>
     <tr><td>Filament 1,75 mm</td><td>ein kurzes Stück</td><td>Daraus schneidest du Querstücke, an denen die Schnüre festgeknotet werden.</td></tr>
-    <tr><td>Unterlegscheiben M3</td><td>4</td><td>Schnurhalter</td></tr>
-    <tr><td>Kabelbinder 4,8 bis 7,6 mm breit, 300 mm lang</td><td>6, für den Anker 2 mehr</td><td>Für dicke Unterrohre von E-Bikes 450 bis 500 mm lang.</td></tr>
-    <tr><td>Kabelbinder 4,8 bis 7,6 mm breit, 250 bis 300 mm lang</td><td>1, für den Hüllenhalter 2 mehr</td><td>hält die Topcap-Klemme an der Gabelkrone</td></tr>
+    <tr><td>Unterlegscheiben M3</td><td>2</td><td>Einhänger</td></tr>
+    <tr><td>Kabelbinder 4,8 bis 7,6 mm breit, 300 mm lang</td><td>6, mit Platte 2b 4 mehr</td><td>Für dicke Unterrohre von E-Bikes 450 bis 500 mm lang.</td></tr>
     <tr><td>Kabel, 4 Adern</td><td>2 × etwa 80 cm</td><td></td></tr>
     <tr><td>Klettband 20 mm</td><td>1 bis 2 Stück</td><td>für das Logger-Gehäuse</td></tr>
     <tr><td>Filz oder feiner Schaumstoff, Schutzlack für Platinen</td><td>wenig</td><td>Spritzschutz. Filzgleiter für Stuhlbeine reichen.</td></tr>
@@ -126,7 +126,7 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
   <p>Die Hauptschnur liegt in einer Gewinderille auf der großen Rolle. Die blaue Innenschnur läuft von der Rolle um eine Umlenkrolle am Schlitten und zurück zu einem festen Punkt im Gehäuse. Dadurch bewegt sich der Schlitten nur halb so weit wie die Innenschnur, und die Box bleibt kurz: 200 mm Schnurweg brauchen 34 mm Schlittenweg.</p>
   <h3>Vorbereiten</h3>
   <ol>
-    <li><b>Gewindeeinsätze einschmelzen</b> (bei PETG etwa 230 °C), bündig und nicht tiefer. Außen am Gehäuse 4 um das runde Fenster und 2 darunter, innen 5 in die Schraubsäulen und 1 in das <b>unterste</b> Loch der Schlittenbahn. Das Loch darüber bleibt frei, es ist nur für zu starkes Gummi. In den Schnurhalter je einen von oben und von unten.</li>
+    <li><b>Gewindeeinsätze einschmelzen</b> (bei PETG etwa 230 °C), bündig und nicht tiefer. Außen am Gehäuse 4 um das runde Fenster und 2 darunter, innen 5 in die Schraubsäulen und 1 in das <b>unterste</b> Loch der Schlittenbahn. Das Loch darüber bleibt frei, es ist nur für zu starkes Gummi. In jeden Einhänger einen in das große Loch.</li>
     <li><b>Magnet</b> mit einem kleinen Tropfen Kleber in den Zapfen der Rolle setzen. Er muss bündig und mittig sitzen. Nichts in den Lagerbereich laufen lassen.</li>
     <li><b>Achsstift</b> mit dem Kegel voran in die Rolle kleben, bis er ganz aufsitzt.</li>
     <li><b>Schlitten:</b> zwei M3 × 8 von der Seite mit den Senkungen eindrehen, bis die Köpfe ganz versenkt sind. Sie schneiden sich ihr Gewinde selbst. Die Umlenkrolle auf die Schraube an der Seite mit dem kleinen Absatz stecken. Sie muss frei drehen.</li>
@@ -164,37 +164,45 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
 
   <h2 id="gabel">4. An die Gabel</h2>
   <figure><img src="bauen/gabel.webp" width="768" height="1054" alt="Gabel mit Box, ausgefedert und voll eingefedert"><figcaption>Schema am linken Holm (Luftseite), links ausgefedert, rechts mit 180 mm Federweg.</figcaption></figure>
-  <figure><img src="bauen/klemme.webp" width="1500" height="775" alt="Topcap-Klemme von zwei Seiten, mit Kabelbinder durch die zwei Schlitze"><figcaption>Die Klemme von beiden Seiten. Gelb der Kabelbinder, blau in der Mitte die Luftkappe, türkis der Schnurhalter. Die Krone ist nur grob nachgebaut.</figcaption></figure>
+  <figure><img src="bauen/klemme.webp" width="1500" height="1330" alt="Halter unter der blauen Luftkappe: zerlegt, mit eingehängter Schnur und beim Aushängen"><figcaption><b>1</b> Kappe ab, Halter auf den Sechskant, Kappe wieder drauf. <b>2</b> Schnur eingehängt. <b>3</b> Aushängen: anheben und zur Seite herausziehen. Die Krone ist nur grob nachgebaut.</figcaption></figure>
+  <h3>Halter und Box</h3>
   <ol>
     <li>Rad entlasten, Gabel ganz ausgefedert.</li>
-    <li>Klemme von oben auf den 32er-Sechskant der <b>linken</b> Topcap stecken, die Seite mit der Sechskanttasche nach unten. Die blaue Luftkappe schaut durch das Loch und bleibt erreichbar. <b>Der Arm zeigt gerade nach außen</b>, die zwei Schlitze liegen zur Gabelmitte.</li>
-    <li><b>Kabelbinder um die Gabelkrone:</b> von oben durch den einen Schlitz, zwischen Standrohr und Steuerrohr unter der Krone durch, von unten durch den anderen Schlitz zurück und fest anziehen. Er ist Pflicht: Ohne ihn hebelt der Schnurzug die Klemme von der Topcap. Er darf keine Leitung einklemmen. Danach darf an der Klemme nichts wackeln.</li>
-    <li>Zwei Sättel hinten auf die Box stecken, je ein Stück Schlauch zwischen Sattel und Tauchrohr. Box außen an das linke Tauchrohr halten, <b>Oberkante knapp unter dem Abstreifer</b>, Schnuraustritt genau unter dem Arm.</li>
+    <li>Blaue Luftkappe am <b>linken</b> Holm von Hand abschrauben. Das Ventil darunter bleibt zu, es entweicht keine Luft.</li>
+    <li>Halter mit der Sechskanttasche nach unten auf den Sechskant stecken. <b>Der Arm zeigt nach außen</b>, die offenen Kerben zeigen nach hinten. Er lässt sich in Schritten von 30 Grad umstecken, nimm die Stellung, die am geradesten nach außen zeigt.</li>
+    <li>Luftkappe wieder aufschrauben und <b>handfest</b> anziehen, ohne Zange. Sie muss mindestens zwei volle Umdrehungen greifen. Danach darf am Halter nichts wackeln.</li>
+    <li>Zwei Sättel hinten auf die Box stecken, je ein Stück Schlauch zwischen Sattel und Tauchrohr. Box außen an das linke Tauchrohr halten, <b>Oberkante knapp unter dem Abstreifer</b>, Schnuraustritt genau unter den Kerben.</li>
     <li>Zwei Kabelbinder zwischen den Führungsstegen um Box und Rohr legen und fest anziehen. Nicht über Bremsleitung oder Schutzblech. Einen dritten Kabelbinder als Sicherung dazu.</li>
-    <li>Schnurhalter mit M3 × 10 und Scheibe von unten in den Schlitz des Arms schrauben, sodass die Schnur senkrecht läuft. Passt der Abstand nicht, dreh den Halter um 180 Grad.</li>
-    <li><b>Schnur ablängen:</b> Schnur <b>ganz herausziehen, bis der Schlitten oben anschlägt, dann etwa 6 mm zurücklassen</b> und die Wäscheklammer direkt am Stutzen der Box ansetzen. Sie hält das Maß, bis alles fest ist. Schnur zum Halter hochhalten und <b>4 cm unter dem Halter</b> abschneiden.</li>
-    <li><b>Sollbruchstelle:</b> An das Ende ein <b>6 mm</b> langes Querstück knoten und an dasselbe Querstück ein Stück 6-kg-Schnur. Die dünne Schnur von unten durch den Halter fädeln, gerade straff ziehen, zweimal um die obere Schraube mit Scheibe wickeln und festklemmen. Dann die Klammer abnehmen. Bleibt ein Ast hängen, reißt nur die dünne Schnur, und das Querstück hält das Ende vor der Box fest.</li>
-    <li>Gabel voll einfedern: Das Querstück muss noch über der Box bleiben.</li>
-    <li><b>Prüfen:</b> Lenker langsam ganz nach links und rechts drehen. Arm, Box und Kabel dürfen Rahmen, Rad und Leitungen nicht berühren. Danach die Gabel ein paar Mal kräftig einfedern.</li>
   </ol>
-  <p class="mut">Steht das Rad länger als ein paar Tage, schraub den Schnurhalter vom Arm und lass die Schnur einziehen. Ganz ausgezogen steht das Gummi unter voller Spannung und ermüdet. Am Dämpfer genauso.</p>
+  <h3>Schnur ablängen</h3>
+  <ol>
+    <li>Einhänger in die Kerbe setzen, bei der die Schnur am geradesten nach oben läuft. Der Zapfen liegt in der Mulde.</li>
+    <li>Schnur <b>ganz herausziehen, bis der Schlitten oben anschlägt, dann etwa 6 mm zurücklassen</b> und die Wäscheklammer direkt am Stutzen der Box ansetzen. Sie hält das Maß, bis alles fest ist. Schnur zum Arm hochhalten und <b>4 cm unter dem Arm</b> abschneiden.</li>
+    <li><b>Sollbruchstelle:</b> An das Ende ein <b>6 mm</b> langes Querstück knoten und an dasselbe Querstück ein Stück 6-kg-Schnur. Die dünne Schnur von unten durch den Zapfen des Einhängers fädeln und durch die Kerbe in den Arm legen. Gerade straff ziehen, oben zweimal um die M3 × 8 mit Scheibe wickeln und festklemmen. Dann die Klammer abnehmen. Bleibt ein Ast hängen, reißt nur die dünne Schnur, und das Querstück hält das Ende vor der Box fest.</li>
+    <li>Gabel voll einfedern: Das Querstück muss noch über der Box bleiben.</li>
+    <li><b>Prüfen:</b> Lenker langsam ganz nach links und rechts drehen. Arm, Box und Kabel dürfen Rahmen, Rad und Leitungen nicht berühren. Danach die Gabel ein paar Mal kräftig einfedern. Nach der ersten Abfahrt die Luftkappe noch einmal handfest nachziehen.</li>
+  </ol>
+  <h3 id="aushaengen">Schnur aushängen und einhängen</h3>
+  <p><b>Nach der Fahrt aushängen:</b> Logger ausschalten. Einhänger 3 mm anheben, die Schnur seitlich aus der Kerbe ziehen und langsam zur Box laufen lassen. Ausgefedert steht das Gummi sonst die ganze Zeit unter voller Spannung und leiert aus.</p>
+  <p><b>Vor der Fahrt einhängen:</b> Einhänger herausziehen, die Schnur in <b>dieselbe Kerbe</b> schieben und den Zapfen in die Mulde fallen lassen. Dann den Logger einschalten. Die Länge bleibt gleich, neu einrichten musst du nichts. Fahr nicht mit ausgehängter Schnur, der Einhänger baumelt sonst am Tauchrohr.</p>
+  <p class="mut">Luft nachpumpen: Schnur aushängen, Luftkappe ab, Halter abheben, Pumpe drauf.</p>
 
   <h2 id="daempfer">5. An den Dämpfer</h2>
   <h3>Mit dem Reverse Travel &amp; Sag Indicator 2.0</h3>
-  <figure><img src="bauen/reverse.webp" width="1445" height="556" alt="Stahlfederdämpfer mit den zwei Reverse-Platten, gedruckten Haltern, Schnur und Zughülle"><figcaption>Die Metallplatten bleiben unter der Feder. Das Teleskop kommt ab, die zwei gedruckten Teile (hier türkis) kommen an seine Stelle.</figcaption></figure>
+  <figure><img src="bauen/reverse.webp" width="1444" height="556" alt="Stahlfederdämpfer mit den zwei Reverse-Platten, gedruckten Haltern, Schnur und Zughülle"><figcaption>Die Metallplatten bleiben unter der Feder. Das Teleskop kommt ab, die zwei gedruckten Teile (hier türkis) kommen an seine Stelle.</figcaption></figure>
   <p>Das ist der beste Weg für Stahlfederdämpfer: Gemessen wird direkt der Dämpferhub, die Schnur läuft parallel, und an der Schwinge muss nichts befestigt werden. Federvorspannung und Platten bleiben, wie sie sind.</p>
   <ol>
     <li><b>Teleskop abbauen:</b> unten die M5-Schraube lösen, oben die zwei M3-Schrauben. Alles aufheben. Skala und Halter passen später wieder dran.</li>
-    <li><b>Schnurteil vorbereiten</b> (das lange): M3-Gewindeeinsatz in das Loch in der flachen Seite schmelzen, bündig.</li>
-    <li>Schnurteil von der Federseite an die untere Platte halten, M5-Schraube mit Zahnscheibe von hinten durch das Langloch eindrehen. Sie schneidet sich ihr Gewinde selbst, also nur handfest. Im Langloch ganz nach außen schieben. Die flache Rückseite zeigt zur Feder und darf sie nicht berühren.</li>
+    <li><b>Schnurteil</b> (das lange mit dem Fenster) mit dem geschlossenen Ende von der Federseite an die untere Platte halten, M5-Schraube mit Zahnscheibe von hinten durch das Langloch eindrehen. Sie schneidet sich ihr Gewinde selbst, also nur handfest. Im Langloch ganz nach außen schieben. Die offene Kerbe zeigt <b>weg von der Feder</b>, die Rückseite darf die Feder nicht berühren. Die Schraube darf höchstens 14 mm in das Teil ragen, sonst leg eine Scheibe mehr unter.</li>
     <li><b>Hüllenteil</b> (das kurze mit den zwei Ohren) von der Federseite an die obere Platte schrauben, mit den originalen M3-Schrauben und Muttern. Die schmale Seite zeigt zur Feder.</li>
     <li>Zughülle ablängen und entgraten, zwei Tropfen Silikonöl hinein. Von der Seite des Ausgleichsbehälters durch das große Plattenloch bis zum Anschlag in das Hüllenteil stecken. Sie liegt dort, wo vorher das Rohr lag.</li>
     <li>Schnur mit einem alten Schaltzug durch die Hülle ziehen, das andere Hüllenende in die Box stecken. Setz immer erst eine Wäscheklammer an die Schnur, bevor du sie loslässt, sonst verschwindet sie in der Hülle.</li>
     <li><b>Box am Rahmen befestigen</b> mit zwei Sätteln, Schlauch und drei Kabelbindern. Die Hülle in weitem Bogen verlegen: Radius mindestens 5 cm, zusammen höchstens ein halber Kreis.</li>
     <li>Die beiden Platten so drehen, dass die Schnur gerade an der Feder entlangläuft. Sie darf keine Windung berühren.</li>
-    <li>Schnur oben in das Schnurteil fädeln, sie kommt an der flachen Seite heraus. Ganz herausziehen, 5 mm zurücklassen und die Klammer direkt am Hüllenteil ansetzen. Schnur gerade straff zweimal um eine M3 × 8 mit Scheibe wickeln, festklemmen, Klammer ab, Rest abschneiden.</li>
+    <li><b>Schnur ablängen:</b> ganz herausziehen, 5 mm zurücklassen und die Klammer direkt am Hüllenteil ansetzen. Schnur durch den Zapfen des Einhängers fädeln. Einhänger in das Fenster schieben, die Schnur liegt in der Kerbe, der Zapfen in der Mulde. Schnur gerade straff zweimal um die M3 × 8 mit Scheibe wickeln, festklemmen, Klammer ab, Rest abschneiden. Kommst du dort nicht an die Schraube, markier die Schnur am Einhänger, nimm ihn heraus und klemm sie an der Markierung fest.</li>
     <li><b>Prüfen, bevor du fährst:</b> Zwischen den zwei gedruckten Teilen müssen ausgefedert mindestens <b>10 mm mehr Platz sein als der Dämpferhub</b>, bei 65 mm Hub also 75 mm. Dann langsam voll einfedern: Nichts darf Feder, Rahmen oder Sitzrohr berühren.</li>
   </ol>
+  <p><b>Aushängen nach der Fahrt:</b> Einhänger 3 mm Richtung untere Platte ziehen, nach außen aus dem Fenster nehmen und die Schnur einziehen lassen. Vor der nächsten Fahrt andersherum, erst danach den Logger einschalten.</p>
   <p class="mut">Die Maße der Reverse-Platten stammen aus einem Foto, die Löcher haben deshalb Spiel. Eine Sollbruchstelle ist hier nicht nötig, weil die Schnur geschützt zwischen Feder und Rahmen läuft.</p>
 
   <h3>Ohne Reverse-Indikator oder mit Luftdämpfer</h3>
@@ -207,9 +215,9 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <li>Ein Ende der Hülle in die Box stecken, das andere in den <b>Hüllenhalter</b>. Schnur durch den Halter fädeln. Die Schnur drückt die Hülle im Betrieb in beide Sitze, ein Stück Klebeband sichert sie gegen Herausfallen.</li>
     <li>Hüllenhalter mit einem Stück Schlauch und zwei Kabelbindern an den <b>Ausgleichsbehälter</b> setzen, Schnuraustritt nach hinten, parallel zum Dämpfer. Er darf Feder und Einstellknöpfe nicht berühren.</li>
     <li>Box mit zwei Sätteln, Schlauch und drei Kabelbindern am Rahmen befestigen.</li>
-    <li>Anker mit zwei Kabelbindern auf die Schwinge setzen, dicht hinter dem Dämpferauge. Schnurhalter in den Schlitz schrauben.</li>
+    <li>Anker mit zwei Kabelbindern auf die Schwinge setzen, dicht hinter dem Dämpferauge. Der Einhänger kommt von hinten in die Kerbe, die am besten zur Schnurhöhe passt.</li>
     <li>Die Schnur soll zwischen Hüllenhalter und Anker ungefähr parallel zum Dämpfer laufen. Bis 15 mm Versatz kosten nur rund 1 % Genauigkeit, und das gleicht das Einrichten aus.</li>
-    <li>Schnur ganz herausziehen, 5 mm zurücklassen, Klammer am Hüllenhalter ansetzen. Die letzten 4 cm wie an der Gabel mit Querstück und dünner Schnur als Sollbruchstelle ausführen und festklemmen.</li>
+    <li>Schnur ganz herausziehen, 5 mm zurücklassen, Klammer am Hüllenhalter ansetzen. Die letzten 4 cm wie an der Gabel mit Querstück und dünner Schnur als Sollbruchstelle ausführen und am Einhänger festklemmen. Aushängen geht auch hier: nach hinten ziehen, seitlich heraus.</li>
     <li><b>Prüfen:</b> Aufs Rad setzen und einfedern. Die Schnur darf nirgends schleifen und muss beim Einfedern sofort mitgehen. Hängt sie durch, sind die Bögen zu eng oder das Gummi ist zu schwach.</li>
   </ol>
   <p class="mut">Passt die Box doch direkt an den Ausgleichsbehälter, geht es auch ohne Hülle. Dann kommt derselbe Filzstopfen wie an der Gabel in das Loch.</p>
@@ -236,7 +244,7 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <li>In der <a href="./#einst">Auswertung</a> unter Einstellungen den Federweg der Gabel (Fox 38: 180 mm), den Federweg hinten und den Dämpferhub eintragen.</li>
     <li><b>Für genaueren Radweg hinten</b>, freiwillig: Dort lässt sich auch die Hinterbaukurve aus 5 bis 8 gemessenen Punkten eintragen. Sie ersetzt den Schätzwert für die Progression.</li>
   </ol>
-  <p>Der Nullpunkt bleibt nach dem Ausschalten gespeichert. <b>Beim Einschalten darf niemand auf dem Rad sitzen</b>, sonst kann sich der Logger um eine Umdrehung (76 mm) verzählen. Die Auswertung merkt das und korrigiert es, die Anzeige auf dem Handy nicht.</p>
+  <p>Der Nullpunkt bleibt nach dem Ausschalten gespeichert. <b>Erst die Schnur einhängen, dann einschalten</b>, und dabei darf niemand auf dem Rad sitzen. Sonst kann sich der Logger um eine Umdrehung (76 mm) verzählen. War nur die Schnur ausgehängt, korrigiert er sich beim Einhängen selbst. Den Rest korrigiert die Auswertung.</p>
 
   <h2 id="fehler">Fehler finden</h2>
   <div class="tw"><table>
@@ -244,8 +252,9 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <tr><td>„Kein Magnet“ oder „zu schwach“</td><td>Magnet sitzt zu tief oder die Platine verkehrt herum. Der Chip muss zur Box zeigen.</td></tr>
     <tr><td>Wert springt wild</td><td>DIR ist nicht mit GND verbunden, oder der falsche Magnet. Er muss diametral magnetisiert sein, wie der beiliegende.</td></tr>
     <tr><td>Lesefehler steigen</td><td>Kabel zu lang oder Wackelkontakt. Unter 1 m bleiben. Hilft das nicht: je 4,7 kΩ von SDA und SCL nach 3V3.</td></tr>
-    <tr><td>Weg stimmt um genau 76 mm nicht</td><td>Beim Einschalten war das Fahrwerk belastet. Entlasten und neu starten. Fertige Aufnahmen korrigiert die Auswertung selbst.</td></tr>
+    <tr><td>Weg stimmt um genau 76 mm nicht</td><td>Beim Einschalten war das Fahrwerk belastet. Schnur einhängen, entlasten und neu starten. Fertige Aufnahmen korrigiert die Auswertung selbst.</td></tr>
     <tr><td>Weg bleibt vor dem Ende stehen</td><td>Zu wenig Schnurreserve oder zu wenige Umdrehungen auf der Rolle.</td></tr>
+    <tr><td>Halter an der Gabel wackelt</td><td>Luftkappe handfest nachziehen. Greift sie weniger als zwei Umdrehungen, ist der Halter für deine Gabel zu dick. Dann nicht fahren.</td></tr>
     <tr><td>Schnur ist in der Box verschwunden</td><td>Deckel ab, Hauptschnur neu aufwickeln und durch den Deckel fädeln, Wäscheklammer dran.</td></tr>
     <tr><td>„Interner Speicher voll“</td><td>Aufnahmen herunterladen und auf der Logger-Seite löschen.</td></tr>
     <tr><td>Logger geht nach kurzer Zeit aus</td><td>Viele Powerbanks schalten bei kleinem Verbrauch ab. Eine andere nehmen oder den Modus für kleine Geräte einschalten.</td></tr>

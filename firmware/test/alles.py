@@ -17,6 +17,10 @@ def soll(n,ok,t=''):
 neu(); c,o=sim('nullen','fahrt=120','dl=/RUN_0001.BIN'); c2,j=js('RUN_0001.BIN'); soll('erste Fahrt 120 s, altes Dateisystem im Speicher',c==0 and c2==0,o+j); print('   ',j.strip())
 for last in (0,10,30,55):
     c,o=sim('fahrt=40',LAST=last); n=re.search(r'/(RUN_\d+\.BIN)',o)[1]; sim('dl=/'+n); c2,j=js(n); soll(f'Neustart mit {last} mm Vorlast',c==0 and c2==0,o+j)
+# 1b Schnur beim Einschalten ausgehaengt (190 mm eingezogen), danach eingehaengt
+for last in (186,190,194):
+    c,o=sim('live','halt=0','live','fahrt=40',LAST=last); n=re.search(r'/(RUN_\d+\.BIN)',o)[1]; sim('dl=/'+n); c2,j=js(n); lv=re.findall(r'"mm":(-?[\d.]+)',o)
+    soll(f'Einschalten mit ausgehaengter Schnur ({last} mm), dann einhaengen: Anzeige {lv[2:4]}',c==0 and c2==0 and len(lv)>3 and all(abs(float(v))<1 for v in lv[2:4]),o+j)
 # 2 voll
 neu(False); c,o=sim('nullen','fahrt=1500','files','fahrt=5','dl=/RUN_0001.BIN','delall','files','fahrt=30','dl=/RUN_0001.BIN'); soll('Speicher voll: stoppt selbst, meldet es, nach Alles-loeschen geht es weiter',c==0 and 'lief noch 0' in o and '500 Interner Speicher voll' in o and '"files":[]' in o,o); print('    '+'\n    '.join(l for l in o.split('\n') if re.match('start|stop|files|del',l))); c2,j=js('RUN_0001.BIN'); soll('  Fahrt danach stimmt',c2==0,j)
 neu(False); sim('nullen'); c,o=sim('fahrt=1500'); c,o=sim('dl=/RUN_0001.BIN'); c2,j=js('RUN_0001.BIN'); soll('volle 19-min-Aufnahme stimmt',c==0 and c2==0,o+j); print('   ',j.strip())

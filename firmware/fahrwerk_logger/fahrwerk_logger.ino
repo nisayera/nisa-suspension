@@ -13,7 +13,8 @@
 
   Seilzug: Die Schnur dreht die Rolle mehrmals (Gabel gut 2,3 Umdrehungen). Die Firmware zählt die Umdrehungen mit.
   Einmal pro Montage auf der Handy-Seite einrichten: ausgefedert "Nullpunkt setzen", dann eingefedert den Weg eintragen.
-  Der Nullpunkt bleibt gespeichert. Beim Einschalten muss das Rad unbelastet stehen (weniger als etwa 55 mm eingefedert),
+  Der Nullpunkt bleibt gespeichert. Beim Einschalten sollte die Schnur eingehängt sein und muss das Rad unbelastet stehen
+  (weniger als etwa 55 mm eingefedert),
   sonst kann die Umdrehung nicht eindeutig erkannt werden.
 
   Optional, wird beim Start automatisch erkannt:
@@ -131,6 +132,7 @@ struct Channel {
   float    mmPerTurn = MM_PER_TURN_DEFAULT;
   // Laufzeit (nur Sampler)
   bool     tracking = false;
+  bool     fresh = false;                               // seit dem Einschalten noch kein Nullpunkt gesetzt: Umdrehung darf nachträglich korrigiert werden
   uint16_t lastRaw = 0;
   bool     pointerSet = false;
   uint8_t  sincePointer = 0;
@@ -331,6 +333,7 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
     if (d >= 3072) d -= 4096;                           // -1024..3071
     c.counts = d;
     c.tracking = true;
+    c.fresh = c.zeroed;
     c.vel = 0;
   } else {
     int32_t d = (int32_t)c.dir * wrapDiff((int32_t)raw - (int32_t)c.lastRaw);
@@ -346,6 +349,12 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
   }
   c.lastRaw = raw;
   c.lastUs = us;
+}
+// Eingeschaltet, während die Schnur ausgehängt war: Dann steht die Box um ganze Umdrehungen falsch, und beim Einhängen
+// läuft der Wert weit unter null. Weiter als ein paar Millimeter lässt sich die Schnur nie herausziehen, also stimmt
+// die Umdrehung nicht. Nur im Leerlauf und nur, bis ein neuer Nullpunkt gesetzt wird.
+static void fixUnhooked(Channel& c) {
+  if (c.fresh && c.tracking && c.zeroed && c.counts < -1200) c.counts = c.counts + 4096;   // -22 mm
 }
 static float channelMm(const Channel& c) { return c.counts / 4096.0f * c.mmPerTurn; }
 // Wert für die Datei: mit Nullpunkt Position + Versatz, sonst der reine Winkel
@@ -468,14 +477,15 @@ static void samplerLoop(void*) {
     if (retrack) { if (retrack & 1) chRear.tracking = false; if (retrack & 2) chFront.tracking = false; retrack = 0; }
     trackPosition(chRear, r, nowUs);
     trackPosition(chFront, f, nowUs);
+    if (!recording) { fixUnhooked(chRear); fixUnhooked(chFront); }
     if (flipRequest) {
       if (flipRequest & 1) { chRear.dir  = -chRear.dir;  chRear.counts  = -chRear.counts;  chRear.vel  = 0; }
       if (flipRequest & 2) { chFront.dir = -chFront.dir; chFront.counts = -chFront.counts; chFront.vel = 0; }
       flipRequest = 0;
     }
     if (zeroRequest) {
-      if ((zeroRequest & 1) && r != 0xFFFF) { chRear.zeroRaw  = r; chRear.counts  = 0; chRear.zeroed  = true; zeroRequest = zeroRequest & ~1; }
-      if ((zeroRequest & 2) && f != 0xFFFF) { chFront.zeroRaw = f; chFront.counts = 0; chFront.zeroed = true; zeroRequest = zeroRequest & ~2; }
+      if ((zeroRequest & 1) && r != 0xFFFF) { chRear.zeroRaw  = r; chRear.counts  = 0; chRear.zeroed  = true; chRear.fresh  = false; zeroRequest = zeroRequest & ~1; }
+      if ((zeroRequest & 2) && f != 0xFFFF) { chFront.zeroRaw = f; chFront.counts = 0; chFront.zeroed = true; chFront.fresh = false; zeroRequest = zeroRequest & ~2; }
     }
     // Beschleunigung mit 500 Hz lesen, damit der Bus im 1-ms-Takt nicht zu voll wird
     if (hasIMU && (tick & 1) == 0) mpuRead(ax, ay, az);
