@@ -551,9 +551,10 @@ function refresh() {
   $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${cur.parsed?.startEpoch ? new Date(cur.parsed.startEpoch).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
   const w = [];
   const kompakt = cur.parsed?.rate === 500;
-  if (cur.gaps) w.push(kompakt ? `${cur.gaps} kurze Lücken überbrückt, das ist beim internen Speicher normal` : `${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
-  for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung umgekehrt. Auf der Logger-Seite unter „Einrichten“ Schritt 2 nachholen`);
-  if (!kompakt) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
+  if (cur.gaps) w.push(kompakt ? `${cur.gaps} kurze Lücken überbrückt. Mit der neuen Firmware treten sie nicht mehr auf` : `${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
+  for (const k of KEYS) if (cur.notes?.includes(k + ':umdrehung')) w.push(`${NAME[k]}: Um eine Rollenumdrehung verzählt, automatisch korrigiert. Beim Einschalten sollte niemand auf dem Rad sitzen`);
+  for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung umgekehrt. Auf der Logger-Seite unter „Einrichten“ den gemessenen Weg eintragen`);
+  if (!kompakt || !cur.gaps) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
   if (!cur.ch.front) w.push('Kein Gabelsensor in dieser Aufnahme');
   $('#warnline').textContent = w.join(' · ');
   drawTL(); drawOV(); overlay(null);

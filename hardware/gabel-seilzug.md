@@ -10,15 +10,15 @@ Bebilderte Bauanleitung mit Druckplatten: <https://nisayera.github.io/nisa-suspe
 - `dyn.c`: Zeitsimulation der Schnur bei harten Schlägen.
 - `step/`, `stl/`: fertige Einzelteile.
 
-## Aufbau (Version 2)
+## Aufbau (Version 2.1)
 
-Die Hauptschnur liegt in einer Gewinderille (Steigung 1 mm) mit 24,25 mm Wickeldurchmesser: 76,2 mm Weg je Umdrehung, 0,019 mm je Sensorschritt. Die Innenschnur wickelt auf 8 mm und läuft um eine Umlenkrolle am Schlitten. Zusammen ergibt das 5,9 : 1 zwischen Hauptschnur und Schlitten.
+Die Hauptschnur liegt in einer Gewinderille (Steigung 1 mm) mit 24,25 mm Wickeldurchmesser: 76,2 mm Weg je Umdrehung, 0,019 mm je Sensorschritt. Die Innenschnur wickelt auf 8 mm und läuft um eine Umlenkrolle am Schlitten. Zusammen ergibt das 5,9 : 1 zwischen Hauptschnur und Schlitten. Jede Schnur endet an einem Querstück aus Filament (1,75 × 3 mm), das in einer Tasche der Rolle oder im Schlitz des Stegs sitzt.
 
 | | Gabel | Dämpfer |
 |---|---|---|
 | Schlittenweg | 34 mm | 14,5 mm |
 | nutzbarer Schnurweg | 200 mm | 85 mm |
-| Gummi gespannt von / bis | 40 / 74 mm | 40 / 54,5 mm |
+| Gummi gespannt von / bis | 39 / 73 mm | 39 / 53,5 mm |
 | Außenmaß mit Stegen und Stutzen, ohne Kappe und Sattel | 36 × 138 × 21 mm | 36 × 118 × 21 mm |
 | Version 1 zum Vergleich | 52 × 166 × 27 mm | 52 × 127 × 27 mm |
 
@@ -39,21 +39,27 @@ Die Schnur kann nur ziehen. Federt das Rad schneller ein, als das Gummi die Roll
 
 Daraus folgt: etwa **14 N am Schlitten**. An der Hauptschnur sind das rund 2 N, deshalb der 200-Gramm-Test in der Bauanleitung. Die höchste gerechnete Schnurkraft liegt bei gut 40 N, die Sollbruchstelle mit 6 kg darüber.
 
-## Belastung mit 60 N Schnurzug (gerechnet, nicht gemessen)
+Als Gummi passt ein Haushaltsgummi mit 40 mm Durchmesser und etwa 3 × 1 mm Querschnitt, dreimal gelegt: gerechnet 14 N eingefedert, 27 N ganz ausgezogen (Dämpfer 20 N).
+
+## Belastung (gerechnet, nicht gemessen)
 
 Solver von Claudes 3D Builds, gedrucktes PETG, 4 Wände, 25 % Füllung, kurze Last. Ziel war ein Sicherheitsfaktor von mindestens 2.
 
-| Teil | Faktor |
-|---|---|
-| Topcap-Klemme, 12 mm hoch, mit Kabelbinder um die Krone | 2,6 |
-| `Reverse-Schnur` | 3,7 |
-| `Reverse-Huelle` | 5,4 |
+| Teil | Last | Faktor |
+|---|---|---|
+| Topcap-Klemme mit Kabelbinder um die Krone | 60 N Schnurzug | 5,9 |
+| `Reverse-Schnur` | 60 N | 3,7 |
+| `Reverse-Huelle` | 60 N | 5,4 |
+| `Schnurhalter` | 60 N | 3,3 |
+| `Rolle`, Knotentasche der Hauptschnur | 60 N | 3,3 |
+| Steg im Gehäuse | 20 N | 6,7 |
+| `Schlitten`, Achse der Umlenkrolle | 26 N | 2,6 |
 
-Die erste Klemme (6 mm hoch, ohne Kabelbinder) kam nur auf 0,35. Ein schlechter Druck kann deutlich unter diesen Werten liegen. Nicht gerechnet: Dauerlast, Wärme, Ermüdung, Schrauben und die übrigen Teile.
+Steht das Gummi wochenlang voll gespannt, sinkt der Faktor am Schlitten auf 1,2. Deshalb in längeren Pausen die Schnur einziehen lassen. Ein schlechter Druck kann deutlich unter diesen Werten liegen. Nicht gerechnet: Wärme, Ermüdung und Schrauben.
 
 ## Annahmen, die am Rad noch zu prüfen sind
 
-- Der 32er-Sechskant der Topcap ist mindestens 2 bis 3 mm hoch und frei zugänglich. Die Klemme greift ihn seitlich, eine bestimmte Höhe braucht sie nicht.
+- Topcap der Fox 38, aus Fotos am 32er-Sechskant gemessen: blaue Luftkappe 30,2 mm, Flansch 38,5 mm, Sechskant rund 3,5 mm hoch, Kronenarm steigt ab etwa 30 mm neben der Holmmitte an. Der Probering auf Platte 0 zeigt, ob der Sechskant passt.
 - Außendurchmesser am Tauchrohr 44 bis 56 mm, am Ausgleichsbehälter 34 bis 45 mm. Der Sattel liegt mit zwei Leisten auf und passt sich an.
 - Schnur 35 bis 42 mm von der Holmmitte entfernt (Tauchrohr 44 bis 56 mm).
 - Reibung in der Zughülle bei der tatsächlichen Verlegung.

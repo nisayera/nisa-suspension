@@ -83,8 +83,10 @@ def lade_v3(daten, rate, maske):
         ok = roh != RAW_INVALID
         if daten[15] & bit and ok.sum() >= 10:
             weg = (roh[ok].astype(float) - 16384) / COUNTS * struct.unpack_from("<H", daten, off)[0] / 100
-            if np.median(weg) < -4:
-                weg = -weg
+            if np.median(weg) < -4 and np.mean((weg - weg.mean()) ** 3) <= 0:
+                weg = -weg                                # Drehrichtung nie eingerichtet
+            if np.percentile(weg, 1) < -15 or np.percentile(weg, 2) > 70:
+                print("Hinweis: Der Weg liegt um etwa eine Rollenumdrehung (76 mm) daneben. Die Webseite korrigiert das automatisch.")
             kan[name] = np.interp(raster, t[ok], weg)
     if not kan:
         sys.exit("Kein eingerichteter Seilzug-Kanal in der Datei. Erst auf der Logger-Seite den Nullpunkt setzen, oder die Webseite benutzen.")

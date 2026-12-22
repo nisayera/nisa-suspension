@@ -1,15 +1,15 @@
 /*
   nisa-suspension – Fahrwerks-Logger für ESP32
   --------------------------------------------
-  Pflicht (mindestens einer der beiden Sensoren):
+  Pflicht ist nur einer der beiden Sensoren, alles andere ist freiwillig:
   - Dämpfer   : Seilzug-Box mit AS5600 an Wire  (I2C0)  SDA=21, SCL=22
+  - Gabel     : Seilzug-Box mit AS5600 an Wire1 (I2C1)  SDA=25, SCL=26
   - microSD   : SPI  CS=5, SCK=18, MISO=19, MOSI=23
   - Taster    : GPIO 4 gegen GND (interner Pull-up)
   - LED       : GPIO 2 (Onboard-LED bei den meisten DevKits)
 
-  Ohne SD-Karte nimmt der Logger kompakt in den internen Flash auf (500 Hz, nur Federwege, rund 19 Minuten).
-  Dateien dann über die Webseite herunterladen. Beim Löschen eines Flash-Sektors steht der ESP32 kurz still,
-  das ergibt etwa alle 2 s eine Lücke von einigen 10 ms. Die Zeitstempel stimmen, die Auswertung überbrückt die Lücken.
+  Ohne SD-Karte nimmt der Logger kompakt in den internen Flash auf (500 Hz, nur Federwege, knapp 20 Minuten).
+  Gelöscht wird der Speicher nur im Stand, damit der Messtakt während der Fahrt nicht stockt (siehe flashlog.h).
 
   Seilzug: Die Schnur dreht die Rolle mehrmals (Gabel gut 2,3 Umdrehungen). Die Firmware zählt die Umdrehungen mit.
   Einmal pro Montage auf der Handy-Seite einrichten: ausgefedert "Nullpunkt setzen", dann eingefedert den Weg eintragen.
@@ -17,7 +17,6 @@
   sonst kann die Umdrehung nicht eindeutig erkannt werden.
 
   Optional, wird beim Start automatisch erkannt:
-  - Gabel     : Seilzug-Box mit AS5600 an Wire1 (I2C1)  SDA=25, SCL=26
   - Beschleunigung: MPU-6050 (oder MPU-6500/9250) am selben Bus wie hinten (Wire, Adresse 0x68)
   - GPS       : NEO-6M / NEO-M8N an UART2, GPS-TX -> GPIO 16, GPS-RX -> GPIO 17 (9600 Baud)
   - Raddrehzahl: Hall-Sensor (z. B. A3144) an GPIO 27 gegen GND, Magnet an Speiche oder Bremsscheibe
@@ -34,7 +33,7 @@
   LED:
     aus             = bereit (Seite unter http://192.168.4.1)
     an              = Aufnahme läuft (kurz aus = Pin gesetzt)
-    schnell blinken = Fehler (kein Magnet am Hinterbau-Sensor, keine SD-Karte)
+    schnell blinken = Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher)
 
   Dateiformat /RUN_xxxx.BIN, Version 3: siehe docs/dateiformat.md
 
@@ -45,10 +44,11 @@
 #include <Wire.h>
 #include <SPI.h>
 #include <SD.h>
-#include <LittleFS.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <esp_partition.h>
+#include "flashlog.h"
 
 // ---------- Einstellungen ----------
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
@@ -115,7 +115,7 @@ static volatile uint16_t liveRear = 0xFFFF, liveFront = 0xFFFF;
 static volatile int16_t  liveAx = 0, liveAy = 0, liveAz = 0;
 static volatile int      rearStatus = -1, frontStatus = -1;
 static volatile int      rearAgc = -1, frontAgc = -1;
-static volatile uint32_t lateTicks = 0;                  // Messtakt verpasst (Flash-Löschen o. Ä.)
+static volatile uint32_t lateTicks = 0;                  // Messtakt verpasst, sollte während der Fahrt 0 bleiben
 
 static bool hasRear = false, hasFront = false, hasSD = false, hasIMU = false;
 // ---------- Seilzug-Kanäle ----------
@@ -137,6 +137,8 @@ struct Channel {
   uint16_t fails = 0;
   volatile int32_t counts = 0;                          // Umdrehungen mitgezählt, 4096 je Umdrehung, relativ zum Nullpunkt
   volatile uint32_t errors = 0;
+  uint32_t lastUs = 0;
+  float    vel = 0;                                     // Tempo in Schritten je ms, nur zum Überbrücken von Lücken
 };
 static Channel chRear, chFront;
 static Preferences prefs;
@@ -144,14 +146,16 @@ static volatile uint8_t zeroRequest = 0;                // Bit0 hinten, Bit1 vor
 static volatile uint8_t retrack = 0;
 static volatile uint8_t flipRequest = 0;
 
-// Speicher für Aufnahmen: SD-Karte, sonst zum Testen der interne Flash (LittleFS, Partition "spiffs")
-static fs::FS* store = nullptr;
+// Speicher für Aufnahmen: SD-Karte, sonst der interne Flash (Partition "spiffs", siehe flashlog.h)
+static FlashLog flashLog;
+static bool flashReady = false;
 static bool storeIsFlash = false;
 static volatile bool storageFull = false;
 static volatile uint32_t writeErrors = 0;
+static bool storeOk() { return hasSD || flashReady; }
 static uint64_t storeFree() {
-  if (!store) return 0;
-  return storeIsFlash ? (uint64_t)(LittleFS.totalBytes() - LittleFS.usedBytes()) : (SD.totalBytes() - SD.usedBytes());
+  if (hasSD) return SD.totalBytes() - SD.usedBytes();
+  return flashReady ? flashLog.frei() : 0;
 }
 static volatile bool hasGPS = false;
 static File logFile;
@@ -318,7 +322,8 @@ static int32_t wrapDiff(int32_t d) { d &= 0x0FFF; return d >= 2048 ? d - 4096 : 
 
 // Umdrehungen mitzählen. Beim ersten gültigen Wert wird die Umdrehung so gewählt, dass die Position
 // zwischen -1/4 und +3/4 Umdrehung ab Nullpunkt liegt (Rad steht unbelastet).
-static void trackPosition(Channel& c, uint16_t raw) {
+// Fehlen Werte (Wackelkontakt, Stillstand), hilft das letzte Tempo, die richtige Umdrehung zu finden.
+static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
   if (raw == 0xFFFF) return;
   if (!c.tracking) {
     int32_t d = c.zeroed ? (int32_t)c.dir * ((int32_t)raw - (int32_t)c.zeroRaw) : 0;
@@ -326,10 +331,21 @@ static void trackPosition(Channel& c, uint16_t raw) {
     if (d >= 3072) d -= 4096;                           // -1024..3071
     c.counts = d;
     c.tracking = true;
+    c.vel = 0;
   } else {
-    c.counts = c.counts + (int32_t)c.dir * wrapDiff((int32_t)raw - (int32_t)c.lastRaw);
+    int32_t d = (int32_t)c.dir * wrapDiff((int32_t)raw - (int32_t)c.lastRaw);
+    float ms = (uint32_t)(us - c.lastUs) / 1000.0f;
+    if (ms < 0.2f) ms = 0.2f;
+    if (ms > 6.0f) {
+      if (ms < 300.0f) d += 4096 * (int32_t)lroundf((c.vel * ms * 0.75f - d) / 4096.0f);
+      c.vel = d / ms;
+    } else {
+      c.vel += (d / ms - c.vel) * 0.25f;
+    }
+    c.counts = c.counts + d;
   }
   c.lastRaw = raw;
+  c.lastUs = us;
 }
 static float channelMm(const Channel& c) { return c.counts / 4096.0f * c.mmPerTurn; }
 // Wert für die Datei: mit Nullpunkt Position + Versatz, sonst der reine Winkel
@@ -426,7 +442,7 @@ static void samplerLoop(void*) {
   for (;;) {
     vTaskDelayUntil(&lastWake, period);
     tick++;
-    // Nach einem Stillstand (Flash-Löschen) nicht aufholen: lieber eine Lücke mit richtigen Zeitstempeln
+    // Nach einem Stillstand (Speicher wird gelöscht) nicht aufholen: lieber eine Lücke mit richtigen Zeitstempeln
     TickType_t nowT = xTaskGetTickCount();
     if (nowT - lastWake > 2 * period) { lastWake = nowT; lateTicks = lateTicks + 1; }
 
@@ -445,15 +461,16 @@ static void samplerLoop(void*) {
     }
 
     uint16_t r = hasRear  ? as5600RawAngle(chRear)  : 0xFFFF;
+    uint32_t nowUs = (uint32_t)esp_timer_get_time();    // Messzeitpunkt: zwischen den beiden Sensoren
     uint16_t f = hasFront ? as5600RawAngle(chFront) : 0xFFFF;
     if (hasRear)  { if (r == 0xFFFF) { if (chRear.fails  < 60000) chRear.fails++;  } else chRear.fails  = 0; }
     if (hasFront) { if (f == 0xFFFF) { if (chFront.fails < 60000) chFront.fails++; } else chFront.fails = 0; }
     if (retrack) { if (retrack & 1) chRear.tracking = false; if (retrack & 2) chFront.tracking = false; retrack = 0; }
-    trackPosition(chRear, r);
-    trackPosition(chFront, f);
+    trackPosition(chRear, r, nowUs);
+    trackPosition(chFront, f, nowUs);
     if (flipRequest) {
-      if (flipRequest & 1) { chRear.dir  = -chRear.dir;  chRear.counts  = -chRear.counts;  }
-      if (flipRequest & 2) { chFront.dir = -chFront.dir; chFront.counts = -chFront.counts; }
+      if (flipRequest & 1) { chRear.dir  = -chRear.dir;  chRear.counts  = -chRear.counts;  chRear.vel  = 0; }
+      if (flipRequest & 2) { chFront.dir = -chFront.dir; chFront.counts = -chFront.counts; chFront.vel = 0; }
       flipRequest = 0;
     }
     if (zeroRequest) {
@@ -465,7 +482,7 @@ static void samplerLoop(void*) {
     liveRear = r; liveFront = f; liveAx = ax; liveAy = ay; liveAz = az;
 
     if (recording && !wasRecording) {
-      t0 = (uint32_t)esp_timer_get_time();
+      t0 = nowUs;
       curBlock = nullptr;
       wasRecording = true;
       lastPin = pinRequests;
@@ -475,7 +492,7 @@ static void samplerLoop(void*) {
 
     if (recording) {
       Rec s;
-      s.t_us = (uint32_t)esp_timer_get_time() - t0;
+      s.t_us = nowUs - t0;
       if (s.t_us >= TAG_PIN) s.t_us = TAG_PIN - 1;   // nie mit einer Kennung verwechseln
       s.rear = fileValue(chRear, r); s.front = fileValue(chFront, f);
       s.ax = ax; s.ay = ay; s.az = az;
@@ -565,36 +582,43 @@ static void writerLoop(void*) {
     Block* b;
     if (xQueueReceive(fullQ, &b, portMAX_DELAY) != pdTRUE) continue;
     if (b == nullptr) {
-      if (logFile) { logFile.flush(); logFile.close(); }
+      if (storeIsFlash) flashLog.schliesse();
+      else if (logFile) { logFile.flush(); logFile.close(); }
       fileOpen = false;
       Serial.printf("Aufnahme beendet: %s  (verlorene Messwerte: %u)\n", currentFile, (unsigned)droppedSamples);
       continue;
     }
     size_t len = b->n * sizeof(Rec);
-    if (logFile && !storageFull) {
-      // im Flash rechtzeitig aufhören, bevor er voll ist (LittleFS braucht etwas Reserve)
+    if (!storageFull) {
       if (storeIsFlash) {
-        if (storeFree() < 64 * 1024) storageFull = true;
-        else { len = compactBlock(*b); if (logFile.write(compactBuf, len) != len) storageFull = true; }
-      } else if (logFile.write((const uint8_t*)b->r, len) != len) {
+        len = compactBlock(*b);
+        if (len && !flashLog.schreibe(compactBuf, len)) storageFull = true;
+      } else if (logFile && logFile.write((const uint8_t*)b->r, len) != len) {
         writeErrors = writeErrors + 1;
         if (writeErrors > 20) storageFull = true;         // Karte voll oder herausgezogen
       }
     }
     b->n = 0;
     xQueueSend(freeQ, &b, portMAX_DELAY);
-    if (millis() - lastFlush > 2000 && logFile) { logFile.flush(); lastFlush = millis(); }
+    if (!storeIsFlash && millis() - lastFlush > 2000 && logFile) { logFile.flush(); lastFlush = millis(); }
   }
 }
 
 // ---------- Datei ----------
 static bool openNewLogFile() {
-  for (int i = 1; i < 10000; i++) {
-    snprintf(currentFile, sizeof(currentFile), "/RUN_%04d.BIN", i);
-    if (!store->exists(currentFile)) break;
+  storeIsFlash = !hasSD;
+  if (storeIsFlash) {
+    uint16_t nr = flashLog.naechsteNr();
+    snprintf(currentFile, sizeof(currentFile), "/RUN_%04u.BIN", (unsigned)nr);
+    if (!flashLog.neu(nr)) return false;
+  } else {
+    for (int i = 1; i < 10000; i++) {
+      snprintf(currentFile, sizeof(currentFile), "/RUN_%04d.BIN", i);
+      if (!SD.exists(currentFile)) break;
+    }
+    logFile = SD.open(currentFile, FILE_WRITE);
+    if (!logFile) return false;
   }
-  logFile = store->open(currentFile, FILE_WRITE);
-  if (!logFile) return false;
   fileOpen = true;
 
   uint8_t hdr[32] = {'S', 'U', 'S', 'P'};
@@ -609,7 +633,8 @@ static bool openNewLogFile() {
   memcpy(&hdr[16], &mr, 2);                             // Weg je Umdrehung in 1/100 mm
   memcpy(&hdr[18], &mf, 2);
   hdr[20] = storeIsFlash ? 1 : 0;                       // 1 = kompaktes Format
-  if (logFile.write(hdr, sizeof(hdr)) != sizeof(hdr)) { logFile.close(); fileOpen = false; return false; }
+  bool ok = storeIsFlash ? flashLog.schreibe(hdr, sizeof(hdr)) : logFile.write(hdr, sizeof(hdr)) == sizeof(hdr);
+  if (!ok) { if (storeIsFlash) flashLog.schliesse(); else logFile.close(); fileOpen = false; return false; }
   compactPhase = 0;
   return true;
 }
@@ -628,7 +653,7 @@ h1{font-size:22px;margin:4px 0 14px}h2{font-size:19px;margin:26px 0 8px}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 button{font:600 17px system-ui,sans-serif;min-height:52px;border-radius:12px;border:1px solid #2a3643;background:#17202a;color:#e8edf2;padding:6px 12px}
 button.p{background:#ff7a40;color:#1a0b03;border:0}button:disabled{opacity:.35}
-#big{grid-column:1/-1;min-height:76px;font-size:23px}
+#big{grid-column:1/-1;min-height:76px;font-size:23px}#pin{grid-column:1/-1}
 .ch{display:grid;grid-template-columns:1fr auto;align-items:end;gap:4px 12px}
 .ch b{font-size:16px}.v{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}.v small{font-size:18px;font-weight:500}
 .bar{grid-column:1/-1;height:12px;border-radius:6px;background:#1c2631;overflow:hidden}.bar i{display:block;height:100%;width:0}
@@ -643,17 +668,18 @@ td:last-child{text-align:right;white-space:nowrap}a{color:#35c7e2}
 #msg{position:fixed;left:16px;right:16px;bottom:16px;background:#e8edf2;color:#0a0e12;border-radius:12px;padding:12px 14px;font-weight:600;display:none}</style></head><body><main>
 <h1>Fahrwerk-Logger</h1>
 <div class="k"><div id="state">–</div><div class="s" id="sub"></div>
-<div class="btns"><button id="big" class="p" onclick="big()">Aufnahme starten</button><button id="pin" onclick="act('pin')" disabled>Pin setzen</button><button onclick="post('sd')">SD-Karte suchen</button></div></div>
+<div class="btns"><button id="big" class="p" onclick="big()">Aufnahme starten</button><button id="pin" onclick="act('pin')" disabled>Pin setzen (Start oder Ende einer Abfahrt)</button></div></div>
 <div id="chs"></div>
 <div class="k" id="imu" hidden></div>
-<h2>Aufnahmen</h2><div class="s" id="sd"></div><table id="files"></table>
+<h2>Aufnahmen</h2><div class="s" id="sd"></div><table id="files"></table><button class="del" id="all" onclick="delall()" hidden>Alle Aufnahmen löschen</button><button class="del" id="sdb" onclick="post('sd')" hidden>SD-Karte suchen</button>
 <p class="s">GPS vom Handy: Starte die Aufnahme hier auf der Seite. Dann merkt sich der Logger die Uhrzeit, und die GPX-Datei deiner Handy-App lässt sich in der Auswertung zuordnen.</p>
 </main><div id="msg" role="status"></div><script>
 const $=i=>document.getElementById(i),N={front:['Gabel','b','#35c7e2',180],rear:['Dämpfer','o','#ff7a40',65]};let rec=false,pk={front:0,rear:0};
 $('chs').innerHTML=['front','rear'].map(c=>{const n=N[c];return `<div class="k"><div class="ch"><b class="${n[1]}">${n[0]}</b><div class="v" id="${c}v">–</div><div class="bar"><i id="${c}b" style="background:${n[2]}"></i></div><div class="s" id="${c}s"></div></div>
-<details><summary>Einrichten</summary><ol>
+<details id="${c}d"><summary>Einrichten</summary><ol>
 <li>Rad entlasten, ${c=='front'?'Gabel':'Dämpfer'} ganz ausgefedert. <div class="row"><button class="p" onclick="post('zero?ch=${c}')">Nullpunkt setzen</button></div></li>
-<li>Kräftig einfedern, halten und ${c=='front'?'am Standrohr':'am Kolben des Dämpfers'} den Weg messen (Gummiring oder Kabelbinder als Schleppzeiger). Weg eintragen, solange es eingefedert ist.
+<li>Einfedern: Der Wert oben muss <b>steigen</b>. Dann bist du fertig, die Rolle ist mit 76,2 mm je Umdrehung schon eingetragen.</li>
+<li>Nur wenn der Wert fällt oder nicht stimmt: kräftig einfedern, halten, ${c=='front'?'am Standrohr':'den Dämpferhub'} den Weg messen und eintragen, solange es eingefedert ist.
 <div class="row"><input id="${c}m" inputmode="decimal" placeholder="mm" aria-label="Weg in mm"><button onclick="post('cal?ch=${c}&mm='+encodeURIComponent($('${c}m').value))">Übernehmen</button></div></li></ol>
 <div class="s" id="${c}i"></div><button class="del" onclick="if(confirm('Einrichtung löschen?'))post('reset?ch=${c}')">Einrichtung löschen</button></details></div>`}).join('');
 let mt;function say(t){$('msg').textContent=t;$('msg').style.display='block';clearTimeout(mt);mt=setTimeout(()=>$('msg').style.display='none',5000)}
@@ -662,18 +688,22 @@ function mmss(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padSta
 async function act(a){try{const r=await fetch('/'+a+(a=='start'?'?ms='+Date.now():''),{method:'POST'});if(!r.ok)say(await r.text());}catch(e){say('Keine Verbindung zum Logger')}t(true);if(a=='stop')files()}
 function big(){if(rec){if(confirm('Aufnahme beenden?'))act('stop')}else act('start')}
 async function files(){try{const j=await (await fetch('/files')).json();
-$('sd').textContent=j.sd?(j.store=='Flash'?'Interner Speicher, keine SD-Karte: ca. '+Math.floor(Math.max(0,j.free-65536)/2010/60)+' min frei':'SD-Karte: '+(j.free/1e9).toFixed(1)+' GB frei'):'Kein Speicher gefunden';
-$('files').innerHTML=j.files.sort((a,b)=>b.n<a.n?-1:1).map(f=>'<tr><td><a href="/dl?f='+encodeURIComponent(f.n)+'" download>'+f.n.slice(1)+'</a></td><td>'+(f.s/1e6).toFixed(2)+' MB <button class="del" onclick="del(\''+f.n+'\')">Löschen</button></td></tr>').join('')||'<tr><td class="s">Noch keine Aufnahmen</td></tr>';}catch(e){}}
-async function del(n){if(!confirm(n.slice(1)+' löschen?'))return;await fetch('/del?f='+encodeURIComponent(n),{method:'POST'});files()}
-function ch(c,q){const n=N[c];if(!q.on){$(c+'v').textContent='–';$(c+'b').style.width=0;$(c+'s').textContent=q.st=='nicht angeschlossen'?'Kein Sensor angeschlossen':'Sensor antwortet nicht';return}
+$('sd').textContent=j.sd?(j.store=='Flash'?'Interner Speicher: noch ca. '+Math.floor(j.free/2100/60)+' min frei. Nach dem Herunterladen löschen, dann ist wieder Platz.':'SD-Karte: '+(j.free/1e9).toFixed(1)+' GB frei'):'Kein Speicher gefunden';
+$('sdb').hidden=j.store=='SD';$('all').hidden=!(j.store=='Flash'&&j.files.length>1);
+$('files').innerHTML=j.files.sort((a,b)=>b.n<a.n?-1:1).map(f=>'<tr><td><a href="/dl?f='+encodeURIComponent(f.n)+'" download>'+f.n.slice(1)+'</a></td><td>'+(f.s/1e6).toFixed(2).replace('.',',')+' MB <button class="del" onclick="del(\''+f.n+'\')">Löschen</button></td></tr>').join('')||'<tr><td class="s">Noch keine Aufnahmen</td></tr>';}catch(e){}}
+async function weg(u){say('Wird gelöscht, das kann ein paar Sekunden dauern …');try{const r=await fetch(u,{method:'POST'});say(r.ok?'Gelöscht':await r.text())}catch(e){say('Keine Verbindung zum Logger')}files()}
+function del(n){if(confirm(n.slice(1)+' löschen?'))weg('/del?f='+encodeURIComponent(n))}
+function delall(){if(confirm('Wirklich alle Aufnahmen löschen? Was nicht heruntergeladen ist, ist dann weg.'))weg('/delall')}
+const auf={};
+function ch(c,q){const n=N[c];if(q.on&&!q.zero&&!auf[c]){auf[c]=1;$(c+'d').open=true}if(!q.on){$(c+'v').textContent='–';$(c+'b').style.width=0;$(c+'s').textContent=q.st=='nicht angeschlossen'?'Kein Sensor angeschlossen':'Sensor antwortet nicht';return}
 if(q.zero){pk[c]=Math.max(pk[c],q.mm);$(c+'v').innerHTML=q.mm.toFixed(1).replace('.',',')+' <small>mm</small>';$(c+'b').style.width=Math.max(0,Math.min(100,q.mm/n[3]*100))+'%'}
 else{$(c+'v').innerHTML=q.deg.toFixed(1).replace('.',',')+' <small>Grad</small>';$(c+'b').style.width=0}
 $(c+'s').innerHTML=(q.zero?'Größter Wert: '+pk[c].toFixed(1).replace('.',',')+' mm · ':'<span class="bad">Noch nicht eingerichtet</span> · ')+'Magnet: <span class="'+(q.ok?'ok':'bad')+'">'+q.st+'</span>';
 $(c+'i').textContent=q.per.toFixed(1).replace('.',',')+' mm je Umdrehung · Signalstärke (AGC) '+q.agc+', gut sind etwa 30 bis 100 · Lesefehler '+q.err}
 async function t(once){try{const j=await (await fetch('/live')).json();rec=j.rec;
 $('state').innerHTML=j.rec?'<span class="o">● Aufnahme läuft</span> '+mmss(j.dur):(j.sdok?'<span class="ok">Bereit</span>':'<span class="bad">Kein Speicher</span>');
-const min=Math.floor(Math.max(0,j.free-65536)/j.perSec/60);
-$('sub').textContent=(j.rec?j.file.slice(1)+' · '+j.pins+' Pins · verlorene Messwerte: '+j.dropped+' · ':'')+(j.store=='Flash'?'Interner Speicher, noch ca. '+min+' min':j.sdok?'SD-Karte':'');
+const min=Math.floor(j.free/j.perSec/60);
+$('sub').textContent=(j.rec?j.file.slice(1)+' · '+j.pins+' Pins · verlorene Messwerte: '+j.dropped+' · ':'')+(j.store=='Flash'?'Interner Speicher, noch ca. '+min+' min'+(min<5?' – bitte Platz schaffen':''):j.sdok?'SD-Karte':'');
 $('big').textContent=j.rec?'Aufnahme beenden':'Aufnahme starten';$('big').disabled=!j.sdok;$('pin').disabled=!j.rec;
 ch('front',j.front);ch('rear',j.rear);
 $('imu').hidden=!j.imu;if(j.imu)$('imu').textContent='Beschleunigung: '+Math.hypot(j.ax,j.ay,j.az).toFixed(2)+' g'
@@ -683,6 +713,7 @@ t();files();
 )HTML";
 
 static uint16_t pinCount = 0;
+static const char* storeName() { return hasSD ? "SD" : flashReady ? "Flash" : ""; }
 
 static void handleLive() {
   uint16_t r = liveRear, f = liveFront;
@@ -698,10 +729,10 @@ static void handleLive() {
   j += ",\"file\":\""; j += currentFile; j += "\"";
   j += ",\"pins\":"; j += String(pinCount);
   j += ",\"dropped\":"; j += String((unsigned)droppedSamples);
-  j += ",\"sdok\":"; j += store ? "true" : "false";
-  j += ",\"store\":\""; j += store ? (storeIsFlash ? "Flash" : "SD") : ""; j += "\"";
+  j += ",\"sdok\":"; j += storeOk() ? "true" : "false";
+  j += ",\"store\":\""; j += storeName(); j += "\"";
   j += ",\"free\":"; j += String((double)freeCached, 0);
-  j += ",\"perSec\":"; j += storeIsFlash ? "2010" : "16000";
+  j += ",\"perSec\":"; j += hasSD ? "16000" : "2100";
   j += ",\"late\":"; j += String((unsigned)lateTicks);
   auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc) {
     j += ",\""; j += name; j += "\":{\"on\":"; j += (has && raw != 0xFFFF) ? "true" : "false";
@@ -736,23 +767,27 @@ static bool validName(const String& n) {
 }
 
 static void handleFiles() {
-  String j = "{\"sd\":"; j += store ? "true" : "false";
-  j += ",\"store\":\""; j += store ? (storeIsFlash ? "Flash" : "SD") : ""; j += "\"";
+  String j = "{\"sd\":"; j += storeOk() ? "true" : "false";
+  j += ",\"store\":\""; j += storeName(); j += "\"";
   j += ",\"free\":"; j += String((double)storeFree(), 0);
   j += ",\"files\":[";
-  if (store) {
-    File root = store->open("/");
-    bool first = true;
+  bool first = true;
+  auto add = [&](const String& n, unsigned long size) {
+    if (!first) j += ",";
+    first = false;
+    j += "{\"n\":\""; j += n; j += "\",\"s\":"; j += String(size); j += "}";
+  };
+  if (hasSD) {
+    File root = SD.open("/");
     for (File e = root.openNextFile(); e; e = root.openNextFile()) {
       String n = String("/") + String(e.name()).substring(String(e.name()).lastIndexOf('/') + 1);
-      if (!e.isDirectory() && validName(n)) {
-        if (!first) j += ",";
-        first = false;
-        j += "{\"n\":\""; j += n; j += "\",\"s\":"; j += String((unsigned long)e.size()); j += "}";
-      }
+      if (!e.isDirectory() && validName(n)) add(n, (unsigned long)e.size());
       e.close();
     }
     root.close();
+  } else if (flashReady) {
+    char n[20];
+    for (auto& e : flashLog.dateien()) { snprintf(n, sizeof(n), "/RUN_%04u.BIN", (unsigned)e.nr); add(n, e.laenge); }
   }
   j += "]}";
   server.send(200, "application/json", j);
@@ -761,26 +796,53 @@ static void handleFiles() {
 static void startRecording();
 static void stopRecording();
 
+static uint16_t fileNr(const String& n) { return (uint16_t)n.substring(5, 9).toInt(); }
+
 static void handleDownload() {
   String n = server.arg("f");
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
-  if (!store || !validName(n) || !store->exists(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
-  File f = store->open(n, FILE_READ);
-  server.sendHeader("Content-Disposition", String("attachment; filename=\"") + n.substring(1) + "\"");
-  server.streamFile(f, "application/octet-stream");
-  f.close();
+  if (!validName(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
+  String cd = String("attachment; filename=\"") + n.substring(1) + "\"";
+  if (hasSD) {
+    if (!SD.exists(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
+    File f = SD.open(n, FILE_READ);
+    server.sendHeader("Content-Disposition", cd);
+    server.streamFile(f, "application/octet-stream");
+    f.close();
+    return;
+  }
+  const FlashLog::Eintrag* e = flashReady ? flashLog.finde(fileNr(n)) : nullptr;
+  if (!e) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
+  static uint8_t buf[1436];                             // passt in ein WLAN-Paket
+  server.sendHeader("Content-Disposition", cd);
+  server.setContentLength(e->laenge);
+  server.send(200, "application/octet-stream", "");
+  WiFiClient c = server.client();
+  for (uint32_t o = 0; o < e->laenge;) {
+    uint32_t k = e->laenge - o < sizeof(buf) ? e->laenge - o : sizeof(buf);
+    if (!flashLog.lies(*e, o, buf, k) || c.write(buf, k) != k) break;   // Handy hat abgebrochen
+    o += k;
+  }
 }
 
 static void handleDelete() {
   String n = server.arg("f");
-  if (recording && n == String(currentFile)) { server.send(409, "text/plain", "Läuft gerade"); return; }
-  if (!store || !validName(n) || !store->remove(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
-  server.send(200, "text/plain", "ok");
+  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  bool ok = validName(n) && (hasSD ? SD.remove(n) : flashReady && flashLog.entferne(fileNr(n)));
+  retrack = 3;                                          // beim Löschen stand der Messtakt still
+  server.send(ok ? 200 : 404, "text/plain", ok ? "ok" : "Datei nicht gefunden");
+}
+static void handleDeleteAll() {
+  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (hasSD || !flashReady) { server.send(409, "text/plain", "Nur im internen Speicher möglich"); return; }
+  bool ok = flashLog.entferneAlle();
+  retrack = 3;
+  server.send(ok ? 200 : 500, "text/plain", ok ? "ok" : "Löschen fehlgeschlagen");
 }
 
 static void handleStart() {
   if (recording) { server.send(200, "text/plain", "läuft schon"); return; }
-  if (!store) { server.send(503, "text/plain", "Kein Speicher"); return; }
+  if (!storeOk()) { server.send(503, "text/plain", "Kein Speicher"); return; }
   String ms = server.arg("ms");
   if (ms.length() >= 10) {
     uint64_t v = strtoull(ms.c_str(), nullptr, 10);
@@ -788,7 +850,7 @@ static void handleStart() {
     startEpochMs = (uint16_t)(v % 1000ULL);
   }
   startRecording();
-  server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : "Datei konnte nicht angelegt werden");
+  server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : hasSD ? "Datei konnte nicht angelegt werden" : "Interner Speicher voll. Aufnahmen herunterladen und löschen.");
 }
 
 // ---------- Einrichten ----------
@@ -844,7 +906,7 @@ static void handleReset() {
 static bool sdMount();
 static void handleSd() {
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
-  if (store == &SD && SD.cardType() != CARD_NONE) { server.send(200, "text/plain", "SD-Karte ist schon aktiv"); return; }
+  if (hasSD && SD.cardType() != CARD_NONE) { server.send(200, "text/plain", "SD-Karte ist schon aktiv"); return; }
   bool ok = sdMount();
   server.send(ok ? 200 : 503, "text/plain", ok ? "SD-Karte gefunden" : "Keine SD-Karte gefunden. Verkabelung, 5 V am blauen Modul und Format FAT32 prüfen.");
 }
@@ -858,6 +920,7 @@ static void wifiStart() {
   server.on("/files", handleFiles);
   server.on("/dl", handleDownload);
   server.on("/del", HTTP_POST, handleDelete);
+  server.on("/delall", HTTP_POST, handleDeleteAll);
   server.on("/start", HTTP_POST, handleStart);
   server.on("/zero", HTTP_POST, handleZero);
   server.on("/cal", HTTP_POST, handleCal);
@@ -877,7 +940,7 @@ static void wifiStart() {
 // Das WLAN bleibt an: Der Messtakt läuft auf Kern 1 mit hoher Priorität, WLAN und SD auf Kern 0.
 static void startRecording() {
   if (recording) return;
-  if (!store) { Serial.println("Kein Speicher, Aufnahme nicht möglich"); return; }
+  if (!storeOk()) { Serial.println("Kein Speicher, Aufnahme nicht möglich"); return; }
   storageFull = false;
   if (!openNewLogFile()) { Serial.println("Datei konnte nicht angelegt werden"); return; }
   startEpochS = 0; startEpochMs = 0;                  // gilt nur für diese eine Aufnahme
@@ -915,8 +978,6 @@ static bool sdMount() {
   if (!hasSD) return false;
   const char* typ = SD.cardType() == CARD_SDHC ? "SDHC" : SD.cardType() == CARD_SD ? "SD" : SD.cardType() == CARD_MMC ? "MMC" : "unbekannt";
   Serial.printf("SD-Karte: %s, %llu MB, frei %llu MB\n", typ, SD.cardSize() / (1024ULL * 1024ULL), (SD.totalBytes() - SD.usedBytes()) / (1024ULL * 1024ULL));
-  store = &SD;
-  storeIsFlash = false;
   return true;
 }
 
@@ -959,16 +1020,13 @@ void setup() {
   while (millis() < until && !hasGPS) { gpsPoll(); delay(5); }
   Serial.printf("GPS: %s\n", hasGPS ? "gefunden" : "fehlt (wird erkannt, sobald es sendet)");
 
-  if (!sdMount()) {
-    Serial.println("SD-Karte: FEHLT. Prüfen: VCC an 5V/VIN (blaues Modul), CS=5 SCK=18 MOSI=23 MISO=19, Karte FAT32, Karte ganz eingesteckt.");
-    if (LittleFS.begin(true)) {                         // beim ersten Start wird der Bereich formatiert
-      store = &LittleFS;
-      storeIsFlash = true;
-      Serial.printf("Interner Speicher: %.2f MB frei, reicht für ca. %u min\n", storeFree() / 1e6, (unsigned)(storeFree() / 2010 / 60));
-    } else {
-      Serial.println("Interner Speicher: FEHLER beim Einbinden");
-    }
-  }
+  if (!sdMount()) Serial.println("SD-Karte: keine gefunden, das ist in Ordnung. Aufnahmen gehen in den internen Speicher.");
+  const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
+  digitalWrite(PIN_LED, HIGH);
+  flashReady = flashLog.begin(part, []() { delay(1); }, [](const char* t) { Serial.println(t); });
+  digitalWrite(PIN_LED, LOW);
+  if (flashReady) Serial.printf("Interner Speicher: %u Aufnahmen, frei für ca. %u min\n", (unsigned)flashLog.dateien().size(), (unsigned)(flashLog.frei() / 2100 / 60));
+  else Serial.println("Interner Speicher: FEHLER. Partitionstabelle prüfen (partitions.csv).");
 
   freeQ = xQueueCreate(NUM_BLOCKS, sizeof(Block*));
   fullQ = xQueueCreate(NUM_BLOCKS + 1, sizeof(Block*));
@@ -1008,7 +1066,7 @@ void loop() {
   }
 
   // LED
-  bool error = !store || (hasRear && !statusOk(rearStatus)) || (hasFront && !statusOk(frontStatus)) || (!hasRear && !hasFront);
+  bool error = !storeOk() || (hasRear && !statusOk(rearStatus)) || (hasFront && !statusOk(frontStatus)) || (!hasRear && !hasFront);
   if (recording)  digitalWrite(PIN_LED, now < pinFlashUntil ? LOW : HIGH);
   else if (error) digitalWrite(PIN_LED, (now / 100) % 2);
   else            digitalWrite(PIN_LED, LOW);

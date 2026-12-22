@@ -4,7 +4,7 @@ from xml.sax.saxutils import escape
 SRC=sys.argv[1]; OUT=sys.argv[2]; os.makedirs(OUT,exist_ok=True)
 kern=lambda v:[(f'Gehaeuse-{v}',1),(f'Deckel-{v}',1),('Kappe-flach',1),('Sattel',2),('Rolle',1),('Achsstift',1),('Gleitlager',3),('Schlitten',1),('Umlenkrolle',2),('Rahmen',1),('Schnurhalter',1)]
 PL={
- '0-Passungstest':[('Passungstest',1),('Gleitlager',1),('Achsstift',1),('Umlenkrolle',1)],
+ '0-Passungstest':[('Passungstest',1),('Gleitlager',1),('Achsstift',1),('Umlenkrolle',1),('Schlitten',1),('Topcap-Probe',1)],
  '1-Gabel':kern('Gabel')+[('Topcap-Klemme',1)],
  '2-Daempfer':[t for t in kern('Daempfer') if t[0]!='Schnurhalter']+[('Reverse-Huelle',1),('Reverse-Schnur',1)],
  '2b-Daempfer-ohne-Reverse':[('Huellenhalter',1),('Anker',1),('Schnurhalter',1)],

@@ -1,6 +1,6 @@
 # Dateiformat der Aufnahmen
 
-Der Logger legt auf der SD-Karte Dateien `RUN_0001.BIN`, `RUN_0002.BIN` usw. an (Little Endian). Die Webseite und `tools/auswertung.py` lesen Version 1 bis 3. Aktuell ist Version 3.
+Der Logger legt Dateien `RUN_0001.BIN`, `RUN_0002.BIN` usw. an (Little Endian), auf der SD-Karte oder im internen Speicher. Die Webseite und `tools/auswertung.py` lesen Version 1 bis 3. Aktuell ist Version 3.
 
 ## Version 3 (Seilzug-Box)
 
@@ -16,7 +16,7 @@ Der Kopf ist 32 Byte lang. Byte 0 bis 14 wie unten beschrieben, dazu:
 
 **Position:** `Weg in mm = (Wert - 16384) / 4096 * Weg je Umdrehung`, 0 = ausgefedert, Einfedern positiv. Die Umdrehungen sind mitgezählt. `0xFFFF` = fehlt. Hinten ist das der Dämpferhub, nicht der Radweg.
 
-**Kompakt** (interner Flash, 500 Hz): Stücke aus `uint32 Zeit in µs | uint16 Anzahl | uint16 Typ`. Typ 0: danach Anzahl × (`uint16` hinten, `uint16` vorne) im festen Takt. Typ 1: Pin, Anzahl ist die Nummer, keine weiteren Daten. Nach einer Zeitlücke beginnt ein neues Stück.
+**Kompakt** (interner Flash, 500 Hz): Stücke aus `uint32 Zeit in µs | uint16 Anzahl | uint16 Typ`. Typ 0: danach Anzahl × (`uint16` hinten, `uint16` vorne) im festen Takt. Typ 1: Pin, Anzahl ist die Nummer, keine weiteren Daten. Nach einer Zeitlücke beginnt ein neues Stück. War der Strom während der Aufnahme weg, ist das letzte Stück hinten mit `0xFFFF` gefüllt.
 
 ## Kopf (Version 1 und 2: 16 Byte)
 

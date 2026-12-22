@@ -10,7 +10,7 @@ Alle Pins stehen am Anfang von [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](
 | GND | GND |
 | SDA | GPIO 21 |
 | SCL | GPIO 22 |
-| DIR | GND (muss angeschlossen sein, die Drehrichtung stellt die Einrichtung selbst fest) |
+| DIR | GND (muss angeschlossen sein) |
 
 ## AS5600 Gabel (Wire1, I²C-Bus 1), optional
 
@@ -63,7 +63,7 @@ Auf der Webseite unter *Einstellungen* den Radumfang und die Anzahl der Magnete 
 
 ## microSD-Modul (SPI), optional
 
-Ohne Karte nimmt der Logger kompakt in den internen Speicher auf (500 Hz, nur Federwege, rund 19 Minuten). Mit Karte: 1000 Hz, dazu Beschleunigung, GPS und Radsensor.
+Ohne Karte nimmt der Logger kompakt in den internen Speicher auf (500 Hz, nur Federwege, knapp 20 Minuten). Das reicht, du brauchst kein Modul. Mit Karte: 1000 Hz, dazu Beschleunigung, GPS und Radsensor.
 
 | Modul | ESP32 |
 |---|---|
@@ -91,11 +91,11 @@ LED-Zustände:
 
 - **aus:** bereit, WLAN ist an
 - **an:** Aufnahme läuft (kurz aus: Pin gesetzt)
-- **schnelles Blinken:** Fehler (Magnet nicht erkannt oder kein Sensor gefunden)
+- **schnelles Blinken:** Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher)
 
 ## Magnet und Abstand
 
-Der Magnet sitzt auf der drehenden Seite (z. B. Wippe), der Sensor fest am Rahmen genau darüber, mit **0,5 bis 3 mm Luftspalt**.
+Der Magnet sitzt in der Rolle der Seilzug-Box, der Sensor außen am Gehäuse genau darüber, mit **0,5 bis 3 mm Luftspalt**. Der gedruckte Abstandsrahmen ergibt rund 1,3 mm.
 Die Live-Seite zeigt den Magnetstatus: „kein Magnet“, „zu schwach (zu weit weg)“ oder „zu stark (zu nah)“. Erst bei „OK“ aufnehmen.
 
 ## Bedienung übers Handy
@@ -103,7 +103,7 @@ Die Live-Seite zeigt den Magnetstatus: „kein Magnet“, „zu schwach (zu weit
 Der ESP32 spannt ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern). Unter <http://192.168.4.1> kannst du:
 
 - die Aufnahme **starten, Pins setzen und beenden**
-- den Federweg live sehen und beide Seilzug-Boxen **einrichten** (Nullpunkt und Weg)
+- den Federweg live sehen und beide Seilzug-Boxen **einrichten** (Nullpunkt setzen, fertig)
 - Magnet und Lesefehler prüfen
 - die Aufnahmen **herunterladen oder löschen**
 

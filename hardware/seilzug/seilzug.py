@@ -27,13 +27,16 @@ Y_SPR, Y_MAIN = 8.5, 13.2          # Mitten der Rillen
 X_SPR, X_MAIN = D_SPR/2 + SCHNUR/2, D_MAIN/2 + SCHNUR/2
 PC0 = -22.0                        # Mitte Umlenkrolle, Schnur ganz herausgezogen
 POST = 9.0                         # Umlenkrolle bis Gummischraube
-LANE = 5.9                         # halbe Breite der Schlittenbahn
+LANE = 6.7                         # halbe Breite der Schlittenbahn
+QUER_D, QUER_L = 1.75, 3.0          # Querstueck aus Filament, an dem jede Schnur festgeknotet ist
+Z_STEG = -14.2                     # Auflage des Querstuecks im Steg
+X_KNOTEN = 7.8                     # Knotentasche der Innenschnur in der Rolle
 KAPPE_Z, KAPPE_X = -23.0, 10.9     # Schrauben der Sensorkappe
 
 VARIANTS = {
     # slide: Schlittenweg, hooks: Haken-Positionen, zi: Innenkante unten, ties: Kabelbinder-Fuehrungen
-    'gabel':    dict(slide=34.0, hooks=[-105.0, -96.5], zi=-109.5, ties=[-39.0, -94.0]),
-    'daempfer': dict(slide=14.5, hooks=[-85.5, -77.0], zi=-90.0, ties=[-39.0, -75.0]),
+    'gabel':    dict(slide=34.0, hooks=[-104.0, -95.5], zi=-109.5, ties=[-39.0, -94.0]),
+    'daempfer': dict(slide=14.5, hooks=[-84.5, -76.0], zi=-90.0, ties=[-39.0, -75.0]),
 }
 
 def cylY(d, y0, y1, x=0, z=0):
@@ -71,9 +74,9 @@ def rolle(gewinde=True):
     r = r.cut(cylY(MAG_D, 0.5, 0.6+MAG_T)).cut(coneY(MAG_D+0.7, MAG_D, 0.59, 0.94))
     r = r.cut(cylY(8.1, 11.9, 16.5)).cut(coneY(8.1, 10.4, 15.26, 16.41))
     # Hauptschnur: radial aus der Rille in eine Knotentasche (Seite zum Deckel offen)
-    r = r.cut(cylY(4.2, 13.6, 16.5, x=9.0)).cut(cq.Workplane('YZ', origin=(9, 0, 0)).center(14.8, 0).circle(0.8).extrude(5))
+    r = r.cut(cylY(4.2, 13.6, 16.5, x=8.6)).cut(cq.Workplane('YZ', origin=(8.6, 0, 0)).center(14.8, 0).circle(0.8).extrude(5))
     # Innenschnur: laengs durch, Knotentasche ebenfalls zum Deckel
-    r = r.cut(cylY(1.7, 9.5, 16.5, x=-7.4)).cut(cylY(3.6, 13.8, 16.5, x=-7.4))
+    r = r.cut(cylY(1.7, 9.5, 16.5, x=-X_KNOTEN)).cut(kopf(1.7, 4.2, 13.8, 2.7, -1, x=-X_KNOTEN))
     for a in (60, 120, 240, 300):
         c, q = math.cos(math.radians(a)), math.sin(math.radians(a))
         r = r.cut(cylY(5.0, 9.6, 16.5, x=8.3*c, z=8.3*q))
@@ -94,9 +97,9 @@ def umlenkrolle():
     ring = cylY(11, 7.49, 9.51).cut(v)
     return g.cut(ring).cut(cylY(3.45, 6, 11))
 def schlitten():
-    s = box(-5.5, 5.5, 2.1, 6.5, -POST-3.4, 4.6).edges('|Y').chamfer(1.0).union(cylY(5.0, 6.4, 6.8))
+    s = box(-LANE+0.4, LANE-0.4, 1.9, 6.5, -POST-3.4, 5.1).edges('|Y').chamfer(1.0).union(cylY(5.0, 6.4, 6.8))   # stoesst selbst am Steg an, nicht die Rolle
     for z in (0, -POST):
-        s = s.cut(cylY(2.9, 0, 9, z=z)).cut(kopf(2.9, 6.0, 5.1, 5, 1, z=z))   # M3x8 von hinten, Kopf versenkt, Schaft ist Achse bzw. Haken
+        s = s.cut(cylY(2.9, 0, 9, z=z)).cut(kopf(2.9, 5.8, 4.9, 5, 1, z=z))   # M3x8 von hinten, Kopf sitzt stramm und haelt den Schaft gerade
     return s
 
 # ---------- Gehaeuse ----------
@@ -110,7 +113,7 @@ def saeulen(zi):
     return [(-10.7, -15.0), (10.7, -15.0), (-10.7, zi+4.2), (10.7, zi+4.2), (-10.9, 14.6)]
 
 def gehaeuse(v):
-    p = VARIANTS[v]; zi = p['zi']; zl = PC0 - p['slide'] - 14
+    p = VARIANTS[v]; zi = p['zi']; zl = PC0 - p['slide'] - 20
     h = umriss(zi, 0, SPLIT, p['ties'])
     inner = box(-W, W, WALL, SPLIT+1, zi, TOP).edges('|Y').fillet(1.2)
     oben = box(-W-1, W+1, 0, FLOOR, -27.5, TOP+1).cut(box(-LANE, LANE, WALL, FLOOR+1, -40, -13.6))
@@ -119,8 +122,9 @@ def gehaeuse(v):
     for x, z in saeulen(zi): innen = innen.cut(cylY(7.2, 0, SPLIT, x=x, z=z)).cut(box(min(x, x*1.5), max(x, x*1.5), 0, SPLIT, z-3.6, z+3.6))
     h = h.cut(innen)
     for q in (-1, 1): h = h.union(box(min(q*LANE, q*(LANE+1.3)), max(q*LANE, q*(LANE+1.3)), 1.0, 8.0, zl, -17.2))
-    h = h.union(box(-7.2, -2.2, 1.0, SPLIT, -16.8, -14.2))      # fester Punkt der Innenschnur, zugleich oberer Anschlag
-    h = h.cut(cylZ(1.6, -18, -13, x=-X_SPR, y=Y_SPR)).cut(coneZ(1.6, 2.8, -14.8, -14.19, x=-X_SPR, y=Y_SPR))
+    # Fester Punkt der Innenschnur und oberer Anschlag: offener Schlitz, das Querstueck der fertig geknoteten Schnur wird nur eingehaengt
+    h = h.union(box(-7.9, 1.5, 1.0, SPLIT, -16.8, -13.9)).union(box(-7.9, 1.5, 1.0, 9.3, -16.8, -12.6))
+    h = h.cut(box(-X_SPR-0.65, -X_SPR+0.65, Y_SPR+0.2, SPLIT+1, -18, -12)).cut(cylZ(1.3, -18, -12, x=-X_SPR, y=Y_SPR+0.25)).cut(box(-X_SPR-1.9, -X_SPR+1.9, Y_SPR-1.0, SPLIT+1, Z_STEG, -12))
     h = h.cut(cylY(SEAT_D, 1.0, FLOOR+1)).cut(coneY(SEAT_D, SEAT_D+0.8, FLOOR-0.4, FLOOR+0.01)).cut(cylY(10.2, -1, 2))
     for sx in (-1, 1):
         for sz in (-1, 1): h = h.cut(cylY(INS_D, -1, INS_T, x=sx*PITCH/2, z=sz*PITCH/2))
@@ -130,13 +134,17 @@ def gehaeuse(v):
     return h.cut(cylZ(2.5, zi-5, zi+2, x=0, y=8.2))              # Wasserablauf
 
 def deckel(v):
-    p = VARIANTS[v]; zi = p['zi']; zl = PC0 - p['slide'] - 14
+    p = VARIANTS[v]; zi = p['zi']; zl = PC0 - p['slide'] - 20
     d = umriss(zi, SPLIT, DEPTH, p['ties'])
     innen = box(-W, W, SPLIT-1, DEPTH-WALL, zi, TOP).edges('|Y').fillet(1.2)
     for x, z in saeulen(zi): innen = innen.cut(cylY(8.6, 0, DEPTH, x=x, z=z)).cut(box(min(x, x*1.5), max(x, x*1.5), 0, DEPTH, z-4.3, z+4.3))
     d = d.cut(innen)
     d = d.union(cylY(SEAT_D+3.6, 17.0, DEPTH)).cut(cylY(SEAT_D, 16.5, 20.4)).cut(coneY(SEAT_D+0.8, SEAT_D, 16.99, 17.4))
-    for a in (-3.3, 1.9): d = d.union(box(a, a+1.4, 10.5, DEPTH-1, zl, -17.0))   # halten Umlenkrolle und Gummi auf den Achsen
+    for q in (-1, 1):
+        d = d.union(box(min(q*4.4, q*6.35), max(q*4.4, q*6.35), 10.4, DEPTH-1, zl, -17.0))      # halten die Umlenkrolle auf der Achse
+        d = d.union(box(min(q*5.5, q*6.35), max(q*5.5, q*6.35), 6.8, 11.0, zl, -17.0))          # fuehren den Schlitten von oben
+    d = d.union(box(-1.2, 1.2, 13.6, DEPTH-1, zl, -17.0))                                      # davor kann der Gummi nicht von der Schraube springen
+    d = d.union(box(-7.9, -1.2, SPLIT+0.2, DEPTH-1, -16.8, -14.5))                             # verschliesst den Schlitz der Innenschnur
     # Dichtrand, greift ins Gehaeuse; Keile tragen ihn ohne Stuetzen
     c, t = 0.2, 1.2; q = c+t; z0, z1 = zi+9.5, -28.5
     for g in (-1, 1):
@@ -233,22 +241,23 @@ def zwoelfkant(af, z0, z1):
     ru = af/math.sqrt(3)
     a = cq.Workplane('XY', origin=(0, 0, z0)).polygon(6, 2*ru).extrude(z1-z0)
     return a.union(a.rotate((0, 0, 0), (0, 0, 1), 30))
-KL_H = 12.0
-def topcap_klemme(af=32.4):
-    """z=0 Unterseite, Sechskant steckt von unten in der 3,4 mm tiefen Tasche, die Lippe liegt oben auf.
-    Der Schnurzug hebelt die Klemme nach aussen, deshalb haelt ein Kabelbinder in der Rille (x -38..-32) sie an der Krone unten."""
-    H, r = KL_H, 25.0
+KL_H, KL_D = 9.6, 31.4             # Hoehe; Oeffnung fuer die blaue Luftkappe (30,2 mm, am 32er-Sechskant aus Fox-Fotos gemessen)
+def topcap_klemme(af=32.4, r=25.0, tasche=4.2):
+    """Geschlossener Ring, x+ = Arm (zeigt nach aussen), x- = zur Gabelmitte. z=0 liegt auf dem Flansch der Topcap (38,5 mm),
+    der Sechskant (3,5 mm hoch) steckt in der Tasche und verhindert das Verdrehen, die blaue Kappe endet buendig oben.
+    Ein Kabelbinder (4,8 bis 7,6 mm) laeuft durch die zwei Schlitze ueber den Ring und um den Kronenarm: er haelt gegen das Kippen."""
+    H = KL_H
     k = cylZ(2*r, 0, H)
     k = k.union(box(18, 51, -8, 8, 0, H).edges('|Z and >X').fillet(4)).union(cq.Workplane('XY').polyline([(12, r-3.5), (32, 8), (32, -8), (12, 3.5-r)]).close().extrude(H))
-    k = k.union(box(-41, -15, -7.5, 7.5, 0, H).edges('|Z and <X').fillet(2))
-    k = k.cut(zwoelfkant(af, -1, 3.4)).cut(cylZ(28, -1, H+1))
-    k = k.cut(box(-50, -10, -1.25, 1.25, -1, H+1))                       # Klemmschlitz
-    k = k.cut(cq.Workplane('XZ', origin=(0, 20, 0)).center(-26.6, 3).circle(SCR/2).extrude(40))
-    k = k.cut(cq.Workplane('XZ', origin=(0, 8, 0)).center(-26.6, 3).polygon(6, 6.5).extrude(2.6))   # M3-Mutter
-    k = k.cut(box(-38.0, -32.4, -10, 10, H-1.2, H+1))                    # Rille fuer den Kabelbinder um die Gabelkrone
-    for q in (-1, 1): k = k.cut(box(-38.0, -32.4, min(q*6.3, q*10), max(q*6.3, q*10), -1, H+1))
-    k = k.cut(cq.Workplane('XY').center(37, 0).slot2D(27.7, 7.8).extrude(H-6))   # Platz fuer Schraubenkopf und Scheibe von unten
+    k = k.cut(zwoelfkant(af, -1, tasche)).cut(cylZ(KL_D, -1, H+1)).cut(coneZ(KL_D+1.6, KL_D, H-0.01-0.8, H-0.8).mirror('XY', (0, 0, H-0.4)))
+    k = k.union(box(-24.6, -13.0, -21.4, 21.4, 0, H).edges('|Z and <X').fillet(3).cut(cylZ(KL_D, -1, H+1)).cut(zwoelfkant(af, -1, tasche)))
+    for q in (-1, 1): k = k.cut(box(-23.4, -15.2, min(q*16.6, q*19.2), max(q*16.6, q*19.2), -1, H+1).edges('|Z').fillet(1.0))   # Schlitze fuer den Kabelbinder
+    k = k.cut(cq.Workplane('XZ', origin=(0, 40, 0)).polyline([(-30, -1), (-20.6, -1), (-20.6, 0), (-30, 9.4)]).close().extrude(80))   # Krone steigt zur Mitte an
+    k = k.cut(cq.Workplane('XY').center(37, 0).slot2D(27.7, 7.8).extrude(H-6))                  # Platz fuer Schraubenkopf und Scheibe von unten
     return k.cut(cq.Workplane('XY').center(37, 0).slot2D(23.4, 3.5).extrude(H))
+def topcap_probe(af=32.4):
+    """Flacher Ring fuer die Druckprobe: muss auf den Sechskant passen, die blaue Kappe schaut durch."""
+    return cylZ(42, 0, 3).cut(zwoelfkant(af, -1, 4))
 
 # ---------- Schnurhalter (Gabel und Daempfer) ----------
 def schnurhalter():
@@ -356,7 +365,7 @@ def passungstest():
 X90, X_90, X180 = ((1, 0, 0), 90), ((1, 0, 0), -90), ((1, 0, 0), 180)
 # Druckausrichtung: Drehung (Achse, Winkel), damit die gewuenschte Flaeche unten liegt
 PRINT = {'Rolle': X_90, 'Achsstift': X90, 'Gleitlager': X90, 'Umlenkrolle': X90, 'Schlitten': X90, 'Gehaeuse': X90, 'Deckel': X_90, 'Sattel': None,
-    'Reverse-Huelle': None, 'Reverse-Schnur': None, 'Huellenhalter': None, 'Rahmen': X90, 'Kappe': X90, 'Topcap-Klemme': X180, 'Schnurhalter': X180, 'Anker': None, 'Logger-unten': None,
+    'Reverse-Huelle': None, 'Reverse-Schnur': None, 'Huellenhalter': None, 'Rahmen': X90, 'Kappe': X90, 'Topcap-Klemme': X180, 'Topcap-Probe': None, 'Schnurhalter': X180, 'Anker': None, 'Logger-unten': None,
     'Logger-Deckel': X180, 'Mini-unten': None, 'Mini-Deckel': X180, 'Passungstest': None}
 def teile():
     return {
@@ -364,7 +373,7 @@ def teile():
         'Gehaeuse-Gabel': gehaeuse('gabel'), 'Deckel-Gabel': deckel('gabel'),
         'Gehaeuse-Daempfer': gehaeuse('daempfer'), 'Deckel-Daempfer': deckel('daempfer'),
         'Sattel': sattel(), 'Reverse-Huelle': reverse_huelle(), 'Reverse-Schnur': reverse_schnur(), 'Huellenhalter': huellenhalter(), 'Rahmen': rahmen(), 'Kappe-flach': kappe(9.8, 6.5, 5.5), 'Kappe-hoch': kappe(25.0, 12, 7),
-        'Topcap-Klemme': topcap_klemme(), 'Schnurhalter': schnurhalter(), 'Anker': anker(),
+        'Topcap-Klemme': topcap_klemme(), 'Topcap-Probe': topcap_probe(), 'Schnurhalter': schnurhalter(), 'Anker': anker(),
         'Mini-unten': mini_unten(), 'Mini-Deckel': mini_deckel(), 'Logger-unten': logger_unten(), 'Logger-Deckel': logger_deckel(), 'Passungstest': passungstest(),
     }
 def druck(name, w):

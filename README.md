@@ -37,9 +37,9 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 | | |
 |---|---|
 | [**Seilzug-Sensor bauen**](https://nisayera.github.io/nisa-suspension/bauen.html) | Druckplatten und bebilderte Anleitung für Gabel und Dämpfer |
-| [Teileliste](docs/teileliste.md) | ESP32, AS5600, SD-Modul und Zubehör |
+| [Teileliste](docs/teileliste.md) | ESP32, AS5600 und Zubehör |
 | [Verkabelung](docs/verkabelung.md) | Pins, LED-Zustände, Magnetabstand, Live-Seite |
-| [Kalibrierung](docs/kalibrierung.md) | Winkel in Millimeter Radweg umrechnen |
+| [Kalibrierung](docs/kalibrierung.md) | Nullpunkt der Seilzug-Box, Tabelle für Winkelsensoren |
 | [Dateiformat](docs/dateiformat.md) | Aufbau der `RUN_xxxx.BIN` |
 | [Vergleich mit Profi-Systemen](docs/profi-vergleich.md) | Was BYB, MotionIQ und ShockWiz können und was hier noch fehlt |
 
@@ -52,9 +52,11 @@ Alternativ mit der Arduino IDE, z. B. um das WLAN-Passwort zu ändern:
 1. Arduino IDE öffnen, unter *Einstellungen* bei „Zusätzliche Boardverwalter-URLs“ `https://espressif.github.io/arduino-esp32/package_esp32_index.json` eintragen.
 2. Im Boardverwalter „esp32 by Espressif Systems“ installieren.
 3. Board „ESP32 Dev Module“ wählen, [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](firmware/fahrwerk_logger/fahrwerk_logger.ino) öffnen und hochladen. Zusätzliche Bibliotheken sind nicht nötig.
-4. Serieller Monitor mit 115200 Baud zeigt, ob Sensoren und SD-Karte erkannt wurden.
+4. Serieller Monitor mit 115200 Baud zeigt, ob die Sensoren erkannt wurden und wie viel Speicher frei ist.
 
-Eine Aufnahme mit 1000 Hz läuft in einem eigenen Task, die SD-Karte wird über einen Ringpuffer in einem zweiten Task beschrieben. Fehlende Samples werden gezählt und im Seriellen Monitor ausgegeben.
+Gemessen wird mit 1000 Hz in einem eigenen Task, ein zweiter schreibt aus einem Ringpuffer in den Speicher. Ohne SD-Karte ist das der interne Flash: 500 Hz, knapp 20 Minuten. Er wird nur im Stand gelöscht, denn beim Löschen steht der ESP32 rund 45 ms still, und in dieser Zeit kann sich die Rolle mehr als eine halbe Umdrehung drehen ([flashlog.h](firmware/fahrwerk_logger/flashlog.h)).
+
+`python3 firmware/test/alles.py` lässt die echte Firmware am Rechner laufen: Fahrten, voller Speicher, Stromausfall während der Aufnahme und beim Löschen, Neustarts. GitHub führt das bei jeder Änderung aus.
 
 ## Zum Ausprobieren ohne Hardware
 
@@ -63,7 +65,7 @@ Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](
 ## Status und Grenzen
 
 - Die Webseite ist mit simulierten Daten getestet. Mit echten Fahrten noch nicht.
-- Die Firmware wird bei jedem Push von GitHub Actions kompiliert. Sensoren und Weboberfläche liefen schon auf einem ESP32. Das Mitzählen der Umdrehungen und das kompakte Format sind nur am Rechner geprüft, die SD-Karte ist noch nicht erfolgreich getestet.
+- Die Firmware wird bei jedem Push von GitHub Actions kompiliert. Sensoren und Weboberfläche liefen schon auf einem ESP32. Das Mitzählen der Umdrehungen und der neue interne Speicher sind nur am Rechner geprüft, die SD-Karte ist noch nicht erfolgreich getestet.
 - Der Seilzug-Sensor ist konstruiert und simuliert, aber noch nicht gebaut und gefahren.
 - Die Schwellen der Setup-Hinweise sind Richtwerte und noch nicht an echten Daten abgeglichen.
 - Gemessen wird mit einer Seilzug-Box der Schnurweg an Gabel und Dämpfer. Hinten rechnet die Webseite den Dämpferhub in Radweg um, über eine geschätzte Progression oder über eine Kurve aus selbst gemessenen Punkten.
@@ -72,7 +74,7 @@ Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](
 ## Ordner
 
 ```
-firmware/   ESP32-Firmware (Arduino)
+firmware/   ESP32-Firmware (Arduino), Test am Rechner
 web/        Auswertung im Browser (HTML, JavaScript, ohne Build-Schritt) und Flash-Seite
 hardware/   Seilzug-Box: parametrisches Modell, STEP, STL
 tools/      auswertung.py, ein Auswertungsskript für die Kommandozeile

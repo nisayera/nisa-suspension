@@ -58,6 +58,13 @@ function parseCompact(dv, len, base) {
     const m = Math.min(cnt, Math.floor((len - o) / 4));
     segs.push([t0, o, m]); n += m; o += m * 4;
   }
+  // Strom weg während der Aufnahme: das letzte Stück ist teilweise leer (nur 0xFFFF), das gehört nicht zur Fahrt
+  while (segs.length) {
+    const g = segs[segs.length - 1];
+    while (g[2] && dv.getUint32(g[1] + (g[2] - 1) * 4, true) === 0xFFFFFFFF) { g[2]--; n--; }
+    if (g[2]) break;
+    segs.pop();
+  }
   if (n < rate) throw new Error('Aufnahme kürzer als 1 Sekunde');
   const t = new Float64Array(n), rear = new Uint16Array(n), front = new Uint16Array(n);
   let k = 0;
@@ -65,7 +72,7 @@ function parseCompact(dv, len, base) {
   return { ...base, t, raw: { rear, front }, imu: null, wheel: null, gps: [], pins };
 }
 
-// Die Auswertung rechnet mit gleichmäßigem Takt. Lücken (z. B. Flash-Löschen) als „fehlt“ einfügen, sie werden später überbrückt.
+// Die Auswertung rechnet mit gleichmäßigem Takt. Lücken als „fehlt“ einfügen, sie werden später überbrückt.
 function fillGaps(p) {
   const { t, rate } = p, n = t.length, dt = 1 / rate;
   let gaps = 0;
@@ -89,23 +96,71 @@ function fillGaps(p) {
 
 // Seilzug-Kanal: Position in der Datei -> mm Schnurweg ab Nullpunkt, Einfedern positiv
 const POS_OFFSET = 16384;
-function posToMm(raw, per) {
-  const n = raw.length, mm = new Float64Array(n);
-  let p = -1, valid = 0;
+// Der Sensor kennt nur den Winkel, die Umdrehungen zählt der Logger. War das Fahrwerk beim Einschalten belastet oder fiel
+// der Sensor kurz aus, kann er um ganze Umdrehungen danebenliegen. Für jedes Stück zwischen zwei Ausfällen wird die
+// Umdrehung gesucht, die in den möglichen Weg passt und die Bewegung über den Ausfall am besten fortsetzt.
+function fixTurns(mm, raw, per, lim, rate) {
+  const n = raw.length, min = Math.max(5, Math.round(rate * 0.01)), segs = [];
+  let a = -1, last = -1;
   for (let i = 0; i < n; i++) {
     if (raw[i] === INV) continue;
-    valid++;
-    mm[i] = (raw[i] - POS_OFFSET) / COUNTS * per;
+    if (a < 0) a = i;
+    else if (i - last > min) { segs.push([a, last]); a = i; }
+    last = i;
+  }
+  if (a < 0) return 0;
+  segs.push([a, last]);
+  const K = [-2, -1, 0, 1, 2], slope = (i, j) => j > i ? (mm[j] - mm[i]) / (j - i) : 0;
+  const near = (i, d, end) => { let j = i; for (let k = i + d; k !== end + d && Math.abs(k - i) <= 6; k += d) if (raw[k] !== INV) j = k; return d > 0 ? slope(i, j) : slope(j, i); };
+  const cost = segs.map(([s, e]) => {
+    const st = Math.max(1, Math.floor(rate / 100)), v = [];
+    for (let i = s; i <= e; i += st) if (raw[i] !== INV) v.push(mm[i]);
+    v.sort((x, y) => x - y);
+    const dur = (e - s) / rate, low = v[Math.floor(v.length * 0.02)] ?? 0;
+    return K.map(k => {
+      let o = 0;
+      for (const x of v) { const y = x + k * per; o += Math.min(1, (Math.max(0, -12 - y) + Math.max(0, y - lim - 12)) / 30); }
+      return o / Math.max(1, v.length) * Math.max(dur, 0.2) * 4 + (dur > 10 && low + k * per > per * 0.9 ? 1 : 0);
+    });
+  });
+  let c = K.map((k, q) => Math.abs(k) * 0.4 + cost[0][q]);
+  const from = [];
+  for (let g = 1; g < segs.length; g++) {
+    const e = segs[g - 1][1], s = segs[g][0], w = s - e, long = w > rate;
+    const pred = (near(e, -1, segs[g - 1][0]) + near(s, 1, segs[g][1])) / 2 * w, disp = mm[s] - mm[e], nc = [], f = [];
+    K.forEach((kb, q) => {
+      let best = Infinity, bi = 0;
+      K.forEach((ka, p) => { const d = kb - ka, x = c[p] + (d ? 0.3 : 0) + (long ? 0 : Math.abs(pred - disp - d * per) / per); if (x < best) { best = x; bi = p; } });
+      nc.push(best + cost[g][q]); f.push(bi);
+    });
+    c = nc; from.push(f);
+  }
+  let q = c.indexOf(Math.min(...c)), fixed = 0;
+  for (let g = segs.length - 1; g >= 0; g--) {
+    if (K[q]) { fixed++; for (let i = segs[g][0]; i <= segs[g][1]; i++) if (raw[i] !== INV) mm[i] += K[q] * per; }
+    if (g) q = from[g - 1][q];
+  }
+  return fixed;
+}
+function posToMm(raw, per, lim, rate) {
+  const n = raw.length, mm = new Float64Array(n), smp = [];
+  let valid = 0;
+  for (let i = 0; i < n; i++) if (raw[i] !== INV) { mm[i] = (raw[i] - POS_OFFSET) / COUNTS * per; if (valid++ % 20 === 0) smp.push(mm[i]); }
+  if (valid < 10) return null;
+  // Einfedern negativ: Drehrichtung nie eingerichtet. Schläge gehen immer weit in eine Richtung, daran erkennt man, wo „eingefedert“ ist.
+  const med = smp.slice().sort((x, y) => x - y)[smp.length >> 1], avg = smp.reduce((x, y) => x + y, 0) / smp.length;
+  let flipped = false;
+  if (med < -4 && smp.reduce((x, y) => x + (y - avg) ** 3, 0) <= 0) { for (let i = 0; i < n; i++) mm[i] = -mm[i]; flipped = true; }
+  const turns = fixTurns(mm, raw, per, lim, rate);
+  let p = -1;
+  for (let i = 0; i < n; i++) {
+    if (raw[i] === INV) continue;
     if (p < 0) for (let j = 0; j < i; j++) mm[j] = mm[i];
     else for (let j = p + 1; j < i; j++) mm[j] = mm[p] + (mm[i] - mm[p]) * (j - p) / (i - p);
     p = i;
   }
-  if (valid < 10) return null;
   for (let i = p + 1; i < n; i++) mm[i] = mm[p];
-  // Drehrichtung nie eingerichtet: Einfedern wäre negativ
-  let flipped = false;
-  if (sampledMedian(mm) < -4) { for (let i = 0; i < n; i++) mm[i] = -mm[i]; flipped = true; }
-  return { mm, bad: n - valid, flipped };
+  return { mm, bad: n - valid, flipped, turns };
 }
 
 // Dämpferhub -> Radweg. Übersetzung fällt linear vom Anfang bis zum Ende des Hubs, prog = Abfall in Prozent.
@@ -320,7 +375,7 @@ function processRun(parsed, cfg, name, extra = {}) {
   for (const key of ['rear', 'front']) {
     const hub = cfg[key].hub, pos = parsed.pos?.[key];
     if (pos) {
-      const q = posToMm(parsed.raw[key], pos.per);
+      const q = posToMm(parsed.raw[key], pos.per, key === 'rear' ? cfg.rear.stroke || 65 : hub, parsed.rate);
       if (!q) continue;
       const mm = q.mm;
       let shaftMax = null;
@@ -330,6 +385,7 @@ function processRun(parsed, cfg, name, extra = {}) {
         for (let i = 0; i < mm.length; i++) { if (mm[i] > shaftMax) shaftMax = mm[i]; mm[i] = map.fwd(mm[i]); }
       }
       if (q.flipped) run.notes.push(key);
+      if (q.turns) run.notes.push(key + ':umdrehung');
       run.ch[key] = { mm, v: velocity(mm, parsed.rate), hub, calibrated: true, bad: q.bad, sag: standSag(mm, parsed.rate, hub), shaftMax, string: true };
       continue;
     }
