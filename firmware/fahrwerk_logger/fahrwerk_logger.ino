@@ -687,6 +687,10 @@ static uint16_t pinCount = 0;
 static void handleLive() {
   uint16_t r = liveRear, f = liveFront;
   GpsFix g;
+  // Freien Platz nur alle 3 s abfragen, das bremst sonst Karte und Flash
+  static uint64_t freeCached = 0;
+  static uint32_t freeAt = 0;
+  if (!freeAt || millis() - freeAt > 3000) { freeCached = storeFree(); freeAt = millis() | 1; }
   portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
   String j = "{";
   j += "\"rec\":"; j += recording ? "true" : "false";
@@ -696,7 +700,7 @@ static void handleLive() {
   j += ",\"dropped\":"; j += String((unsigned)droppedSamples);
   j += ",\"sdok\":"; j += store ? "true" : "false";
   j += ",\"store\":\""; j += store ? (storeIsFlash ? "Flash" : "SD") : ""; j += "\"";
-  j += ",\"free\":"; j += String((double)storeFree(), 0);
+  j += ",\"free\":"; j += String((double)freeCached, 0);
   j += ",\"perSec\":"; j += storeIsFlash ? "2010" : "16000";
   j += ",\"late\":"; j += String((unsigned)lateTicks);
   auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc) {

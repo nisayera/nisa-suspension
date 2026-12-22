@@ -63,10 +63,10 @@ def rolle():
     return r
 def achsstift():
     # Kegel zentriert den Stift in der Rolle; Druck mit dem Steckende nach unten
-    p = cylY(7.95, 15.4, 19.0).edges('<Y').chamfer(0.5).union(coneY(7.95, 10, 18.875, 19.9)).union(cylY(10, 19.85, 20.3))
+    p = cylY(7.85, 15.4, 19.0).edges('<Y').chamfer(0.5).union(coneY(7.85, 10, 18.825, 19.9)).union(cylY(10, 19.85, 20.3))
     return p.union(cylY(JOURNAL, 20.2, 25.2).edges('>Y').chamfer(0.4))
 def gleitlager():
-    g = cylY(15.95, 0, BEAR_T-0.1).edges('<Y or >Y').chamfer(0.4)
+    g = cylY(15.9, 0, BEAR_T-0.1).edges('<Y or >Y').chamfer(0.4)
     return g.cut(cylY(8.25, -1, 6)).cut(coneY(9.0, 8.25, -0.01, 0.4)).cut(coneY(8.25, 9.0, BEAR_T-0.5, BEAR_T-0.09))
 
 # ---------- Schlitten (Oberkante bei z=0) ----------
