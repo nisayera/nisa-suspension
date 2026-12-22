@@ -22,6 +22,8 @@ Die Hauptschnur liegt in einer Gewinderille (Steigung 1 mm) mit 24,25 mm Wickeld
 | Außenmaß mit Stegen und Stutzen, ohne Kappe und Sattel | 36 × 138 × 21 mm | 36 × 118 × 21 mm |
 | Version 1 zum Vergleich | 52 × 166 × 27 mm | 52 × 127 × 27 mm |
 
+Am Stahlfederdämpfer ersetzen `Reverse-Huelle` und `Reverse-Schnur` das Teleskop des Reverse Travel & Sag Indicator 2.0, dessen Metallplatten bleiben unter der Feder. Die Plattenmaße sind aus einem Produktfoto bestimmt (etwa ±5 %). Ohne den Indikator gibt es `Huellenhalter`, `Anker` und `Schnurhalter`.
+
 Am Dämpfer kann die Schnur durch eine Zughülle laufen. Der `Huellenhalter` stützt das eine Ende am Ausgleichsbehälter ab, der Stutzen am Deckel (5,2 mm) das andere.
 
 ## Schnurverhalten (gerechnet, nicht gemessen)

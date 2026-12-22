@@ -6,7 +6,8 @@ kern=lambda v:[(f'Gehaeuse-{v}',1),(f'Deckel-{v}',1),('Kappe-flach',1),('Sattel'
 PL={
  '0-Passungstest':[('Passungstest',1),('Gleitlager',1),('Achsstift',1),('Umlenkrolle',1)],
  '1-Gabel':kern('Gabel')+[('Topcap-Klemme',1)],
- '2-Daempfer':kern('Daempfer')+[('Huellenhalter',1),('Anker',1)],
+ '2-Daempfer':[t for t in kern('Daempfer') if t[0]!='Schnurhalter']+[('Reverse-Huelle',1),('Reverse-Schnur',1)],
+ '2b-Daempfer-ohne-Reverse':[('Huellenhalter',1),('Anker',1),('Schnurhalter',1)],
  '3-Logger-klein':[('Mini-unten',1),('Mini-Deckel',1)],
  '4-Logger-mit-Steckbrett':[('Logger-unten',1),('Logger-Deckel',1),('Kappe-hoch',2)],
 }

@@ -184,6 +184,30 @@ def huellenhalter():
         for k in range(1, 6): b = b.cut(rinne(1.2-0.2*k, z+2.8+0.2*(k-1), z+2.8+0.2*k))
     return b
 
+# ---------- Daempfer mit Reverse Travel & Sag Indicator 2.0: zwei Teile statt Teleskop ----------
+# Masse der Reverse-Platten aus dem Produktfoto bestimmt (+-5 %), deshalb Langloecher. Schnurachse = z, Feder liegt bei x < -8.
+RV_PITCH, RV_IN = 22.0, 2.4                                     # Abstand der M3-Loecher; so weit liegen sie naeher an der Feder als das grosse Loch
+def reverse_huelle():
+    """Sitzt auf der Federseite der oberen Platte (z=0), Huelle kommt durch das grosse Plattenloch von z<0."""
+    b = None
+    for q in (-1, 1):
+        e = cq.Workplane('XY', origin=(-RV_IN, q*RV_PITCH/2, 0)).slot2D(9.0+3.4, 9.0, 90).extrude(4.0)
+        b = e if b is None else b.union(e)
+    b = b.union(box(-RV_IN-4.5, 4.6, -RV_PITCH/2, RV_PITCH/2, 0, 4.0)).edges('|Z').fillet(1.0).union(cylZ(14.4, 0, 4.0)).union(cylZ(10.4, 0, 14)).union(coneZ(14.4, 10.4, 4.0, 6.0))
+    b = b.cut(box(-20, -RV_IN-4.5, -20, 20, -1, 20)).edges('>Z').chamfer(0.6)
+    b = b.cut(cylZ(5.2, -1, 9)).cut(coneZ(6.4, 5.2, -0.01, 0.8)).cut(coneZ(5.2, 2.0, 9, 10.6)).cut(cylZ(2.0, 10, 15)).cut(coneZ(2.0, 4.2, 12.9, 14.01))
+    for q in (-1, 1): b = b.cut(cq.Workplane('XY', origin=(-RV_IN, q*RV_PITCH/2, -1)).slot2D(3.5+3.4, 3.5, 90).extrude(6))
+    return b
+def reverse_schnur():
+    """Ersetzt die Skala an der unteren Platte (z=0): M5 von z<0, Schnur kommt von z>27."""
+    L, F = 27.0, 3.7
+    b = cylZ(10.4, 0, L).cut(box(-9, -4.0, -9, 9, -1, L+1)).cut(box(F, 9, -9, 9, 13.5, L+1))
+    b = b.cut(cq.Workplane('XZ', origin=(0, 9, 0)).polyline([(F, 13.6), (5.3, 12.0), (9, 12.0), (9, 13.6)]).close().extrude(18))
+    b = b.cut(cylZ(4.4, -1, 15)).cut(coneZ(5.6, 4.4, -0.01, 0.7)).cut(coneZ(4.4, 0.4, 14.99, 17.0))
+    b = b.cut(cq.Workplane('YZ', origin=(F+0.01, 0, 0)).center(0, 19.6).circle(INS_D/2).extrude(-6.0)).cut(cq.Workplane('YZ', origin=(F, 0, 0)).center(0, 19.6).circle(1.6).extrude(-9))
+    b = b.cut(cylZ(1.8, 24.4, L+1)).cut(coneZ(1.8, 3.6, L-0.9, L+0.01))
+    return b.cut(cq.Workplane('XY').circle(0.9).extrude(7).rotate((0, 0, 0), (0, 1, 0), 115).translate((0, 0, 24.6)))
+
 # ---------- Sensor: Abstandsrahmen und Kappe ----------
 def rahmen(t=2.4):
     f = box(-12.5, 12.5, -t, 0, -12.5, 12.5).edges('|Y').fillet(2.5).cut(box(-11.4, 11.4, -t-1, 1, -11.4, 11.4))
@@ -329,14 +353,14 @@ def passungstest():
 X90, X_90, X180 = ((1, 0, 0), 90), ((1, 0, 0), -90), ((1, 0, 0), 180)
 # Druckausrichtung: Drehung (Achse, Winkel), damit die gewuenschte Flaeche unten liegt
 PRINT = {'Rolle': X_90, 'Achsstift': X90, 'Gleitlager': X90, 'Umlenkrolle': X90, 'Schlitten': X90, 'Gehaeuse': X90, 'Deckel': X_90, 'Sattel': None,
-    'Huellenhalter': None, 'Rahmen': X90, 'Kappe': X90, 'Topcap-Klemme': X180, 'Schnurhalter': X180, 'Anker': None, 'Logger-unten': None,
+    'Reverse-Huelle': None, 'Reverse-Schnur': None, 'Huellenhalter': None, 'Rahmen': X90, 'Kappe': X90, 'Topcap-Klemme': X180, 'Schnurhalter': X180, 'Anker': None, 'Logger-unten': None,
     'Logger-Deckel': X180, 'Mini-unten': None, 'Mini-Deckel': X180, 'Passungstest': None}
 def teile():
     return {
         'Rolle': rolle(), 'Achsstift': achsstift(), 'Gleitlager': gleitlager(), 'Umlenkrolle': umlenkrolle(), 'Schlitten': schlitten(),
         'Gehaeuse-Gabel': gehaeuse('gabel'), 'Deckel-Gabel': deckel('gabel'),
         'Gehaeuse-Daempfer': gehaeuse('daempfer'), 'Deckel-Daempfer': deckel('daempfer'),
-        'Sattel': sattel(), 'Huellenhalter': huellenhalter(), 'Rahmen': rahmen(), 'Kappe-flach': kappe(9.8, 6.5, 5.5), 'Kappe-hoch': kappe(25.0, 12, 7),
+        'Sattel': sattel(), 'Reverse-Huelle': reverse_huelle(), 'Reverse-Schnur': reverse_schnur(), 'Huellenhalter': huellenhalter(), 'Rahmen': rahmen(), 'Kappe-flach': kappe(9.8, 6.5, 5.5), 'Kappe-hoch': kappe(25.0, 12, 7),
         'Topcap-Klemme': topcap_klemme(), 'Schnurhalter': schnurhalter(), 'Anker': anker(),
         'Mini-unten': mini_unten(), 'Mini-Deckel': mini_deckel(), 'Logger-unten': logger_unten(), 'Logger-Deckel': logger_deckel(), 'Passungstest': passungstest(),
     }

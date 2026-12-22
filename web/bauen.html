@@ -60,7 +60,8 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
   <div class="dl">
     <a href="druck/Platte-0-Passungstest.3mf" download><b>Platte 0: Passungstest</b><span>zuerst drucken, 7 g</span></a>
     <a href="druck/Platte-1-Gabel.3mf" download><b>Platte 1: Gabel</b><span>74 g</span></a>
-    <a href="druck/Platte-2-Daempfer.3mf" download><b>Platte 2: Dämpfer</b><span>78 g</span></a>
+    <a href="druck/Platte-2-Daempfer.3mf" download><b>Platte 2: Dämpfer</b><span>mit Reverse-Haltern für Stahlfederdämpfer, 63 g</span></a>
+    <a href="druck/Platte-2b-Daempfer-ohne-Reverse.3mf" download><b>Platte 2b: andere Halter</b><span>nur ohne Reverse-Indikator, 20 g</span></a>
     <a href="druck/Platte-3-Logger-klein.3mf" download><b>Platte 3: kleines Logger-Gehäuse</b><span>ESP32 mit angelöteten Kabeln, 22 g</span></a>
     <a href="druck/Platte-4-Logger-mit-Steckbrett.3mf" download><b>Platte 4: großes Logger-Gehäuse</b><span>für Steckbrett und Steckkabel, mit 2 hohen Sensorkappen, 120 g</span></a>
   </div>
@@ -92,6 +93,7 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <tr><td>Geflochtene Angelschnur, 0,25 mm, mindestens 15 kg</td><td>3 m</td><td>dehnt sich kaum. Kein Nylon (monofil).</td></tr>
     <tr><td>Geflochtene Schnur, etwa 6 kg</td><td>20 cm</td><td>Sollbruchstelle, siehe Abschnitt 4</td></tr>
     <tr><td>Gummibänder</td><td>4 + Reserve</td><td>flach hingelegt 30 bis 36 mm lang, 2 bis 3 mm breit. Je Box zwei übereinander.</td></tr>
+    <tr><td>Reverse Travel &amp; Sag Indicator 2.0</td><td>1</td><td>nur für Stahlfederdämpfer. Gebraucht werden die zwei Metallplatten und die Schrauben. Ohne ihn: Platte 2b.</td></tr>
     <tr><td>Bremszughülle, 5 mm außen</td><td>30 bis 40 cm</td><td>nur für den Dämpfer. Schaltzughülle hat meist 4 mm, dann mit Isolierband auf 5,2 mm bringen. Sie braucht das glatte Innenröhrchen.</td></tr>
     <tr><td>M3-Gewindeeinsätze</td><td>30 (großer Logger: 32)</td><td>Löcher 4,0 mm, höchstens 5,7 mm lang</td></tr>
     <tr><td>Schrauben M3 × 8</td><td>20</td><td>Platine, Kappe, Schlitten, Schnurklemme, Deckel vom kleinen Logger</td></tr>
@@ -99,8 +101,8 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <tr><td>Schrauben M3 × 12</td><td>12</td><td>Box zuschrauben, Gummihaken</td></tr>
     <tr><td>Schraube M3 × 16 oder 20 mit Mutter</td><td>1</td><td>Klemme auf der Topcap</td></tr>
     <tr><td>Unterlegscheiben M3</td><td>4</td><td>Schnurhalter</td></tr>
-    <tr><td>Kabelbinder 4,8 bis 7,6 mm breit, 300 mm lang</td><td>6 + 2 für den Anker</td><td></td></tr>
-    <tr><td>Kabelbinder bis 4,8 mm breit</td><td>2</td><td>Hüllenhalter</td></tr>
+    <tr><td>Kabelbinder 4,8 bis 7,6 mm breit, 300 mm lang</td><td>6, für den Anker 2 mehr</td><td>Für dicke Unterrohre von E-Bikes 450 bis 500 mm lang.</td></tr>
+    <tr><td>Kabelbinder bis 4,8 mm breit</td><td>2</td><td>nur für den Hüllenhalter von Platte 2b</td></tr>
     <tr><td>Kabel, 4 Adern</td><td>2 × etwa 80 cm</td><td></td></tr>
     <tr><td>Klettband 20 mm</td><td>1 bis 2 Stück</td><td>für das Logger-Gehäuse</td></tr>
     <tr><td>Filz oder feiner Schaumstoff, Schutzlack für Platinen</td><td>wenig</td><td>Spritzschutz. Filzgleiter für Stuhlbeine reichen.</td></tr>
@@ -163,6 +165,25 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
   </ol>
 
   <h2 id="daempfer">5. An den Dämpfer</h2>
+  <h3>Mit dem Reverse Travel &amp; Sag Indicator 2.0</h3>
+  <figure><img src="bauen/reverse.webp" width="1445" height="556" alt="Stahlfederdämpfer mit den zwei Reverse-Platten, gedruckten Haltern, Schnur und Zughülle"><figcaption>Die Metallplatten bleiben unter der Feder. Das Teleskop kommt ab, die zwei blauen Teile kommen an seine Stelle.</figcaption></figure>
+  <p>Das ist der beste Weg für Stahlfederdämpfer: Gemessen wird direkt der Dämpferhub, die Schnur läuft parallel, und an der Schwinge muss nichts befestigt werden. Federvorspannung und Platten bleiben, wie sie sind.</p>
+  <ol>
+    <li><b>Teleskop abbauen:</b> unten die M5-Schraube lösen, oben die zwei M3-Schrauben. Alles aufheben. Skala und Halter passen später wieder dran.</li>
+    <li><b>Schnurteil vorbereiten</b> (das lange): M3-Gewindeeinsatz in das Loch in der flachen Seite schmelzen, bündig.</li>
+    <li>Schnurteil von der Federseite an die untere Platte halten, M5-Schraube mit Zahnscheibe von hinten durch das Langloch eindrehen. Sie schneidet sich ihr Gewinde selbst, also nur handfest. Im Langloch ganz nach außen schieben. Die flache Rückseite zeigt zur Feder und darf sie nicht berühren.</li>
+    <li><b>Hüllenteil</b> (das kurze mit den zwei Ohren) von der Federseite an die obere Platte schrauben, mit den originalen M3-Schrauben und Muttern. Die schmale Seite zeigt zur Feder.</li>
+    <li>Zughülle ablängen und entgraten, zwei Tropfen Silikonöl hinein. Von der Seite des Ausgleichsbehälters durch das große Plattenloch bis zum Anschlag in das Hüllenteil stecken. Sie liegt dort, wo vorher das Rohr lag.</li>
+    <li>Schnur mit einem alten Schaltzug durch die Hülle ziehen, das andere Hüllenende in die Box stecken.</li>
+    <li><b>Box am Rahmen befestigen</b> mit zwei Sätteln, Schlauch und drei Kabelbindern. Die Hülle in weitem Bogen verlegen: Radius mindestens 5 cm, zusammen höchstens ein halber Kreis.</li>
+    <li>Die beiden Platten so drehen, dass die Schnur gerade an der Feder entlangläuft. Sie darf keine Windung berühren.</li>
+    <li>Schnur oben in das Schnurteil fädeln, sie kommt an der flachen Seite heraus. Ganz herausziehen, 5 mm zurücklassen, zweimal um eine M3 × 8 mit Scheibe wickeln und festklemmen. Rest abschneiden.</li>
+    <li><b>Prüfen, bevor du fährst:</b> Zwischen den zwei gedruckten Teilen müssen ausgefedert mindestens <b>10 mm mehr Platz sein als der Dämpferhub</b>, bei 65 mm Hub also 75 mm. Dann langsam voll einfedern: Nichts darf Feder, Rahmen oder Sitzrohr berühren.</li>
+  </ol>
+  <p class="mut">Die Maße der Reverse-Platten stammen aus einem Foto, die Löcher haben deshalb Spiel. Eine Sollbruchstelle ist hier nicht nötig, weil die Schnur geschützt zwischen Feder und Rahmen läuft.</p>
+
+  <h3>Ohne Reverse-Indikator oder mit Luftdämpfer</h3>
+  <p>Dafür gibt es die Halter auf Platte 2b.</p>
   <figure><img src="bauen/daempfer.webp" width="1500" height="779" alt="Dämpfer mit Hüllenhalter am Ausgleichsbehälter, Zughülle, Box am Rahmenrohr und Anker an der Schwinge"><figcaption>Schema: Der kleine Halter sitzt am Ausgleichsbehälter, die Box an einer beliebigen Stelle am Rahmen. Dazwischen läuft die Schnur in der Zughülle.</figcaption></figure>
   <ol>
     <li><b>Platz für die Box suchen</b>, zum Beispiel am Unterrohr. Die Hülle soll in einem weiten Bogen laufen: Radius mindestens 5 cm, zusammen höchstens ein halber Kreis. Jede Biegung kostet Zugkraft.</li>
