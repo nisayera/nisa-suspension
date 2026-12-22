@@ -244,14 +244,14 @@ def zwoelfkant(af, z0, z1):
     return a.union(a.rotate((0, 0, 0), (0, 0, 1), 30))
 TH_T, TH_P, TH_U = 3.4, 2.6, 4.2     # Topcap-Halter: Platte unter der Luftkappe, Tiefe der Sechskanttasche, Unterseite des Arms
 KERBEN = (32.0, 37.0, 42.0)          # moegliche Schnurpositionen am Arm, fuer Tauchrohre von 44 bis 56 mm
-def topcap_halter(af=32.4, r=22.6):
+def topcap_halter(af=32.4, r=24.0):
     """Die originale Luftkappe (Fox 234-04-554, 30,2 mm) klemmt diese Platte fest. Sie schraubt sich mittig auf das Autoventil
     und liegt mit dem Rand auf dem Sechskant, dazwischen kommt diese Platte. z=0 ist die Oberseite des Sechskants.
     Die Tasche greift aussen um den Sechskant und verhindert das Verdrehen. x+ = Arm (nach aussen), innen bleibt Platz fuer die Krone."""
     k = cylZ(2*r, -TH_P, TH_T).intersect(box(-8.5, 60, -40, 40, -9, 9)).union(cylZ(33.6, 0, TH_T))
     arm = box(16, 46.5, -10, 8, -TH_U, TH_T).edges('|Z and >X').fillet(4)
-    arm = arm.union(cq.Workplane('XY', origin=(0, 0, -TH_U)).polyline([(8, r-2.0), (30, 8), (30, -10), (8, 2.0-r)]).close().extrude(TH_U+TH_T))
-    k = k.union(arm.cut(cylZ(41.6, -9, -TH_P)))                                 # ueber dem Flansch (38,5 mm) bleibt Luft
+    arm = arm.union(cq.Workplane('XY', origin=(0, 0, -TH_U)).polyline([(6, r-0.8), (29.4, 9.2), (29.4, 8), (37, 0), (38, -10), (6, 0.8-r)]).close().extrude(TH_U+TH_T))
+    k = k.union(arm.cut(coneZ(47.8+2*(TH_U-TH_P)+0.2, 47.6, -TH_U-0.1, -TH_P)))                                 # ueber Flansch (38,5 mm) und Holmkopf (46,6 mm) bleibt Luft, auch wenn beide gleich hoch sind
     k = k.cut(zwoelfkant(af, -9, 0)).cut(cylZ(13.0, -1, 9))                      # Loch fuer den Gewindehals der Kappe (10,5 mm)
     k = k.cut(cq.Workplane('XY', origin=(0, 0, TH_T-SITZ_T)).center((KERBEN[0]+KERBEN[-1])/2, 0).slot2D(KERBEN[-1]-KERBEN[0]+SITZ_D, SITZ_D).extrude(9))
     for x in KERBEN: k = k.cut(kerbe(-9, 9, 9).translate((x, 0, 0)))

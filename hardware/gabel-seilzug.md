@@ -43,13 +43,15 @@ Daraus folgt: etwa **14 N am Schlitten**. An der Hauptschnur sind das rund 2 N, 
 
 Als Gummi passt ein Haushaltsgummi mit 40 mm Durchmesser und etwa 3 × 1 mm Querschnitt, dreimal gelegt: gerechnet 14 N eingefedert, 27 N ganz ausgezogen (Dämpfer 20 N).
 
+`hardware/seilzug/weg.py` fährt das Ein- und Aushängen für jede Kerbe in kleinen Schritten nach und meldet jede Berührung.
+
 ## Belastung (gerechnet, nicht gemessen)
 
 Solver von Claudes 3D Builds, gedrucktes PETG, 4 Wände, 25 % Füllung, kurze Last. Ziel war ein Sicherheitsfaktor von mindestens 2.
 
 | Teil | Last | Faktor |
 |---|---|---|
-| `Topcap-Halter`, 100 % Füllung, mittlere / äußere Kerbe | 60 N Schnurzug | 2,8 / 2,6 |
+| `Topcap-Halter`, 100 % Füllung, mittlere / äußere Kerbe | 60 N Schnurzug | 3,0 / 2,3 |
 | `Reverse-Schnur` | 60 N | 3,0 |
 | `Reverse-Huelle` | 60 N | 5,4 |
 | `Einhaenger` | 60 N | 6,4 |
