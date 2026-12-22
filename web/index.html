@@ -74,7 +74,7 @@ body.dragging #drop{display:flex}
     <p class="lead">Log vom ESP32 laden, Abfahrt markieren, Hinweise lesen, eine Einstellung ändern, nochmal fahren und vergleichen.</p>
     <div class="row">
       <label class="btn" for="file">Logdatei öffnen</label>
-      <input id="file" type="file" accept=".bin,.BIN" multiple>
+      <input id="file" type="file" accept=".bin,.BIN,application/octet-stream" multiple>
       <button id="demo" class="ghost">Demo-Lauf laden</button>
       <button id="exp" class="ghost" title="Gespeicherte Läufe und Einstellungen als Datei sichern">Läufe sichern</button>
       <label class="btn ghost" for="imp" title="Gesicherte Läufe und Einstellungen aus einer Datei laden">Läufe laden</label>
@@ -93,6 +93,7 @@ body.dragging #drop{display:flex}
 #ov{background:var(--card2);border:1px solid var(--line);border-radius:10px}
 .leg span{display:inline-flex;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:3px 12px 3px 10px}
 .leg i{width:10px;height:10px;border-radius:50%;margin-right:8px}
+[hidden]{display:none!important}
 .fig,.hc,fieldset,.hr{border:1px solid var(--line);background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--card) 80%,var(--bg)));border-radius:var(--rad)}
 .fig{padding:20px 22px}
 .fig h3{display:flex;align-items:center;gap:10px;font-size:26px}

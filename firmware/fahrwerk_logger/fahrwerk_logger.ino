@@ -829,7 +829,7 @@ static void handleDelete() {
   String n = server.arg("f");
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
   bool ok = validName(n) && (hasSD ? SD.remove(n) : flashReady && flashLog.entferne(fileNr(n)));
-  retrack = 3;                                          // beim Löschen stand der Messtakt still
+  if (!hasSD) retrack = 3;                              // beim Löschen stand der Messtakt still
   server.send(ok ? 200 : 404, "text/plain", ok ? "ok" : "Datei nicht gefunden");
 }
 static void handleDeleteAll() {

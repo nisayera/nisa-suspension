@@ -386,7 +386,9 @@ function processRun(parsed, cfg, name, extra = {}) {
       }
       if (q.flipped) run.notes.push(key);
       if (q.turns) run.notes.push(key + ':umdrehung');
-      run.ch[key] = { mm, v: velocity(mm, parsed.rate), hub, calibrated: true, bad: q.bad, sag: standSag(mm, parsed.rate, hub), shaftMax, string: true };
+      let peak = 0;
+      for (const x of mm) if (x > peak) peak = x;
+      run.ch[key] = { mm, peak, v: velocity(mm, parsed.rate), hub, calibrated: true, bad: q.bad, sag: standSag(mm, parsed.rate, hub), shaftMax, string: true };
       continue;
     }
     const a = toAngle(parsed.raw[key]);
@@ -778,7 +780,7 @@ function plan(st, cfg, setup, ex) {
 // ===== Demo-Daten (physikalisch grob simuliert) =====
 const DEMO_CAL = {
   rear: [[212, 0], [206.6, 30], [201.3, 60], [196.2, 90], [191.4, 120], [185.0, 160]],
-  front: [[60, 0], [100, 80], [140, 160]]
+  front: [[60, 0], [105, 90], [150, 180]]
 };
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -813,7 +815,7 @@ function makeDemo(seed = 7) {
     return out;
   };
   const rearMm = sim(160, 0.31, 520, 26, 14, 0.2, 1.18, 1.8);
-  const frontMm = sim(160, 0.19, 650, 24, 22, 0, 0.7, 6);
+  const frontMm = sim(180, 0.19, 650, 24, 22, 0, 0.79, 6);
   const toRaw = (mm, pts) => {
     const cal = prepCal(pts), inv = { x: cal.y.slice(), y: cal.x.slice() };
     const ord = inv.x.map((x, i) => [x, inv.y[i]]).sort((a, b) => a[0] - b[0]);

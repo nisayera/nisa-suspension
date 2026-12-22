@@ -7,7 +7,7 @@ const LS = { cfg: 'fwt.v1.cfg', runs: 'fwt.v1.runs', setup: 'fwt.v1.lastsetup' }
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-const DEF = { hs: 200, minLen: 10, minDur: 20, wheel: { circ: 2300, magnets: 1 }, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, stroke: 65, prog: 20, sag: [25, 32], spring: 'coil', cal: null } };
+const DEF = { hs: 200, minLen: 10, minDur: 20, wheel: { circ: 2300, magnets: 1 }, front: { hub: 180, sag: [15, 20], cal: null }, rear: { hub: 160, stroke: 65, prog: 20, sag: [25, 32], spring: 'coil', cal: null } };
 let cfg = Object.assign(structuredClone(DEF), lsGet(LS.cfg, {}));
 let runs = [], cur = null, sel = [0, 1], stats = null, history = lsGet(LS.runs, []), cmpKey = 'rear', picks = [];
 
@@ -57,7 +57,7 @@ $('#cf').addEventListener('submit', e => {
   e.preventDefault();
   const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : d; };
   cfg = { hs: num('#c_hs', 200), minLen: num('#c_minlen', 10), minDur: num('#c_mindur', 20), wheel: { circ: num('#c_circ', 2300), magnets: Math.max(1, Math.round(num('#c_mag', 1))) },
-    front: { hub: num('#c_fhub', 160), sag: [num('#c_fs0', 15), num('#c_fs1', 20)], cal: calParse($('#c_fcal').value) },
+    front: { hub: num('#c_fhub', 180), sag: [num('#c_fs0', 15), num('#c_fs1', 20)], cal: calParse($('#c_fcal').value) },
     rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, stroke: num('#c_stroke', 65), prog: Math.max(0, Math.min(60, isFinite(parseFloat($('#c_prog').value)) ? parseFloat($('#c_prog').value) : 20)), cal: calParse($('#c_rcal').value), curve: calParse($('#c_rcurve').value) } };
   lsSet(LS.cfg, cfg);
   const curName = cur?.name;
@@ -555,7 +555,11 @@ function refresh() {
   for (const k of KEYS) if (cur.notes?.includes(k + ':umdrehung')) w.push(`${NAME[k]}: Um eine Rollenumdrehung verzählt, automatisch korrigiert. Beim Einschalten sollte niemand auf dem Rad sitzen`);
   for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung umgekehrt. Auf der Logger-Seite unter „Einrichten“ den gemessenen Weg eintragen`);
   if (!kompakt || !cur.gaps) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
+  const mmz = x => x.toFixed(0) + ' mm', FC = cur.ch.front, RC = cur.ch.rear;
+  if (FC?.string && FC.peak > FC.hub * 1.03) w.push(`Gabel: ${mmz(FC.peak)} gemessen, in den Einstellungen stehen aber nur ${mmz(FC.hub)} Federweg`);
+  if (RC?.string && RC.shaftMax > (cfg.rear.stroke || 65) * 1.04) w.push(`Dämpfer: ${mmz(RC.shaftMax)} Hub gemessen, in den Einstellungen stehen aber nur ${mmz(cfg.rear.stroke || 65)}`);
   if (!cur.ch.front) w.push('Kein Gabelsensor in dieser Aufnahme');
+  if (!cur.ch.rear) w.push('Kein Dämpfersensor in dieser Aufnahme');
   $('#warnline').textContent = w.join(' · ');
   drawTL(); drawOV(); overlay(null);
   renderFigs(); renderTips(); renderIdeal(); renderHist(); renderRide();
