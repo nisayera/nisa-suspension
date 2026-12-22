@@ -38,6 +38,10 @@ def lade_bin(pfad):
         sys.exit(f"{pfad}: kein gültiges Logfile (Header fehlt)")
     version, rate = struct.unpack_from("<HH", daten, 4)
     maske = daten[8]
+    if version > 3:
+        sys.exit(f"{pfad}: Dateiformat {version} ist neuer als dieses Skript")
+    if version == 3:
+        return lade_v3(daten, rate, maske)
     if version >= 2:
         # Version 2: 16 Byte je Datensatz, GPS- und Pin-Datensätze (Zeit 0xFFFFFFFF / 0xFFFFFFFE) werden hier übersprungen
         alle = np.frombuffer(daten[16:16 + (len(daten) - 16) // 16 * 16],
@@ -47,6 +51,44 @@ def lade_bin(pfad):
         roh = np.frombuffer(daten[16:16 + (len(daten) - 16) // 8 * 8],
                             dtype=np.dtype([("t", "<u4"), ("h", "<u2"), ("v", "<u2")]))
     return rate, maske, roh
+
+
+def lade_v3(daten, rate, maske):
+    """Version 3: 32 Byte Kopf, Seilzug-Kanäle als Position ab Nullpunkt, wahlweise kompakt (interner Flash)."""
+    if daten[20] == 1:
+        t, h, v, o = [], [], [], 32
+        while o + 8 <= len(daten):
+            us, n, typ = struct.unpack_from("<IHH", daten, o)
+            o += 8
+            if typ > 1:
+                break
+            if typ == 1:
+                continue
+            n = min(n, (len(daten) - o) // 4)
+            w = np.frombuffer(daten, "<u2", n * 2, o).reshape(-1, 2)
+            o += n * 4
+            t.append(us + np.arange(n) * 1e6 / rate); h.append(w[:, 0]); v.append(w[:, 1])
+        t, h, v = np.concatenate(t), np.concatenate(h), np.concatenate(v)
+    else:
+        alle = np.frombuffer(daten[32:32 + (len(daten) - 32) // 16 * 16],
+                             dtype=np.dtype([("t", "<u4"), ("h", "<u2"), ("v", "<u2"), ("ax", "<i2"), ("ay", "<i2"), ("az", "<i2"), ("rad", "<u2")]))
+        alle = alle[alle["t"] < 0xFFFFFFFE]
+        t, h, v = alle["t"].astype(float), alle["h"], alle["v"]
+    # gleichmäßiger Takt, Lücken linear überbrückt
+    raster = np.arange(int(round((t[-1] - t[0]) * rate / 1e6)) + 1) * 1e6 / rate + t[0]
+    kan = {}
+    for name, roh, bit, off in (("h", h, 1, 16), ("v", v, 2, 18)):
+        if not (maske & bit):
+            continue
+        ok = roh != RAW_INVALID
+        if daten[15] & bit and ok.sum() >= 10:
+            weg = (roh[ok].astype(float) - 16384) / COUNTS * struct.unpack_from("<H", daten, off)[0] / 100
+            if np.median(weg) < -4:
+                weg = -weg
+            kan[name] = np.interp(raster, t[ok], weg)
+    if not kan:
+        sys.exit("Kein eingerichteter Seilzug-Kanal in der Datei. Erst auf der Logger-Seite den Nullpunkt setzen, oder die Webseite benutzen.")
+    return rate, maske, {"seilzug": kan}
 
 
 def kanal_winkel(raw):
@@ -140,13 +182,15 @@ def main():
     a = ap.parse_args()
 
     rate, maske, roh = lade_bin(a.datei)
-    if len(roh) < rate:
+    seilzug = roh["seilzug"] if isinstance(roh, dict) else None
+    laenge = len(next(iter(seilzug.values()))) if seilzug else len(roh)
+    if laenge < rate:
         sys.exit("Aufnahme kürzer als 1 s – nichts auszuwerten")
-    t = roh["t"].astype(float) / 1e6
+    t = np.arange(laenge) / rate if seilzug else roh["t"].astype(float) / 1e6
 
     dt = np.diff(t)
     print(f"Datei: {a.datei}")
-    print(f"Dauer: {t[-1]:.1f} s · {len(roh)} Samples · Soll {rate} Hz · Ist {1/np.median(dt):.0f} Hz")
+    print(f"Dauer: {t[-1]:.1f} s · {laenge} Samples · Soll {rate} Hz · Ist {1/np.median(dt):.0f} Hz")
     luecken = np.sum(dt > 2.5 / rate)
     if luecken:
         print(f"Warnung: {luecken} Zeitlücken > {2.5/rate*1000:.1f} ms (SD-Karte zu langsam?)")
@@ -158,6 +202,11 @@ def main():
 
     kanaele = []
     for key, name, cal, hub in (("h", "Hinten", a.cal_hinten, a.hub), ("v", "Vorne", a.cal_vorne, a.hub_vorne)):
+        if seilzug is not None:                          # Position steht schon in mm in der Datei (hinten: Dämpferhub)
+            if key in seilzug:
+                titel = "Dämpferhub" if key == "h" else "Gabel"
+                kanaele.append((auswerten(titel, seilzug[key][sel], "mm", rate, hub, a.hs_schwelle), "mm", hub))
+            continue
         res = kanal_winkel(roh[key])
         if res is None:
             continue

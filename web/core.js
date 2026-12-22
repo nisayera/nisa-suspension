@@ -6,11 +6,17 @@ function parseBin(buf) {
   const magic = buf.byteLength >= 16 ? String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3)) : '';
   if (magic !== 'SUSP') throw new Error('Keine gültige Logdatei (Header „SUSP“ fehlt)');
   const ver = dv.getUint16(4, true), rate = dv.getUint16(6, true) || 1000, mask = dv.getUint8(8);
-  if (ver > 2) throw new Error(`Dateiformat Version ${ver} ist neuer als diese Seite. Seite neu laden.`);
-  const RS = ver >= 2 ? 16 : 8, nr = Math.floor((buf.byteLength - 16) / RS);
+  if (ver > 3) throw new Error(`Dateiformat Version ${ver} ist neuer als diese Seite. Seite neu laden.`);
+  if (ver >= 3 && buf.byteLength < 32) throw new Error('Datei ist unvollständig');
+  // Version 3: Seilzug-Kanäle enthalten die Position ab Nullpunkt (Umdrehungen mitgezählt), dazu der Weg je Umdrehung
+  const flags = ver >= 3 ? dv.getUint8(15) : 0;
+  const pos = { rear: flags & 1 ? { per: dv.getUint16(16, true) / 100 } : null, front: flags & 2 ? { per: dv.getUint16(18, true) / 100 } : null };
+  const es0 = ver >= 2 ? dv.getUint32(9, true) : 0, epoch0 = es0 ? es0 * 1000 + dv.getUint16(13, true) : null;
+  if (ver >= 3 && dv.getUint8(20) === 1) return fillGaps(parseCompact(dv, buf.byteLength, { rate, mask, ver, pos, startEpoch: epoch0 }));
+  const H = ver >= 3 ? 32 : 16, RS = ver >= 2 ? 16 : 8, nr = Math.floor((buf.byteLength - H) / RS);
   // erst zählen, wie viele echte Messwerte es gibt
   let n = 0;
-  for (let i = 0; i < nr; i++) { const us = dv.getUint32(16 + i * RS, true); if (ver < 2 || us < 0xFFFFFFFE) n++; }
+  for (let i = 0; i < nr; i++) { const us = dv.getUint32(H + i * RS, true); if (ver < 2 || us < 0xFFFFFFFE) n++; }
   if (n < rate) throw new Error('Aufnahme kürzer als 1 Sekunde');
   const t = new Float64Array(n), rear = new Uint16Array(n), front = new Uint16Array(n);
   const imu = ver >= 2 && (mask & 4) ? { ax: new Float32Array(n), ay: new Float32Array(n), az: new Float32Array(n) } : null;
@@ -18,7 +24,7 @@ function parseBin(buf) {
   const gps = [], pins = [];
   let wrap = 0, prev = 0, k = 0, wAcc = 0, wPrev = -1;
   for (let i = 0; i < nr; i++) {
-    const o = 16 + i * RS, us = dv.getUint32(o, true);
+    const o = H + i * RS, us = dv.getUint32(o, true);
     if (ver >= 2 && us === 0xFFFFFFFF) {
       const tt = k ? t[k - 1] : 0, fix = dv.getUint8(o + 15) & 1;
       if (fix) gps.push({ t: tt, lat: dv.getInt32(o + 4, true) / 1e7, lon: dv.getInt32(o + 8, true) / 1e7, v: dv.getUint16(o + 12, true) / 100, sats: dv.getUint8(o + 14) });
@@ -34,10 +40,80 @@ function parseBin(buf) {
     if (wheel) { const w = dv.getUint16(o + 14, true); if (wPrev >= 0) wAcc += (w - wPrev + 65536) % 65536; wPrev = w; wheel[k] = wAcc; }
     k++;
   }
+  return fillGaps({ rate, mask, ver, t, raw: { rear, front }, pos, imu, wheel: wheel && wheel[n - 1] > 0 ? wheel : null, gps, pins, startEpoch: epoch0 });
+}
+
+// Kompaktes Format aus dem internen Flash: Stücke mit Startzeit, darin nur die beiden Federwege
+function parseCompact(dv, len, base) {
+  const { rate } = base, segs = [], pins = [];
+  let o = 32, n = 0, wrap = 0, prev = 0;
+  while (o + 8 <= len) {
+    const us = dv.getUint32(o, true), cnt = dv.getUint16(o + 4, true), typ = dv.getUint16(o + 6, true);
+    o += 8;
+    if (typ > 1) break;                                 // beschädigtes Ende
+    if (us < prev && prev - us > 2147483648) wrap += 4294967296;
+    prev = us;
+    const t0 = (us + wrap) / 1e6;
+    if (typ === 1) { pins.push({ t: t0, n: cnt }); continue; }
+    const m = Math.min(cnt, Math.floor((len - o) / 4));
+    segs.push([t0, o, m]); n += m; o += m * 4;
+  }
+  if (n < rate) throw new Error('Aufnahme kürzer als 1 Sekunde');
+  const t = new Float64Array(n), rear = new Uint16Array(n), front = new Uint16Array(n);
+  let k = 0;
+  for (const [t0, p, m] of segs) for (let i = 0; i < m; i++) { t[k] = t0 + i / rate; rear[k] = dv.getUint16(p + i * 4, true); front[k] = dv.getUint16(p + i * 4 + 2, true); k++; }
+  return { ...base, t, raw: { rear, front }, imu: null, wheel: null, gps: [], pins };
+}
+
+// Die Auswertung rechnet mit gleichmäßigem Takt. Lücken (z. B. Flash-Löschen) als „fehlt“ einfügen, sie werden später überbrückt.
+function fillGaps(p) {
+  const { t, rate } = p, n = t.length, dt = 1 / rate;
   let gaps = 0;
-  for (let i = 1; i < n; i++) if (t[i] - t[i - 1] > 2.5 / rate) gaps++;
-  const es = ver >= 2 ? dv.getUint32(9, true) : 0, startEpoch = es ? es * 1000 + dv.getUint16(13, true) : null;
-  return { rate, mask, ver, t, raw: { rear, front }, gaps, imu, wheel: wheel && wheel[n - 1] > 0 ? wheel : null, gps, pins, startEpoch };
+  for (let i = 1; i < n; i++) if (t[i] - t[i - 1] > 2.5 * dt) gaps++;
+  p.gaps = gaps;
+  if (!gaps) return p;
+  const T0 = t[0], m = Math.floor((t[n - 1] - T0) * rate + 0.5) + 1;
+  if (m > 40e6 || m < 2) return p;
+  const nt = new Float64Array(m), rear = new Uint16Array(m).fill(INV), front = new Uint16Array(m).fill(INV);
+  const imu = p.imu ? { ax: new Float32Array(m), ay: new Float32Array(m), az: new Float32Array(m) } : null, wheel = p.wheel ? new Uint32Array(m) : null;
+  let q = 0;
+  for (let j = 0; j < m; j++) {
+    const x = T0 + j * dt; nt[j] = x;
+    while (q + 1 < n && Math.abs(t[q + 1] - x) <= Math.abs(t[q] - x)) q++;
+    if (Math.abs(t[q] - x) <= 1.1 * dt) { rear[j] = p.raw.rear[q]; front[j] = p.raw.front[q]; }
+    if (imu) { imu.ax[j] = p.imu.ax[q]; imu.ay[j] = p.imu.ay[q]; imu.az[j] = p.imu.az[q]; }
+    if (wheel) wheel[j] = p.wheel[q];
+  }
+  return { ...p, t: nt, raw: { rear, front }, imu, wheel };
+}
+
+// Seilzug-Kanal: Position in der Datei -> mm Schnurweg ab Nullpunkt, Einfedern positiv
+const POS_OFFSET = 16384;
+function posToMm(raw, per) {
+  const n = raw.length, mm = new Float64Array(n);
+  let p = -1, valid = 0;
+  for (let i = 0; i < n; i++) {
+    if (raw[i] === INV) continue;
+    valid++;
+    mm[i] = (raw[i] - POS_OFFSET) / COUNTS * per;
+    if (p < 0) for (let j = 0; j < i; j++) mm[j] = mm[i];
+    else for (let j = p + 1; j < i; j++) mm[j] = mm[p] + (mm[i] - mm[p]) * (j - p) / (i - p);
+    p = i;
+  }
+  if (valid < 10) return null;
+  for (let i = p + 1; i < n; i++) mm[i] = mm[p];
+  // Drehrichtung nie eingerichtet: Einfedern wäre negativ
+  let flipped = false;
+  if (sampledMedian(mm) < -4) { for (let i = 0; i < n; i++) mm[i] = -mm[i]; flipped = true; }
+  return { mm, bad: n - valid, flipped };
+}
+
+// Dämpferhub -> Radweg. Übersetzung fällt linear vom Anfang bis zum Ende des Hubs, prog = Abfall in Prozent.
+function shockToWheel(s, stroke, hub, prog) {
+  const p = Math.max(0, Math.min(60, prog)) / 100, L0 = hub / stroke / (1 - p / 2);
+  if (s <= 0) return s * L0;
+  if (s >= stroke) return hub + (s - stroke) * L0 * (1 - p);
+  return L0 * (s - p * s * s / (2 * stroke));
 }
 
 // Rohwerte -> Winkel in Grad, über 0/360 hinweg entwickelt, Lücken interpoliert
@@ -63,6 +139,13 @@ function toAngle(raw) {
   const k = 360 * Math.floor(med / 360);
   if (k) for (let i = 0; i < n; i++) a[i] -= k;
   return { deg: a, bad: n - valid };
+}
+
+// Umkehrung von shockToWheel (Halbierungssuche)
+function wheelToShock(w, stroke, hub, prog) {
+  let a = -stroke, b = stroke * 1.3;
+  for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (shockToWheel(m, stroke, hub, prog) < w) a = m; else b = m; }
+  return (a + b) / 2;
 }
 
 function sampledMedian(a, i0 = 0, i1 = a.length) {
@@ -95,8 +178,21 @@ function interpLin(x, xs, ys) {
 function angleToMm(deg, cal, hub) {
   const n = deg.length, mm = new Float64Array(n);
   if (cal) {
-    const mid = (cal.x[0] + cal.x[cal.x.length - 1]) / 2;
-    const shift = 360 * Math.round((sampledMedian(deg) - mid) / 360);
+    // Der Sensor kennt nur 0 bis 360 Grad. Die ganze Umdrehung so wählen, dass die Messung am besten in den kalibrierten
+    // Bereich passt. Reicht der über mehr als eine Umdrehung, gibt der Ruhewert (nahe ausgefedert) den Ausschlag.
+    const x0 = cal.x[0], x1 = cal.x[cal.x.length - 1], step = Math.max(1, Math.floor(n / 5000));
+    const top = Math.abs(cal.y[0]) <= Math.abs(cal.y[cal.y.length - 1]) ? x0 : x1, inward = top === x0 ? 1 : -1;
+    const smp = []; for (let i = 0; i < n; i += step) smp.push(deg[i]);
+    smp.sort((a, b) => a - b);
+    const lo = smp[Math.floor(smp.length * 0.002)], hi = smp[Math.floor(smp.length * 0.998)], med = smp[smp.length >> 1];
+    const k0 = Math.round((med - (x0 + x1) / 2) / 360);
+    let shift = 0, best = Infinity;
+    for (let k = k0 - 4; k <= k0 + 4; k++) {
+      const s = 360 * k, out = Math.max(0, x0 - (lo - s)) + Math.max(0, (hi - s) - x1);
+      const rest = inward > 0 ? lo - s - x0 : x1 - (hi - s);   // wie weit der oberste Messwert vom ausgefederten Ende weg ist
+      const cost = Math.max(0, out - 15) * 10 + Math.abs(rest);
+      if (cost < best) { best = cost; shift = s; }
+    }
     for (let i = 0; i < n; i++) mm[i] = interpLin(deg[i] - shift, cal.x, cal.y);
     return { mm, calibrated: true };
   }
@@ -186,9 +282,23 @@ function standSag(mm, rate, hub) {
 function processRun(parsed, cfg, name, extra = {}) {
   const run = { name, rate: parsed.rate, t: parsed.t, gaps: parsed.gaps, ch: {}, notes: [], demo: !!extra.demo };
   for (const key of ['rear', 'front']) {
+    const hub = cfg[key].hub, pos = parsed.pos?.[key];
+    if (pos) {
+      const q = posToMm(parsed.raw[key], pos.per);
+      if (!q) continue;
+      const mm = q.mm;
+      let shaftMax = null;
+      if (key === 'rear') {
+        const S = cfg.rear.stroke ?? 65, pr = cfg.rear.prog ?? 20;
+        shaftMax = -1e9;
+        for (let i = 0; i < mm.length; i++) { if (mm[i] > shaftMax) shaftMax = mm[i]; mm[i] = shockToWheel(mm[i], S, hub, pr); }
+      }
+      if (q.flipped) run.notes.push(key);
+      run.ch[key] = { mm, v: velocity(mm, parsed.rate), hub, calibrated: true, bad: q.bad, sag: standSag(mm, parsed.rate, hub), shaftMax, string: true };
+      continue;
+    }
     const a = toAngle(parsed.raw[key]);
     if (!a) continue;
-    const hub = cfg[key].hub;
     const cal = prepCal(extra.cal ? extra.cal[key] : cfg[key].cal);
     const { mm, calibrated } = angleToMm(a.deg, cal, hub);
     const v = velocity(mm, parsed.rate);
@@ -309,6 +419,7 @@ function analyze(run, sel, cfg) {
     out[key] = channelStats(ch, run.t, i0, Math.min(i1, run.t.length), ch.hub, cfg.hs, run.rate);
     out[key].sag = ch.sag;
     out[key].calibrated = ch.calibrated;
+    if (ch.shaftMax != null) { let q = -1e9; const S = cfg.rear.stroke ?? 65; for (let i = i0; i < Math.min(i1, run.t.length); i++) if (ch.mm[i] > q) q = ch.mm[i]; out[key].shaftMax = wheelToShock(q, S, ch.hub, cfg.rear.prog ?? 20); }
   }
   return out;
 }

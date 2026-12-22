@@ -376,14 +376,16 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
           <label>Federweg (mm)<input id="c_fhub" type="number" inputmode="decimal"></label>
           <label>Sag-Ziel von (%)<input id="c_fs0" type="number"></label>
           <label>Sag-Ziel bis (%)<input id="c_fs1" type="number"></label>
-          <label class="full">Kalibrierung: eine Zeile je Punkt „Winkel, Radweg in mm“<textarea id="c_fcal" placeholder="60, 0&#10;100, 80&#10;140, 160"></textarea></label>
+          <label class="full">Nur für Winkelsensor am Lager: Kalibrierung, eine Zeile je Punkt „Winkel, Radweg in mm“<textarea id="c_fcal" placeholder="60, 0&#10;100, 80&#10;140, 160"></textarea></label>
         </div></fieldset>
         <fieldset><div class="lg hi">Dämpfer / Hinterbau</div><div class="g">
           <label>Federweg Rad (mm)<input id="c_rhub" type="number" inputmode="decimal"></label>
+          <label>Dämpferhub (mm)<input id="c_stroke" type="number" inputmode="decimal" step="0.5"></label>
+          <label>Progression (%)<input id="c_prog" type="number" inputmode="decimal" min="0" max="60"></label>
           <label>Sag-Ziel von (%)<input id="c_rs0" type="number"></label>
           <label>Sag-Ziel bis (%)<input id="c_rs1" type="number"></label>
           <label>Feder<select id="c_spring"><option value="coil">Stahlfeder</option><option value="air">Luft</option></select></label>
-          <label class="full">Kalibrierung: eine Zeile je Punkt „Winkel, Radweg in mm“<textarea id="c_rcal" placeholder="212.0, 0&#10;206.6, 30&#10;201.3, 60"></textarea></label>
+          <label class="full">Nur für Winkelsensor am Lager: Kalibrierung, eine Zeile je Punkt „Winkel, Radweg in mm“<textarea id="c_rcal" placeholder="212.0, 0&#10;206.6, 30&#10;201.3, 60"></textarea></label>
         </div></fieldset>
       </div>
       <div class="hc" style="margin-top:16px"><h3>Kalibrierkurven</h3><div class="mut small" id="calnote">Radweg über dem Drehwinkel. Eine gerade Linie heißt: gleichmäßige Übersetzung. Knicke zeigen die Progression.</div><canvas id="calc" style="height:220px" aria-label="Kalibrierkurven"></canvas></div>
@@ -395,7 +397,8 @@ fieldset .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr)
         <label>Magnete am Rad<input id="c_mag" type="number" step="1" min="1"></label>
         <div style="display:flex;align-items:end;gap:12px;flex-wrap:wrap"><button type="submit">Übernehmen und neu berechnen</button><span id="cfok" class="mut"></span></div>
       </div>
-      <p class="mut small">Winkel von der Live-Seite des Loggers (http://192.168.4.1) ablesen. Zum Kalibrieren die Feder ausbauen (bei Luft: Luft ablassen), dann den Hinterbau in Schritten einfedern und je Schritt Winkel und Radweg an der Achse notieren. Ohne Kalibrierung rechnet die Seite linear über den gemessenen Bereich, das ist nur eine grobe Schätzung. Läuft der Winkel über 0°/360°, wird das automatisch herausgerechnet.</p>
+      <p class="mut small"><b>Seilzug-Box:</b> Hier ist keine Kalibrierung nötig. Nullpunkt und Weg stellst du einmal auf der Seite des Loggers ein (http://192.168.4.1, „Einrichten“), sie stehen dann in jeder Aufnahme. Trag hier nur Federwege und Dämpferhub ein. Der Hub steht auf dem Dämpfer, zum Beispiel 230 x 65 = 65 mm Hub. Die Progression sagt, um wie viel Prozent die Übersetzung über den Hub abnimmt. Ohne genaue Angabe sind 20 % ein üblicher Schätzwert, der Radweg in der Mitte des Hubs ist dann um einige Prozent unsicher. Anfang und Ende stimmen trotzdem.</p>
+      <p class="mut small"><b>Winkelsensor am Lager:</b> Winkel von der Live-Seite ablesen, dabei den Hinterbau ohne Feder in Schritten einfedern und je Schritt Winkel und Radweg notieren. Ohne Kalibrierung rechnet die Seite linear über den gemessenen Bereich, das ist nur eine grobe Schätzung.</p>
     </form>
   </div>
 </section>

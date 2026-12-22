@@ -7,7 +7,7 @@ const LS = { cfg: 'fwt.v1.cfg', runs: 'fwt.v1.runs', setup: 'fwt.v1.lastsetup' }
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-const DEF = { hs: 200, minLen: 10, minDur: 20, wheel: { circ: 2300, magnets: 1 }, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, sag: [25, 32], spring: 'coil', cal: null } };
+const DEF = { hs: 200, minLen: 10, minDur: 20, wheel: { circ: 2300, magnets: 1 }, front: { hub: 160, sag: [15, 20], cal: null }, rear: { hub: 160, stroke: 65, prog: 20, sag: [25, 32], spring: 'coil', cal: null } };
 let cfg = Object.assign(structuredClone(DEF), lsGet(LS.cfg, {}));
 let runs = [], cur = null, sel = [0, 1], stats = null, history = lsGet(LS.runs, []), cmpKey = 'rear', picks = [];
 
@@ -37,7 +37,7 @@ const alpha = (c, a) => c.replace(/^rgb\(([^)]+)\)$/, `rgba($1,${a})`);
 const calText = pts => (pts || []).map(p => p.join(', ')).join('\n');
 const calParse = s => { const pts = s.split(/\n/).map(l => l.replace(/;/g, ',').split(/[,\t ]+/).filter(Boolean).map(x => parseFloat(x.replace(',', '.')))).filter(p => p.length >= 2 && isFinite(p[0]) && isFinite(p[1])).map(p => [p[0], p[1]]); return pts.length >= 2 ? pts : null; };
 function fillCfg() {
-  $('#c_fhub').value = cfg.front.hub; $('#c_rhub').value = cfg.rear.hub;
+  $('#c_fhub').value = cfg.front.hub; $('#c_rhub').value = cfg.rear.hub; $('#c_stroke').value = cfg.rear.stroke ?? 65; $('#c_prog').value = cfg.rear.prog ?? 20;
   $('#c_fs0').value = cfg.front.sag[0]; $('#c_fs1').value = cfg.front.sag[1];
   $('#c_rs0').value = cfg.rear.sag[0]; $('#c_rs1').value = cfg.rear.sag[1];
   $('#c_spring').value = cfg.rear.spring; $('#c_hs').value = cfg.hs; $('#c_minlen').value = cfg.minLen ?? 10; $('#c_mindur').value = cfg.minDur ?? 20; $('#c_circ').value = cfg.wheel?.circ ?? 2300; $('#c_mag').value = cfg.wheel?.magnets ?? 1;
@@ -49,7 +49,7 @@ $('#cf').addEventListener('submit', e => {
   const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : d; };
   cfg = { hs: num('#c_hs', 200), minLen: num('#c_minlen', 10), minDur: num('#c_mindur', 20), wheel: { circ: num('#c_circ', 2300), magnets: Math.max(1, Math.round(num('#c_mag', 1))) },
     front: { hub: num('#c_fhub', 160), sag: [num('#c_fs0', 15), num('#c_fs1', 20)], cal: calParse($('#c_fcal').value) },
-    rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, cal: calParse($('#c_rcal').value) } };
+    rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, stroke: num('#c_stroke', 65), prog: Math.max(0, Math.min(60, isFinite(parseFloat($('#c_prog').value)) ? parseFloat($('#c_prog').value) : 20)), cal: calParse($('#c_rcal').value) } };
   lsSet(LS.cfg, cfg);
   const curName = cur?.name;
   runs = runs.map(rebuild);
@@ -204,7 +204,7 @@ $('#trim').addEventListener('click', () => {
 function renderFigs() {
   $('#figs').innerHTML = KEYS.filter(k => stats[k]).map(k => {
     const s = stats[k], c = k === 'front' ? 'var(--bl)' : 'var(--or)', tgt = cfg[k].sag;
-    const n = [[P(s.maxP), 'max. Federweg'], [P(s.avgP), 'Ø Federweg'], [P(s.p95P), '95 %-Wert'], [s.bottoms, 'Durchschläge'], [P(s.sag), `Stand-Sag (Ziel ${tgt[0]}–${tgt[1]} %)`], [s.jumps + (s.landAvg ? ` <small style="font-size:16px">· ${P(s.landAvg)}</small>` : ''), 'Sprünge · Ø Landung']];
+    const n = [[P(s.maxP), 'max. Federweg'], [P(s.avgP), 'Ø Federweg'], [P(s.p95P), '95 %-Wert'], ...(k === 'rear' && s.shaftMax != null ? [[s.shaftMax.toFixed(1).replace('.', ','), 'mm Dämpferhub max.']] : []), [s.bottoms, 'Durchschläge'], [P(s.sag), `Stand-Sag (Ziel ${tgt[0]}–${tgt[1]} %)`], [s.jumps + (s.landAvg ? ` <small style="font-size:16px">· ${P(s.landAvg)}</small>` : ''), 'Sprünge · Ø Landung']];
     return `<div class="fig"><h3 style="color:${c}">${NAME[k]}${s.calibrated ? '' : ' <span class="mut small">· unkalibriert</span>'}</h3>
       <div class="nums">${n.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
       <div class="bar" title="Ø und max. Federweg"><i style="width:${Math.min(100, s.maxP * 100)}%;background:${c};opacity:.35"></i><i style="width:${Math.min(100, s.avgP * 100)}%;background:${c}"></i><em style="left:calc(${tgt[0]}% - 1px)"></em><em style="left:calc(${tgt[1]}% - 1px)"></em></div>
@@ -334,7 +334,7 @@ function drawCalCurves() {
     const mono = u.every((a, i) => i === 0 || Math.sign(a - u[i - 1]) === Math.sign(u[1] - u[0]) && a !== u[i - 1]);
     curves.push({ k, pts: pts.map((q, i) => [rel[i], q[1]]), mono });
   }
-  if (!curves.length) { g.fillStyle = C.mut; g.font = '14px Barlow, sans-serif'; g.fillText('Noch keine Kalibrierung eingetragen. Trag oben Punkte ein, dann erscheint hier die Kurve.', 12, 28); return; }
+  if (!curves.length) { g.fillStyle = C.mut; g.font = '14px Barlow, sans-serif'; g.textAlign = 'left'; g.fillText('Keine Kalibrierung eingetragen. Für die Seilzug-Box brauchst du keine.', 12, 28); return; }
   const mxA = Math.max(...curves.flatMap(c => c.pts.map(q => q[0])), 1), mxM = Math.max(...curves.flatMap(c => c.pts.map(q => q[1])), 1);
   const X = a => pl + a / mxA * pw, Y = m => pt + ph - m / mxM * ph;
   g.font = '12px Barlow, sans-serif'; g.fillStyle = C.mut; g.strokeStyle = C.line; g.lineWidth = 1;
@@ -541,8 +541,10 @@ function refresh() {
   $('#title').textContent = cur.name;
   $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${cur.parsed?.startEpoch ? new Date(cur.parsed.startEpoch).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
   const w = [];
-  if (cur.gaps) w.push(`${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
-  for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
+  const kompakt = cur.parsed?.rate === 500;
+  if (cur.gaps) w.push(kompakt ? `${cur.gaps} kurze Lücken überbrückt, das ist beim internen Speicher normal` : `${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
+  for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung umgekehrt. Auf der Logger-Seite unter „Einrichten“ Schritt 2 nachholen`);
+  if (!kompakt) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
   if (!cur.ch.front) w.push('Kein Gabelsensor in dieser Aufnahme');
   $('#warnline').textContent = w.join(' · ');
   drawTL(); drawOV(); overlay(null);
@@ -659,7 +661,7 @@ const cEntry = e => {
 };
 const cCal = c => { const p = Array.isArray(c) ? c.slice(0, 60).map(q => [fin(q?.[0], NaN), fin(q?.[1], NaN)]).filter(q => isFinite(q[0]) && isFinite(q[1])) : []; return p.length >= 2 ? p : null; };
 const cSide = (o, d, extra) => ({ hub: Math.max(1, fin(o?.hub, d.hub)), sag: [fin(o?.sag?.[0], d.sag[0]), fin(o?.sag?.[1], d.sag[1])], cal: cCal(o?.cal), ...extra });
-const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), minLen: Math.max(1, fin(c?.minLen, 10)), wheel: { circ: Math.max(100, fin(c?.wheel?.circ, 2300)), magnets: Math.max(1, Math.round(fin(c?.wheel?.magnets, 1))) }, minDur: Math.max(0, fin(c?.minDur, 20)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil' }) });
+const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), minLen: Math.max(1, fin(c?.minLen, 10)), wheel: { circ: Math.max(100, fin(c?.wheel?.circ, 2300)), magnets: Math.max(1, Math.round(fin(c?.wheel?.magnets, 1))) }, minDur: Math.max(0, fin(c?.minDur, 20)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil', stroke: Math.max(10, fin(c?.rear?.stroke, 65)), prog: Math.max(0, Math.min(60, fin(c?.rear?.prog, 20))) }) });
 
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';

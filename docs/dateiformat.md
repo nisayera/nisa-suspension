@@ -1,13 +1,29 @@
 # Dateiformat der Aufnahmen
 
-Der Logger legt auf der SD-Karte Dateien `RUN_0001.BIN`, `RUN_0002.BIN` usw. an (Little Endian). Die Webseite und `tools/auswertung.py` lesen Version 1 und 2.
+Der Logger legt auf der SD-Karte Dateien `RUN_0001.BIN`, `RUN_0002.BIN` usw. an (Little Endian). Die Webseite und `tools/auswertung.py` lesen Version 1 bis 3. Aktuell ist Version 3.
 
-## Kopf (16 Byte)
+## Version 3 (Seilzug-Box)
+
+Der Kopf ist 32 Byte lang. Byte 0 bis 14 wie unten beschrieben, dazu:
+
+| Offset | Typ | Inhalt |
+|---|---|---|
+| 15 | uint8 | Bit 0: Kanal hinten enthält Position statt Winkel, Bit 1: Kanal vorne ebenso |
+| 16 | uint16 | Weg je Umdrehung hinten in 1/100 mm (üblich 7620) |
+| 18 | uint16 | Weg je Umdrehung vorne in 1/100 mm |
+| 20 | uint8 | 0 = Datensätze wie Version 2 (16 Byte), 1 = kompakt |
+| 21 | 11 Byte | reserviert |
+
+**Position:** `Weg in mm = (Wert - 16384) / 4096 * Weg je Umdrehung`, 0 = ausgefedert, Einfedern positiv. Die Umdrehungen sind mitgezählt. `0xFFFF` = fehlt. Hinten ist das der Dämpferhub, nicht der Radweg.
+
+**Kompakt** (interner Flash, 500 Hz): Stücke aus `uint32 Zeit in µs | uint16 Anzahl | uint16 Typ`. Typ 0: danach Anzahl × (`uint16` hinten, `uint16` vorne) im festen Takt. Typ 1: Pin, Anzahl ist die Nummer, keine weiteren Daten. Nach einer Zeitlücke beginnt ein neues Stück.
+
+## Kopf (Version 1 und 2: 16 Byte)
 
 | Offset | Typ | Inhalt |
 |---|---|---|
 | 0 | 4 Byte | `SUSP` |
-| 4 | uint16 | Version (aktuell 2) |
+| 4 | uint16 | Version |
 | 6 | uint16 | Abtastrate in Hz (1000) |
 | 8 | uint8 | Kanalmaske: Bit 0 hinten, Bit 1 vorne, Bit 2 Beschleunigung, Bit 3 GPS, Bit 4 Radsensor-Eingang |
 | 9 | uint32 | Startzeit in Unix-Sekunden (0 = unbekannt). Wird gesetzt, wenn die Aufnahme über die Logger-Seite am Handy gestartet wurde |

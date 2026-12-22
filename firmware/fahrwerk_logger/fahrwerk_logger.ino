@@ -1,18 +1,23 @@
 /*
   nisa-suspension – Fahrwerks-Logger für ESP32
   --------------------------------------------
-  Pflicht:
-  - Hinterbau : AS5600 an Wire  (I2C0)  SDA=21, SCL=22
+  Pflicht (mindestens einer der beiden Sensoren):
+  - Dämpfer   : Seilzug-Box mit AS5600 an Wire  (I2C0)  SDA=21, SCL=22
   - microSD   : SPI  CS=5, SCK=18, MISO=19, MOSI=23
   - Taster    : GPIO 4 gegen GND (interner Pull-up)
   - LED       : GPIO 2 (Onboard-LED bei den meisten DevKits)
 
-  Ohne SD-Karte nimmt der Logger zum Testen in den internen Flash auf (gut 2 Minuten, siehe partitions.csv).
-  Dateien dann über die Webseite herunterladen. Flash-Schreibvorgänge können den Messtakt kurz stocken lassen,
-  für echte Messfahrten also die SD-Karte nehmen.
+  Ohne SD-Karte nimmt der Logger kompakt in den internen Flash auf (500 Hz, nur Federwege, rund 19 Minuten).
+  Dateien dann über die Webseite herunterladen. Beim Löschen eines Flash-Sektors steht der ESP32 kurz still,
+  das ergibt etwa alle 2 s eine Lücke von einigen 10 ms. Die Zeitstempel stimmen, die Auswertung überbrückt die Lücken.
+
+  Seilzug: Die Schnur dreht die Rolle mehrmals (Gabel gut 2,3 Umdrehungen). Die Firmware zählt die Umdrehungen mit.
+  Einmal pro Montage auf der Handy-Seite einrichten: ausgefedert "Nullpunkt setzen", dann eingefedert den Weg eintragen.
+  Der Nullpunkt bleibt gespeichert. Beim Einschalten muss das Rad unbelastet stehen (weniger als etwa 55 mm eingefedert),
+  sonst kann die Umdrehung nicht eindeutig erkannt werden.
 
   Optional, wird beim Start automatisch erkannt:
-  - Gabel     : AS5600 an Wire1 (I2C1)  SDA=25, SCL=26
+  - Gabel     : Seilzug-Box mit AS5600 an Wire1 (I2C1)  SDA=25, SCL=26
   - Beschleunigung: MPU-6050 (oder MPU-6500/9250) am selben Bus wie hinten (Wire, Adresse 0x68)
   - GPS       : NEO-6M / NEO-M8N an UART2, GPS-TX -> GPIO 16, GPS-RX -> GPIO 17 (9600 Baud)
   - Raddrehzahl: Hall-Sensor (z. B. A3144) an GPIO 27 gegen GND, Magnet an Speiche oder Bremsscheibe
@@ -31,16 +36,7 @@
     an              = Aufnahme läuft (kurz aus = Pin gesetzt)
     schnell blinken = Fehler (kein Magnet am Hinterbau-Sensor, keine SD-Karte)
 
-  Dateiformat /RUN_xxxx.BIN, Version 2 (little endian):
-    Kopf 16 Byte: "SUSP" | uint16 version=2 | uint16 rate_hz | uint8 kanalmaske | uint32 start_unix_s | uint16 start_ms | 1 Byte reserviert
-      Startzeit = 0, wenn die Aufnahme am Taster gestartet wurde (der ESP32 kennt keine Uhrzeit).
-      Kanalmaske: Bit0 hinten, Bit1 vorne, Bit2 Beschleunigung, Bit3 GPS, Bit4 Radsensor-Eingang
-    Danach Datensätze zu je 16 Byte:
-      Messwert: uint32 t_us | uint16 hinten_raw | uint16 vorne_raw | int16 ax | int16 ay | int16 az | uint16 radimpulse
-                raw = 0..4095 (12 Bit über 360°), 0xFFFF = fehlt. a in 1/2048 g (±16 g). radimpulse zählt hoch und läuft über.
-      GPS     : uint32 0xFFFFFFFF | int32 lat (1e-7 Grad) | int32 lon (1e-7 Grad) | uint16 speed (cm/s) | uint8 satelliten | uint8 flags (Bit0 Fix)
-      Pin     : uint32 0xFFFFFFFE | uint16 nummer | 10 Byte 0
-    Sonder-Datensätze gehören zeitlich zum Messwert davor.
+  Dateiformat /RUN_xxxx.BIN, Version 3: siehe docs/dateiformat.md
 
   Board: "ESP32 Dev Module" (Arduino-ESP32 Core 2.x oder 3.x), keine zusätzlichen Bibliotheken.
 */
@@ -52,6 +48,7 @@
 #include <LittleFS.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <Preferences.h>
 
 // ---------- Einstellungen ----------
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
@@ -65,6 +62,7 @@ static const int PIN_BTN   = 4;
 static const int PIN_LED   = 2;
 static const int PIN_GPS_RX = 16, PIN_GPS_TX = 17;      // aus Sicht des ESP32
 static const int PIN_WHEEL = 27;
+static const uint32_t I2C_HZ = 200000;                   // 200 kHz: verträgt längere Kabel als 400 kHz
 static const uint32_t WHEEL_DEBOUNCE_US = 2000;         // kürzester Abstand zweier Radimpulse
 
 // AS5600
@@ -116,12 +114,41 @@ static volatile uint32_t pinFlashUntil  = 0;
 static volatile uint16_t liveRear = 0xFFFF, liveFront = 0xFFFF;
 static volatile int16_t  liveAx = 0, liveAy = 0, liveAz = 0;
 static volatile int      rearStatus = -1, frontStatus = -1;
+static volatile int      rearAgc = -1, frontAgc = -1;
+static volatile uint32_t lateTicks = 0;                  // Messtakt verpasst (Flash-Löschen o. Ä.)
 
 static bool hasRear = false, hasFront = false, hasSD = false, hasIMU = false;
+// ---------- Seilzug-Kanäle ----------
+static const int32_t  POS_OFFSET = 16384;               // Nullpunkt in der Datei
+static const float    MM_PER_TURN_DEFAULT = 76.2f;      // Rille 24 mm + Schnur 0,25 mm
+struct Channel {
+  TwoWire* bus;
+  const char* key;                                      // Präfix im Einstellungsspeicher
+  // Einstellungen
+  bool     zeroed = false;
+  uint16_t zeroRaw = 0;
+  int8_t   dir = -1;                                    // Drehrichtung beim Einfedern (Bauart der Box: Winkel fällt)
+  float    mmPerTurn = MM_PER_TURN_DEFAULT;
+  // Laufzeit (nur Sampler)
+  bool     tracking = false;
+  uint16_t lastRaw = 0;
+  bool     pointerSet = false;
+  uint8_t  sincePointer = 0;
+  uint16_t fails = 0;
+  volatile int32_t counts = 0;                          // Umdrehungen mitgezählt, 4096 je Umdrehung, relativ zum Nullpunkt
+  volatile uint32_t errors = 0;
+};
+static Channel chRear, chFront;
+static Preferences prefs;
+static volatile uint8_t zeroRequest = 0;                // Bit0 hinten, Bit1 vorne: Sampler übernimmt den Nullpunkt
+static volatile uint8_t retrack = 0;
+static volatile uint8_t flipRequest = 0;
+
 // Speicher für Aufnahmen: SD-Karte, sonst zum Testen der interne Flash (LittleFS, Partition "spiffs")
 static fs::FS* store = nullptr;
 static bool storeIsFlash = false;
 static volatile bool storageFull = false;
+static volatile uint32_t writeErrors = 0;
 static uint64_t storeFree() {
   if (!store) return 0;
   return storeIsFlash ? (uint64_t)(LittleFS.totalBytes() - LittleFS.usedBytes()) : (SD.totalBytes() - SD.usedBytes());
@@ -267,14 +294,75 @@ static int i2cRead8(TwoWire& w, uint8_t addr, uint8_t reg) {
   return w.read();
 }
 
-static uint16_t as5600RawAngle(TwoWire& w) {
-  w.beginTransmission(AS5600_ADDR);
-  w.write(REG_RAW_ANGLE_H);
-  if (w.endTransmission(false) != 0) return 0xFFFF;
-  if (w.requestFrom((int)AS5600_ADDR, 2) != 2) return 0xFFFF;
+// Rohwinkel lesen. Der AS5600 bleibt nach dem Lesen auf dem Register RAW ANGLE stehen, die Adresse
+// muss deshalb nicht jedes Mal neu gesendet werden (spart die Hälfte der Buszeit). Zur Sicherheit alle 50 Werte neu.
+static uint16_t as5600RawAngle(Channel& c) {
+  TwoWire& w = *c.bus;
+  if (!c.pointerSet || c.sincePointer >= 50) {
+    w.beginTransmission(AS5600_ADDR);
+    w.write(REG_RAW_ANGLE_H);
+    if (w.endTransmission(false) != 0) { c.pointerSet = false; c.errors = c.errors + 1; return 0xFFFF; }
+    c.pointerSet = true;
+    c.sincePointer = 0;
+  }
+  if (w.requestFrom((int)AS5600_ADDR, 2) != 2) { c.pointerSet = false; c.errors = c.errors + 1; return 0xFFFF; }
+  c.sincePointer++;
   uint16_t hi = w.read();
   uint16_t lo = w.read();
-  return ((hi << 8) | lo) & 0x0FFF;
+  if (hi & 0xF0) { c.pointerSet = false; c.errors = c.errors + 1; return 0xFFFF; }   // obere 4 Bit sind immer 0
+  return (hi << 8) | lo;
+}
+
+// kürzester Weg zwischen zwei 12-Bit-Winkeln, -2048..2047
+static int32_t wrapDiff(int32_t d) { d &= 0x0FFF; return d >= 2048 ? d - 4096 : d; }
+
+// Umdrehungen mitzählen. Beim ersten gültigen Wert wird die Umdrehung so gewählt, dass die Position
+// zwischen -1/4 und +3/4 Umdrehung ab Nullpunkt liegt (Rad steht unbelastet).
+static void trackPosition(Channel& c, uint16_t raw) {
+  if (raw == 0xFFFF) return;
+  if (!c.tracking) {
+    int32_t d = c.zeroed ? (int32_t)c.dir * ((int32_t)raw - (int32_t)c.zeroRaw) : 0;
+    d &= 0x0FFF;                                        // 0..4095
+    if (d >= 3072) d -= 4096;                           // -1024..3071
+    c.counts = d;
+    c.tracking = true;
+  } else {
+    c.counts = c.counts + (int32_t)c.dir * wrapDiff((int32_t)raw - (int32_t)c.lastRaw);
+  }
+  c.lastRaw = raw;
+}
+static float channelMm(const Channel& c) { return c.counts / 4096.0f * c.mmPerTurn; }
+// Wert für die Datei: mit Nullpunkt Position + Versatz, sonst der reine Winkel
+static uint16_t fileValue(const Channel& c, uint16_t raw) {
+  if (raw == 0xFFFF) return 0xFFFF;
+  if (!c.zeroed) return raw;
+  return (uint16_t)constrain(c.counts + POS_OFFSET, (int32_t)0, (int32_t)65534);
+}
+
+static bool as5600Setup(Channel& c) {
+  c.pointerSet = false;
+  c.fails = 0;
+  if (!i2cPresent(*c.bus, AS5600_ADDR)) return false;
+  i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_H, CONF_H_VALUE);
+  i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_L, CONF_L_VALUE);
+  return true;
+}
+
+static void loadChannel(Channel& c, TwoWire& w, const char* key) {
+  c.bus = &w; c.key = key;
+  String k(key);
+  c.zeroed    = prefs.getBool((k + "z").c_str(), false);
+  c.zeroRaw   = prefs.getUShort((k + "raw").c_str(), 0) & 0x0FFF;
+  c.dir       = prefs.getChar((k + "dir").c_str(), -1) >= 0 ? 1 : -1;
+  c.mmPerTurn = prefs.getFloat((k + "mm").c_str(), MM_PER_TURN_DEFAULT);
+  if (!(c.mmPerTurn > 5 && c.mmPerTurn < 600)) c.mmPerTurn = MM_PER_TURN_DEFAULT;
+}
+static void saveChannel(const Channel& c) {
+  String k(c.key);
+  prefs.putBool((k + "z").c_str(), c.zeroed);
+  prefs.putUShort((k + "raw").c_str(), c.zeroRaw);
+  prefs.putChar((k + "dir").c_str(), c.dir);
+  prefs.putFloat((k + "mm").c_str(), c.mmPerTurn);
 }
 
 // Status: Bit5 MD = Magnet erkannt, Bit4 ML = zu schwach, Bit3 MH = zu stark
@@ -338,15 +426,40 @@ static void samplerLoop(void*) {
   for (;;) {
     vTaskDelayUntil(&lastWake, period);
     tick++;
+    // Nach einem Stillstand (Flash-Löschen) nicht aufholen: lieber eine Lücke mit richtigen Zeitstempeln
+    TickType_t nowT = xTaskGetTickCount();
+    if (nowT - lastWake > 2 * period) { lastWake = nowT; lateTicks = lateTicks + 1; }
 
     // Alle I2C-Zugriffe passieren nur in diesem Task, so gibt es keine Bus-Konflikte.
     if (!recording && (tick % 250) == 0) {
       rearStatus  = hasRear  ? i2cRead8(Wire,  AS5600_ADDR, REG_STATUS) : -1;
       frontStatus = hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_STATUS) : -1;
+      rearAgc     = hasRear  ? i2cRead8(Wire,  AS5600_ADDR, REG_AGC) : -1;
+      frontAgc    = hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_AGC) : -1;
+      chRear.pointerSet = chFront.pointerSet = false;   // andere Register gelesen
+    }
+    // Sensor erst später angesteckt oder Wackelkontakt: im Leerlauf jede Sekunde neu suchen
+    if (!recording && (tick % 1000) == 500) {
+      if (!hasRear  || chRear.fails  > 200) { hasRear  = as5600Setup(chRear);  if (hasRear)  chRear.tracking  = false; }
+      if (!hasFront || chFront.fails > 200) { hasFront = as5600Setup(chFront); if (hasFront) chFront.tracking = false; }
     }
 
-    uint16_t r = hasRear  ? as5600RawAngle(Wire)  : 0xFFFF;
-    uint16_t f = hasFront ? as5600RawAngle(Wire1) : 0xFFFF;
+    uint16_t r = hasRear  ? as5600RawAngle(chRear)  : 0xFFFF;
+    uint16_t f = hasFront ? as5600RawAngle(chFront) : 0xFFFF;
+    if (hasRear)  { if (r == 0xFFFF) { if (chRear.fails  < 60000) chRear.fails++;  } else chRear.fails  = 0; }
+    if (hasFront) { if (f == 0xFFFF) { if (chFront.fails < 60000) chFront.fails++; } else chFront.fails = 0; }
+    if (retrack) { if (retrack & 1) chRear.tracking = false; if (retrack & 2) chFront.tracking = false; retrack = 0; }
+    trackPosition(chRear, r);
+    trackPosition(chFront, f);
+    if (flipRequest) {
+      if (flipRequest & 1) { chRear.dir  = -chRear.dir;  chRear.counts  = -chRear.counts;  }
+      if (flipRequest & 2) { chFront.dir = -chFront.dir; chFront.counts = -chFront.counts; }
+      flipRequest = 0;
+    }
+    if (zeroRequest) {
+      if ((zeroRequest & 1) && r != 0xFFFF) { chRear.zeroRaw  = r; chRear.counts  = 0; chRear.zeroed  = true; zeroRequest = zeroRequest & ~1; }
+      if ((zeroRequest & 2) && f != 0xFFFF) { chFront.zeroRaw = f; chFront.counts = 0; chFront.zeroed = true; zeroRequest = zeroRequest & ~2; }
+    }
     // Beschleunigung mit 500 Hz lesen, damit der Bus im 1-ms-Takt nicht zu voll wird
     if (hasIMU && (tick & 1) == 0) mpuRead(ax, ay, az);
     liveRear = r; liveFront = f; liveAx = ax; liveAy = ay; liveAz = az;
@@ -364,7 +477,7 @@ static void samplerLoop(void*) {
       Rec s;
       s.t_us = (uint32_t)esp_timer_get_time() - t0;
       if (s.t_us >= TAG_PIN) s.t_us = TAG_PIN - 1;   // nie mit einer Kennung verwechseln
-      s.rear = r; s.front = f;
+      s.rear = fileValue(chRear, r); s.front = fileValue(chFront, f);
       s.ax = ax; s.ay = ay; s.az = az;
       s.wheel = (uint16_t)wheelPulses;
       pushRec(s);
@@ -409,7 +522,43 @@ static void samplerLoop(void*) {
   }
 }
 
-// ---------- SD schreiben (Core 0) ----------
+// ---------- Schreiben (Core 0) ----------
+// Kompaktes Format für den internen Flash: jeder 2. Messwert (500 Hz), nur Federwege, 4 Byte je Wert.
+// Stücke: uint32 t_us | uint16 anzahl | uint16 typ, danach anzahl x (uint16 hinten, uint16 vorne). typ 1 = Pin (anzahl = Nummer).
+// Bei einer Zeitlücke beginnt ein neues Stück, damit die Zeitstempel stimmen.
+static uint8_t compactBuf[RECS_PER_BLOCK * 8 + 64];
+static uint32_t compactPhase = 0;
+static size_t compactBlock(const Block& b) {
+  size_t o = 0, head = 0;
+  uint16_t n = 0;
+  uint32_t lastT = 0;
+  auto close = [&]() { if (n) memcpy(compactBuf + head + 4, &n, 2); n = 0; };
+  for (size_t i = 0; i < b.n && o + 16 < sizeof(compactBuf); i++) {
+    const Rec& r = b.r[i];
+    if (r.t_us == TAG_GPS) continue;
+    if (r.t_us == TAG_PIN) {
+      close();
+      uint16_t typ = 1;
+      memcpy(compactBuf + o, &lastT, 4); memcpy(compactBuf + o + 4, &r.rear, 2); memcpy(compactBuf + o + 6, &typ, 2);
+      o += 8;
+      continue;
+    }
+    if (n && r.t_us - lastT > 1600) { close(); compactPhase = 0; }   // Lücke
+    if (!n && lastT && r.t_us - lastT > 1600) compactPhase = 0;
+    lastT = r.t_us;
+    if (compactPhase++ & 1) continue;
+    if (!n) {
+      uint16_t typ = 0;
+      head = o;
+      memcpy(compactBuf + o, &r.t_us, 4); memcpy(compactBuf + o + 6, &typ, 2);
+      o += 8;
+    }
+    memcpy(compactBuf + o, &r.rear, 2); memcpy(compactBuf + o + 2, &r.front, 2);
+    o += 4; n++;
+  }
+  close();
+  return o;
+}
 static void writerLoop(void*) {
   uint32_t lastFlush = millis();
   for (;;) {
@@ -424,8 +573,13 @@ static void writerLoop(void*) {
     size_t len = b->n * sizeof(Rec);
     if (logFile && !storageFull) {
       // im Flash rechtzeitig aufhören, bevor er voll ist (LittleFS braucht etwas Reserve)
-      if (storeIsFlash && storeFree() < len + 48 * 1024) storageFull = true;
-      else logFile.write((const uint8_t*)b->r, len);
+      if (storeIsFlash) {
+        if (storeFree() < 64 * 1024) storageFull = true;
+        else { len = compactBlock(*b); if (logFile.write(compactBuf, len) != len) storageFull = true; }
+      } else if (logFile.write((const uint8_t*)b->r, len) != len) {
+        writeErrors = writeErrors + 1;
+        if (writeErrors > 20) storageFull = true;         // Karte voll oder herausgezogen
+      }
     }
     b->n = 0;
     xQueueSend(freeQ, &b, portMAX_DELAY);
@@ -443,14 +597,20 @@ static bool openNewLogFile() {
   if (!logFile) return false;
   fileOpen = true;
 
-  uint8_t hdr[16] = {'S', 'U', 'S', 'P'};
-  uint16_t version = 2, rate = SAMPLE_RATE_HZ;
+  uint8_t hdr[32] = {'S', 'U', 'S', 'P'};
+  uint16_t version = 3, rate = storeIsFlash ? SAMPLE_RATE_HZ / 2 : SAMPLE_RATE_HZ;
   memcpy(&hdr[4], &version, 2);
   memcpy(&hdr[6], &rate, 2);
-  hdr[8] = (hasRear ? 0x01 : 0) | (hasFront ? 0x02 : 0) | (hasIMU ? 0x04 : 0) | (hasGPS ? 0x08 : 0) | 0x10;
-  memcpy(&hdr[9], &startEpochS, 4);   // Startzeit für den Abgleich mit Handy-GPS (GPX)
+  hdr[8] = (hasRear ? 0x01 : 0) | (hasFront ? 0x02 : 0) | (hasIMU && !storeIsFlash ? 0x04 : 0) | (hasGPS && !storeIsFlash ? 0x08 : 0) | (storeIsFlash ? 0 : 0x10);
+  memcpy(&hdr[9], &startEpochS, 4);                     // Startzeit für den Abgleich mit Handy-GPS (GPX)
   memcpy(&hdr[13], &startEpochMs, 2);
-  logFile.write(hdr, sizeof(hdr));
+  hdr[15] = (chRear.zeroed ? 0x01 : 0) | (chFront.zeroed ? 0x02 : 0);   // Kanal enthält Position ab Nullpunkt
+  uint16_t mr = (uint16_t)lroundf(chRear.mmPerTurn * 100), mf = (uint16_t)lroundf(chFront.mmPerTurn * 100);
+  memcpy(&hdr[16], &mr, 2);                             // Weg je Umdrehung in 1/100 mm
+  memcpy(&hdr[18], &mf, 2);
+  hdr[20] = storeIsFlash ? 1 : 0;                       // 1 = kompaktes Format
+  if (logFile.write(hdr, sizeof(hdr)) != sizeof(hdr)) { logFile.close(); fileOpen = false; return false; }
+  compactPhase = 0;
   return true;
 }
 
@@ -458,60 +618,69 @@ static bool openNewLogFile() {
 static const char LIVE_HTML[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="de"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fahrwerk-Logger</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;background:#0a0e12;color:#e8edf2}
-main{max-width:760px;margin:0 auto;padding:16px}
-h1{font-size:22px;margin:4px 0 14px}
-.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
-.k{background:#111820;border:1px solid #1f2833;border-radius:14px;padding:14px}
-.v{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}.s{color:#8794a3;font-size:14px}
-.o{color:#ff6a2c}.b{color:#35c7e2}.ok{color:#4fd08a}.bad{color:#ffb54a}
-.rec{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+<style>:root{color-scheme:dark}*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;margin:0;background:#0a0e12;color:#e8edf2;line-height:1.4}
+main{max-width:720px;margin:0 auto;padding:16px 16px 40px}
+h1{font-size:22px;margin:4px 0 14px}h2{font-size:19px;margin:26px 0 8px}
+.k{background:#111820;border:1px solid #1f2833;border-radius:14px;padding:14px;margin-bottom:12px}
+.s{color:#93a0ae;font-size:14px}.o{color:#ff7a40}.b{color:#35c7e2}.ok{color:#4fd08a}.bad{color:#ffb54a}
 #state{font-size:20px;font-weight:700}
-.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-button{font:600 20px system-ui,sans-serif;min-height:64px;border-radius:14px;border:0;background:#ff6a2c;color:#1a0b03}
-button.g2{background:#17202a;color:#e8edf2;border:1px solid #1f2833}
-button:disabled{opacity:.35}
-#big{grid-column:1/-1;min-height:84px;font-size:24px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+button{font:600 17px system-ui,sans-serif;min-height:52px;border-radius:12px;border:1px solid #2a3643;background:#17202a;color:#e8edf2;padding:6px 12px}
+button.p{background:#ff7a40;color:#1a0b03;border:0}button:disabled{opacity:.35}
+#big{grid-column:1/-1;min-height:76px;font-size:23px}
+.ch{display:grid;grid-template-columns:1fr auto;align-items:end;gap:4px 12px}
+.ch b{font-size:16px}.v{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}.v small{font-size:18px;font-weight:500}
+.bar{grid-column:1/-1;height:12px;border-radius:6px;background:#1c2631;overflow:hidden}.bar i{display:block;height:100%;width:0}
+.ch .s{grid-column:1/-1}
+details{border-top:1px solid #1f2833;margin-top:12px;padding-top:10px}summary{cursor:pointer;font-weight:600;min-height:32px}
+ol{padding-left:22px;margin:8px 0}li{margin-bottom:12px}
+input{font:600 18px system-ui;width:110px;min-height:48px;border-radius:10px;border:1px solid #2a3643;background:#0a0e12;color:#e8edf2;padding:4px 10px}
+.row{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:8px 4px;border-bottom:1px solid #1f2833}
 td:last-child{text-align:right;white-space:nowrap}a{color:#35c7e2}
-.del{background:none;border:0;color:#8794a3;font-size:14px;min-height:0;padding:4px 8px}
-h2{font-size:18px;margin:18px 0 8px}</style></head><body><main>
+.del{background:none;border:0;color:#93a0ae;font-size:14px;min-height:40px;padding:4px 8px}
+#msg{position:fixed;left:16px;right:16px;bottom:16px;background:#e8edf2;color:#0a0e12;border-radius:12px;padding:12px 14px;font-weight:600;display:none}</style></head><body><main>
 <h1>Fahrwerk-Logger</h1>
-<div class="k rec"><div id="state">–</div><div class="s" id="sub"></div>
-<div class="btns"><button id="big" onclick="big()">Aufnahme starten</button><button class="g2" id="pin" onclick="act('pin')" disabled>Pin setzen</button><button class="g2" onclick="z()">Winkel nullen</button></div></div>
-<div class="g">
-<div class="k"><div class="s">Hinten</div><div class="v o" id="r">–</div><div class="s" id="rs"></div></div>
-<div class="k"><div class="s">Vorne</div><div class="v b" id="f">–</div><div class="s" id="fs"></div></div>
-<div class="k"><div class="s">Relativ zur Nullung</div><div class="v" id="d">–</div><div class="s">für Sag und Kalibrierung</div></div>
-<div class="k"><div class="s">Beschleunigung</div><div class="v" id="a">–</div><div class="s" id="as"></div></div>
-<div class="k"><div class="s">GPS-Modul</div><div class="v" id="g">–</div><div class="s" id="gs"></div></div>
-</div>
+<div class="k"><div id="state">–</div><div class="s" id="sub"></div>
+<div class="btns"><button id="big" class="p" onclick="big()">Aufnahme starten</button><button id="pin" onclick="act('pin')" disabled>Pin setzen</button><button onclick="post('sd')">SD-Karte suchen</button></div></div>
+<div id="chs"></div>
+<div class="k" id="imu" hidden></div>
 <h2>Aufnahmen</h2><div class="s" id="sd"></div><table id="files"></table>
-<p class="s">Tipp für GPS vom Handy: Starte die Aufnahme hier auf dieser Seite. Dann merkt sich der Logger die Uhrzeit, und die GPX-Datei deiner Handy-App lässt sich in der Auswertung genau zuordnen.</p>
-</main><script>
-let zr=null,zf=null,lr=null,lf=null,rec=false;
-const $=i=>document.getElementById(i);
-function z(){zr=lr;zf=lf}
-function fmt(x){return x==null?'–':x.toFixed(2)+'°'}
+<p class="s">GPS vom Handy: Starte die Aufnahme hier auf der Seite. Dann merkt sich der Logger die Uhrzeit, und die GPX-Datei deiner Handy-App lässt sich in der Auswertung zuordnen.</p>
+</main><div id="msg" role="status"></div><script>
+const $=i=>document.getElementById(i),N={front:['Gabel','b','#35c7e2',180],rear:['Dämpfer','o','#ff7a40',65]};let rec=false,pk={front:0,rear:0};
+$('chs').innerHTML=['front','rear'].map(c=>{const n=N[c];return `<div class="k"><div class="ch"><b class="${n[1]}">${n[0]}</b><div class="v" id="${c}v">–</div><div class="bar"><i id="${c}b" style="background:${n[2]}"></i></div><div class="s" id="${c}s"></div></div>
+<details><summary>Einrichten</summary><ol>
+<li>Rad entlasten, ${c=='front'?'Gabel':'Dämpfer'} ganz ausgefedert. <div class="row"><button class="p" onclick="post('zero?ch=${c}')">Nullpunkt setzen</button></div></li>
+<li>Kräftig einfedern, halten und ${c=='front'?'am Standrohr':'am Kolben des Dämpfers'} den Weg messen (Gummiring oder Kabelbinder als Schleppzeiger). Weg eintragen, solange es eingefedert ist.
+<div class="row"><input id="${c}m" inputmode="decimal" placeholder="mm" aria-label="Weg in mm"><button onclick="post('cal?ch=${c}&mm='+encodeURIComponent($('${c}m').value))">Übernehmen</button></div></li></ol>
+<div class="s" id="${c}i"></div><button class="del" onclick="if(confirm('Einrichtung löschen?'))post('reset?ch=${c}')">Einrichtung löschen</button></details></div>`}).join('');
+let mt;function say(t){$('msg').textContent=t;$('msg').style.display='block';clearTimeout(mt);mt=setTimeout(()=>$('msg').style.display='none',5000)}
+async function post(u){try{const r=await fetch('/'+u,{method:'POST'}),t=await r.text();say(r.ok?(t=='ok'?'Gespeichert':t):t);if(u.startsWith('zero'))pk={front:0,rear:0};files()}catch(e){say('Keine Verbindung zum Logger')}}
 function mmss(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
-async function act(a){try{const r=await fetch('/'+a+(a=='start'?'?ms='+Date.now():''),{method:'POST'});if(!r.ok)alert(await r.text());}catch(e){}t(true);if(a=='stop')files()}
+async function act(a){try{const r=await fetch('/'+a+(a=='start'?'?ms='+Date.now():''),{method:'POST'});if(!r.ok)say(await r.text());}catch(e){say('Keine Verbindung zum Logger')}t(true);if(a=='stop')files()}
 function big(){if(rec){if(confirm('Aufnahme beenden?'))act('stop')}else act('start')}
 async function files(){try{const j=await (await fetch('/files')).json();
-$('sd').textContent=j.sd?(j.store=='Flash'?'Interner Speicher (keine SD-Karte): '+(j.free/1e6).toFixed(2)+' MB frei, reicht für ca. '+Math.floor(j.free/16000)+' s':'SD-Karte: '+(j.free/1e9).toFixed(1)+' GB frei'):'Kein Speicher gefunden';
-$('files').innerHTML=j.files.sort((a,b)=>b.n<a.n?-1:1).map(f=>'<tr><td><a href="/dl?f='+encodeURIComponent(f.n)+'" download>'+f.n.slice(1)+'</a></td><td>'+(f.s/1e6).toFixed(1)+' MB <button class="del" onclick="del(\''+f.n+'\')">Löschen</button></td></tr>').join('')||'<tr><td class="s">Noch keine Aufnahmen</td></tr>';}catch(e){}}
+$('sd').textContent=j.sd?(j.store=='Flash'?'Interner Speicher, keine SD-Karte: ca. '+Math.floor(Math.max(0,j.free-65536)/2010/60)+' min frei':'SD-Karte: '+(j.free/1e9).toFixed(1)+' GB frei'):'Kein Speicher gefunden';
+$('files').innerHTML=j.files.sort((a,b)=>b.n<a.n?-1:1).map(f=>'<tr><td><a href="/dl?f='+encodeURIComponent(f.n)+'" download>'+f.n.slice(1)+'</a></td><td>'+(f.s/1e6).toFixed(2)+' MB <button class="del" onclick="del(\''+f.n+'\')">Löschen</button></td></tr>').join('')||'<tr><td class="s">Noch keine Aufnahmen</td></tr>';}catch(e){}}
 async function del(n){if(!confirm(n.slice(1)+' löschen?'))return;await fetch('/del?f='+encodeURIComponent(n),{method:'POST'});files()}
-async function t(once){try{const j=await (await fetch('/live')).json();
-rec=j.rec;lr=j.rear;lf=j.front;
-$('state').innerHTML=j.rec?'<span class="o">● Aufnahme läuft</span> '+mmss(j.dur):(j.sdok?'<span class="ok">Bereit</span>'+(j.store=='Flash'?' <span class="bad">· Testmodus: interner Speicher, ca. '+Math.floor(j.free/16000)+' s frei</span>':''):'<span class="bad">Kein Speicher</span>');
-$('sub').textContent=j.rec?(j.file.slice(1)+' · '+j.pins+' Pins · verlorene Messwerte: '+j.dropped):'Am Logger: Taster kurz = Start / Pin, 2 s halten = Ende';
+function ch(c,q){const n=N[c];if(!q.on){$(c+'v').textContent='–';$(c+'b').style.width=0;$(c+'s').textContent=q.st=='nicht angeschlossen'?'Kein Sensor angeschlossen':'Sensor antwortet nicht';return}
+if(q.zero){pk[c]=Math.max(pk[c],q.mm);$(c+'v').innerHTML=q.mm.toFixed(1).replace('.',',')+' <small>mm</small>';$(c+'b').style.width=Math.max(0,Math.min(100,q.mm/n[3]*100))+'%'}
+else{$(c+'v').innerHTML=q.deg.toFixed(1).replace('.',',')+' <small>Grad</small>';$(c+'b').style.width=0}
+$(c+'s').innerHTML=(q.zero?'Größter Wert: '+pk[c].toFixed(1).replace('.',',')+' mm · ':'<span class="bad">Noch nicht eingerichtet</span> · ')+'Magnet: <span class="'+(q.ok?'ok':'bad')+'">'+q.st+'</span>';
+$(c+'i').textContent=q.per.toFixed(1).replace('.',',')+' mm je Umdrehung · Signalstärke (AGC) '+q.agc+', gut sind etwa 30 bis 100 · Lesefehler '+q.err}
+async function t(once){try{const j=await (await fetch('/live')).json();rec=j.rec;
+$('state').innerHTML=j.rec?'<span class="o">● Aufnahme läuft</span> '+mmss(j.dur):(j.sdok?'<span class="ok">Bereit</span>':'<span class="bad">Kein Speicher</span>');
+const min=Math.floor(Math.max(0,j.free-65536)/j.perSec/60);
+$('sub').textContent=(j.rec?j.file.slice(1)+' · '+j.pins+' Pins · verlorene Messwerte: '+j.dropped+' · ':'')+(j.store=='Flash'?'Interner Speicher, noch ca. '+min+' min':j.sdok?'SD-Karte':'');
 $('big').textContent=j.rec?'Aufnahme beenden':'Aufnahme starten';$('big').disabled=!j.sdok;$('pin').disabled=!j.rec;
-$('r').textContent=fmt(lr);$('f').textContent=fmt(lf);$('rs').textContent=j.rearStatus;$('fs').textContent=j.frontStatus;
-let d=[];if(zr!=null&&lr!=null)d.push('H '+(lr-zr).toFixed(2)+'°');if(zf!=null&&lf!=null)d.push('V '+(lf-zf).toFixed(2)+'°');$('d').textContent=d.length?d.join('  '):'–';
-if(j.imu){$('a').textContent=Math.hypot(j.ax,j.ay,j.az).toFixed(2)+' g';$('as').textContent='Im Stand etwa 1 g'}else{$('a').textContent='–';$('as').textContent='nicht angeschlossen'}
-if(j.gps){$('g').textContent=j.fix?(j.kmh.toFixed(1)+' km/h'):'kein Fix';$('gs').textContent=j.sats+' Satelliten'}else{$('g').textContent='–';$('gs').textContent='nicht angeschlossen, GPS geht auch per Handy-App'}
-}catch(e){}if(!once)setTimeout(t,rec?500:150)}
+ch('front',j.front);ch('rear',j.rear);
+$('imu').hidden=!j.imu;if(j.imu)$('imu').textContent='Beschleunigung: '+Math.hypot(j.ax,j.ay,j.az).toFixed(2)+' g'
+}catch(e){$('state').innerHTML='<span class="bad">Keine Verbindung</span>'}if(!once)setTimeout(t,rec?500:150)}
 t();files();
-</script></body></html>)HTML";
+</script></body></html>
+)HTML";
 
 static uint16_t pinCount = 0;
 
@@ -528,10 +697,21 @@ static void handleLive() {
   j += ",\"sdok\":"; j += store ? "true" : "false";
   j += ",\"store\":\""; j += store ? (storeIsFlash ? "Flash" : "SD") : ""; j += "\"";
   j += ",\"free\":"; j += String((double)storeFree(), 0);
-  j += ",\"rear\":";  j += (r == 0xFFFF) ? "null" : String(r * 360.0f / 4096.0f, 3);
-  j += ",\"front\":"; j += (f == 0xFFFF) ? "null" : String(f * 360.0f / 4096.0f, 3);
-  j += ",\"rearStatus\":\"";  j += hasRear  ? magnetStatusText(rearStatus)  : "nicht angeschlossen"; j += "\"";
-  j += ",\"frontStatus\":\""; j += hasFront ? magnetStatusText(frontStatus) : "nicht angeschlossen"; j += "\"";
+  j += ",\"perSec\":"; j += storeIsFlash ? "2010" : "16000";
+  j += ",\"late\":"; j += String((unsigned)lateTicks);
+  auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc) {
+    j += ",\""; j += name; j += "\":{\"on\":"; j += (has && raw != 0xFFFF) ? "true" : "false";
+    j += ",\"deg\":"; j += (raw == 0xFFFF) ? "null" : String(raw * 360.0f / 4096.0f, 2);
+    j += ",\"zero\":"; j += c.zeroed ? "true" : "false";
+    j += ",\"mm\":"; j += String(channelMm(c), 2);
+    j += ",\"per\":"; j += String(c.mmPerTurn, 2);
+    j += ",\"err\":"; j += String((unsigned)c.errors);
+    j += ",\"agc\":"; j += String(agc);
+    j += ",\"ok\":"; j += (has && statusOk(st)) ? "true" : "false";
+    j += ",\"st\":\""; j += has ? magnetStatusText(st) : "nicht angeschlossen"; j += "\"}";
+  };
+  chJson("rear", chRear, hasRear, r, rearStatus, rearAgc);
+  chJson("front", chFront, hasFront, f, frontStatus, frontAgc);
   j += ",\"imu\":"; j += hasIMU ? "true" : "false";
   j += ",\"ax\":"; j += String(liveAx / 2048.0f, 3);
   j += ",\"ay\":"; j += String(liveAy / 2048.0f, 3);
@@ -607,6 +787,64 @@ static void handleStart() {
   server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : "Datei konnte nicht angelegt werden");
 }
 
+// ---------- Einrichten ----------
+static Channel* argChannel(uint8_t& bit) {
+  String c = server.arg("ch");
+  if (c == "rear")  { bit = 1; return &chRear; }
+  if (c == "front") { bit = 2; return &chFront; }
+  return nullptr;
+}
+static void handleZero() {
+  uint8_t bit; Channel* c = argChannel(bit);
+  if (!c) { server.send(400, "text/plain", "Kanal fehlt"); return; }
+  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  zeroRequest = zeroRequest | bit;
+  uint32_t t = millis();
+  while ((zeroRequest & bit) && millis() - t < 500) delay(2);
+  if (zeroRequest & bit) { zeroRequest = zeroRequest & ~bit; server.send(503, "text/plain", "Sensor antwortet nicht"); return; }
+  saveChannel(*c);
+  server.send(200, "text/plain", "ok");
+}
+// Eingefedert um mm: Drehrichtung und Weg je Umdrehung übernehmen
+static void handleCal() {
+  uint8_t bit; Channel* c = argChannel(bit);
+  if (!c) { server.send(400, "text/plain", "Kanal fehlt"); return; }
+  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (!c->zeroed) { server.send(409, "text/plain", "Erst ausgefedert den Nullpunkt setzen"); return; }
+  String a = server.arg("mm"); a.replace(",", ".");
+  float mm = a.toFloat(), turns = c->counts / 4096.0f;
+  if (!(mm >= 10 && mm <= 250)) { server.send(400, "text/plain", "Weg zwischen 10 und 250 mm eingeben"); return; }
+  if (fabsf(turns) < 0.1f) { server.send(409, "text/plain", "Die Rolle hat sich kaum gedreht. Läuft die Schnur mit?"); return; }
+  float per = mm / fabsf(turns);
+  if (per < 60 || per > 95) {
+    server.send(409, "text/plain", "Passt nicht zur Rolle: " + String(per, 1) + " mm je Umdrehung, erwartet sind etwa 76. Nullpunkt neu setzen und nachmessen.");
+    return;
+  }
+  if (turns < 0) {
+    flipRequest = flipRequest | bit;                    // der Sampler dreht Richtung und Position um
+    uint32_t t = millis();
+    while ((flipRequest & bit) && millis() - t < 500) delay(2);
+  }
+  c->mmPerTurn = per;
+  saveChannel(*c);
+  server.send(200, "text/plain", "ok");
+}
+static void handleReset() {
+  uint8_t bit; Channel* c = argChannel(bit);
+  if (!c || recording) { server.send(409, "text/plain", "Nicht möglich"); return; }
+  c->zeroed = false; c->dir = -1; c->mmPerTurn = MM_PER_TURN_DEFAULT;
+  retrack = retrack | bit;
+  saveChannel(*c);
+  server.send(200, "text/plain", "ok");
+}
+static bool sdMount();
+static void handleSd() {
+  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (store == &SD && SD.cardType() != CARD_NONE) { server.send(200, "text/plain", "SD-Karte ist schon aktiv"); return; }
+  bool ok = sdMount();
+  server.send(ok ? 200 : 503, "text/plain", ok ? "SD-Karte gefunden" : "Keine SD-Karte gefunden. Verkabelung, 5 V am blauen Modul und Format FAT32 prüfen.");
+}
+
 static void wifiStart() {
   WiFi.mode(WIFI_AP);
   WiFi.softAP(AP_SSID, AP_PASS);
@@ -617,6 +855,10 @@ static void wifiStart() {
   server.on("/dl", handleDownload);
   server.on("/del", HTTP_POST, handleDelete);
   server.on("/start", HTTP_POST, handleStart);
+  server.on("/zero", HTTP_POST, handleZero);
+  server.on("/cal", HTTP_POST, handleCal);
+  server.on("/reset", HTTP_POST, handleReset);
+  server.on("/sd", HTTP_POST, handleSd);
   server.on("/stop", HTTP_POST, []() { stopRecording(); server.send(200, "text/plain", "ok"); });
   server.on("/pin", HTTP_POST, []() {
     if (recording) { pinRequests = pinRequests + 1; pinFlashUntil = millis() + 200; pinCount++; }
@@ -636,6 +878,8 @@ static void startRecording() {
   if (!openNewLogFile()) { Serial.println("Datei konnte nicht angelegt werden"); return; }
   startEpochS = 0; startEpochMs = 0;                  // gilt nur für diese eine Aufnahme
   droppedSamples = 0;
+  writeErrors = 0;
+  lateTicks = 0;
   pinCount = 0;
   recStartMs = millis();
   recording = true;
@@ -649,6 +893,29 @@ static void stopRecording() {
   while (fileOpen) delay(5);                          // Writer hat Datei geschlossen
 }
 
+// SD-Karte suchen: erst schnell, dann langsamer, lange Steckbrett-Kabel schaffen oft keine 20 MHz
+static bool sdMount() {
+  pinMode(PIN_SD_CS, OUTPUT);
+  digitalWrite(PIN_SD_CS, HIGH);
+  SPI.begin(18, 19, 23, PIN_SD_CS);
+  pinMode(19, INPUT_PULLUP);                            // manche Module haben keinen Pull-up an MISO
+  delay(100);                                           // Karte nach dem Einschalten hochlaufen lassen
+  const uint32_t sdSpeeds[] = {20000000, 8000000, 4000000, 1000000, 400000};
+  hasSD = false;
+  for (uint32_t hz : sdSpeeds) {
+    hasSD = SD.begin(PIN_SD_CS, SPI, hz) && SD.cardType() != CARD_NONE;
+    if (hasSD) { Serial.printf("SD-Karte: OK mit %.1f MHz\n", hz / 1e6); break; }
+    SD.end();
+    delay(50);
+  }
+  if (!hasSD) return false;
+  const char* typ = SD.cardType() == CARD_SDHC ? "SDHC" : SD.cardType() == CARD_SD ? "SD" : SD.cardType() == CARD_MMC ? "MMC" : "unbekannt";
+  Serial.printf("SD-Karte: %s, %llu MB, frei %llu MB\n", typ, SD.cardSize() / (1024ULL * 1024ULL), (SD.totalBytes() - SD.usedBytes()) / (1024ULL * 1024ULL));
+  store = &SD;
+  storeIsFlash = false;
+  return true;
+}
+
 // ---------- Setup / Loop ----------
 void setup() {
   Serial.begin(115200);
@@ -658,13 +925,16 @@ void setup() {
   pinMode(PIN_WHEEL, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING);
 
-  Wire.begin(PIN_SDA0, PIN_SCL0, 400000);
-  Wire1.begin(PIN_SDA1, PIN_SCL1, 400000);
+  Wire.begin(PIN_SDA0, PIN_SCL0, I2C_HZ);
+  Wire1.begin(PIN_SDA1, PIN_SCL1, I2C_HZ);
+  Wire.setTimeOut(5);                                   // ein Wackelkontakt soll den Messtakt nicht lange blockieren
+  Wire1.setTimeOut(5);
 
-  hasRear  = i2cPresent(Wire,  AS5600_ADDR);
-  hasFront = i2cPresent(Wire1, AS5600_ADDR);
-  if (hasRear)  { i2cWrite(Wire,  AS5600_ADDR, REG_CONF_H, CONF_H_VALUE); i2cWrite(Wire,  AS5600_ADDR, REG_CONF_L, CONF_L_VALUE); }
-  if (hasFront) { i2cWrite(Wire1, AS5600_ADDR, REG_CONF_H, CONF_H_VALUE); i2cWrite(Wire1, AS5600_ADDR, REG_CONF_L, CONF_L_VALUE); }
+  prefs.begin("fahrwerk", false);
+  loadChannel(chRear,  Wire,  "r");
+  loadChannel(chFront, Wire1, "f");
+  hasRear  = as5600Setup(chRear);
+  hasFront = as5600Setup(chFront);
   rearStatus  = hasRear  ? i2cRead8(Wire,  AS5600_ADDR, REG_STATUS) : -1;
   frontStatus = hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_STATUS) : -1;
   hasIMU = mpuInit();
@@ -673,6 +943,8 @@ void setup() {
                 hasRear ? magnetStatusText(rearStatus) : "-", hasRear ? i2cRead8(Wire, AS5600_ADDR, REG_AGC) : -1);
   Serial.printf("Vorne : %s (%s, AGC %d)\n", hasFront ? "gefunden" : "fehlt",
                 hasFront ? magnetStatusText(frontStatus) : "-", hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_AGC) : -1);
+  for (Channel* c : {&chRear, &chFront})
+    Serial.printf("%s: %s, %.2f mm je Umdrehung\n", c == &chRear ? "Dämpfer" : "Gabel", c->zeroed ? "eingerichtet" : "noch kein Nullpunkt gesetzt", c->mmPerTurn);
   Serial.printf("Beschleunigung: %s\n", hasIMU ? "gefunden" : "fehlt");
 
   GPSSerial.setRxBufferSize(1024);
@@ -683,30 +955,15 @@ void setup() {
   while (millis() < until && !hasGPS) { gpsPoll(); delay(5); }
   Serial.printf("GPS: %s\n", hasGPS ? "gefunden" : "fehlt (wird erkannt, sobald es sendet)");
 
-  SPI.begin(18, 19, 23, PIN_SD_CS);
-  // Erst schnell, dann langsamer: lange Steckbrett-Kabel schaffen oft keine 20 MHz
-  const uint32_t sdSpeeds[] = {20000000, 8000000, 4000000, 1000000};
-  for (uint32_t hz : sdSpeeds) {
-    hasSD = SD.begin(PIN_SD_CS, SPI, hz);
-    if (hasSD) { Serial.printf("SD-Karte: OK mit %u MHz\n", (unsigned)(hz / 1000000)); break; }
-    SD.end();
-    delay(50);
-  }
-  if (hasSD) {
-    const char* typ = SD.cardType() == CARD_SDHC ? "SDHC" : SD.cardType() == CARD_SD ? "SD" : SD.cardType() == CARD_MMC ? "MMC" : "unbekannt";
-    Serial.printf("SD-Karte: %s, %llu MB, frei %llu MB\n", typ, SD.cardSize() / (1024ULL * 1024ULL), (SD.totalBytes() - SD.usedBytes()) / (1024ULL * 1024ULL));
-  } else {
-    Serial.println("SD-Karte: FEHLT. Prüfen: VCC an 5V/VIN (blaues Modul), CS=5 SCK=18 MOSI=23 MISO=19, Karte FAT32 und max. 32 GB, Karte ganz eingesteckt.");
-  }
-  if (hasSD) {
-    store = &SD;
-  } else if (LittleFS.begin(true)) {               // beim ersten Start wird der Bereich formatiert
-    store = &LittleFS;
-    storeIsFlash = true;
-    Serial.printf("Testmodus: Aufnahmen gehen in den internen Speicher, %.2f MB frei (ca. %u s)\n",
-                  storeFree() / 1e6, (unsigned)(storeFree() / 16000));
-  } else {
-    Serial.println("Interner Speicher: FEHLER beim Einbinden");
+  if (!sdMount()) {
+    Serial.println("SD-Karte: FEHLT. Prüfen: VCC an 5V/VIN (blaues Modul), CS=5 SCK=18 MOSI=23 MISO=19, Karte FAT32, Karte ganz eingesteckt.");
+    if (LittleFS.begin(true)) {                         // beim ersten Start wird der Bereich formatiert
+      store = &LittleFS;
+      storeIsFlash = true;
+      Serial.printf("Interner Speicher: %.2f MB frei, reicht für ca. %u min\n", storeFree() / 1e6, (unsigned)(storeFree() / 2010 / 60));
+    } else {
+      Serial.println("Interner Speicher: FEHLER beim Einbinden");
+    }
   }
 
   freeQ = xQueueCreate(NUM_BLOCKS, sizeof(Block*));
@@ -747,7 +1004,7 @@ void loop() {
   }
 
   // LED
-  bool error = !store || (hasRear && !statusOk(rearStatus)) || (!hasRear && !hasFront);
+  bool error = !store || (hasRear && !statusOk(rearStatus)) || (hasFront && !statusOk(frontStatus)) || (!hasRear && !hasFront);
   if (recording)  digitalWrite(PIN_LED, now < pinFlashUntil ? LOW : HIGH);
   else if (error) digitalWrite(PIN_LED, (now / 100) % 2);
   else            digitalWrite(PIN_LED, LOW);
