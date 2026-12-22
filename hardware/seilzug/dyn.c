@@ -23,33 +23,25 @@ static void fork(double t,double*x,double*v){
 }
 double dt=2e-6,V0,TR,X0,XM,VR;
 int main(){
-  double Js[]={3.2e-7,4.5e-7}; double travel=0.180;
-  printf("Fall | mu  | J      | F eingef. | Schlaff max mm (Einfedern) | Ausfedern/Topout | max Schnurkraft N\n");
-  double F_in[]={3,5,8};
-  for(int jm=0;jm<2;jm++)for(int im=0;im<3;im++)for(int f=0;f<3;f++)for(int c=0;c<3;c++){
-    J=Js[jm];mu=(double[]){0.02,0.18,0.30}[im];
-    double Fin=F_in[f],Fout=Fin*2.6; double k=(Fout-Fin)/(travel); // auf Schnurweg bezogen
-    if(c==0){V0=4;TR=0.010;X0=0.045;XM=0.150;VR=2.0;}
-    if(c==1){V0=6;TR=0.008;X0=0.045;XM=0.178;VR=3.0;}
-    if(c==2){V0=8;TR=0.006;X0=0.0;XM=0.178;VR=4.0;}
-    double meq=J/(rm*rm)+(ms+mb/3)*(rs/rm)*(rs/rm);
-    double x,v;fork(0,&x,&v); double s=x,w=0; // s: aufgewickelter Schnurweg; schlaff = x-s
-    double sl1=0,sl2=0,Tm=0; double xprev=x; int contact=1;
-    for(double t=dt;t<0.45;t+=dt){
-      fork(t,&x,&v);
-      double Fs=Fout-k*s; if(Fs<0)Fs=0;
-      double pull=Fs*rs/rm;                 // Kraft an der Schnur, wickelt auf (s+)
-      double gap=x-s;                        // >0 schlaff
-      double T=0; double K=6e4,D=4;          // Schnur steif
-      if(gap<0){T=-K*gap-D*(v-w); if(T<0)T=0;}
-      double N=Fs+T; double fr=mu*N*rj/rm;
-      double net=pull-T; double a;
-      if(fabs(w)<1e-3&&fabs(net)<fr){a=0;w=0;}
-      else a=(net-(w>0?1:(w<0?-1:(net>0?1:-1)))*fr)/meq;
-      w+=a*dt;s+=w*dt;
-      if(gap>0){ if(v>=0&&gap>sl1)sl1=gap; if(v<0||x<=0.0001){if(gap>sl2)sl2=gap;} }
-      if(T>Tm)Tm=T;
-    }
-    printf("%d m/s | %.2f | %.1e | %4.0f N | %6.2f | %6.2f | %5.1f\n",(int)V0,mu,J,Fin,sl1*1000,sl2*1000,Tm);
+  double Jr=3.2e-7;
+  printf("Teil     v       mu   Gummi eingef./ausgef.  Schlaff Einf.  Schlaff Ausf.  Schnurkraft max\n");
+  struct{const char*n;double tr,hs;double v,t,xm,vr,x0;}C[]={
+   {"Gabel",0.180,0,4,0.010,0.150,2,0.045},{"Gabel",0.180,0,6,0.008,0.178,3,0.045},
+   {"Daempfer",0.065,1,1.6,0.010,0.055,0.8,0.018},{"Daempfer",0.065,1,2.5,0.008,0.063,1.2,0.018}};
+  double G[]={6,8,10,14}; double K[]={1.85,1.35};
+  for(int c=0;c<4;c++)for(int im=0;im<2;im++)for(int f=0;f<4;f++){
+    mu=(double[]){0.18,0.30}[im]; V0=C[c].v;TR=C[c].t;XM=C[c].xm;VR=C[c].vr;X0=C[c].x0;
+    double verl=C[c].hs?0.70:1.0;                       // Schaltzughuelle 180 Grad: 30 % Verlust
+    double Gi=G[f],Ga=Gi*K[(int)C[c].hs],Fi=Gi/2,Fa=Ga/2,k=(Fa-Fi)/C[c].tr; // Innenschnur traegt halbe Gummikraft
+    double q=rs/rm,Jp=0.2e-3*0.005*0.005*0.5;           // Umlenkrolle 0,2 g
+    double meq=Jr/(rm*rm)+(0.0022+0.0006)*(q/2)*(q/2)+Jp/(0.0041*0.0041)*q*q/4;
+    double x,v;fork(0,&x,&v); double s=x,w=0,s1=0,s2=0,Tm=0;
+    for(double t=dt;t<0.45;t+=dt){ fork(t,&x,&v);
+      double Fs=Fa-k*s; if(Fs<0)Fs=0; double umr=0.88;  // Reibung Umlenkrolle + Schlitten 12 %
+      double pull=Fs*q*(w>0?umr:1/umr)*(w>0?verl:1),gap=x-s,T=0; if(gap<0){T=-6e4*gap-4*(v-w); if(T<0)T=0;}
+      double fr=mu*(Fs+T)*0.004/rm,net=pull-T,a;
+      if(fabs(w)<1e-3&&fabs(net)<fr){a=0;w=0;} else a=(net-(w>0?1:(w<0?-1:(net>0?1:-1)))*fr)/meq;
+      w+=a*dt;s+=w*dt; if(gap>0){ if(v>=0&&gap>s1)s1=gap; if((v<0||x<=1e-4)&&gap>s2)s2=gap; } if(T>Tm)Tm=T; }
+    printf("%-8s %.1f m/s %.2f  %4.0f / %4.0f N          %6.2f mm      %6.2f mm      %5.1f N\n",C[c].n,V0,mu,Gi,Ga,s1*1000,s2*1000,Tm);
   }
 }

@@ -148,6 +148,42 @@ function wheelToShock(w, stroke, hub, prog) {
   return (a + b) / 2;
 }
 
+// Gemessene Hinterbaukurve: Punkte [Dämpferhub, Radweg] -> Ausgleichskurve durch den Nullpunkt.
+// Sie mittelt Messfehler, statt exakt durch jeden Punkt zu laufen. Bis 6 Punkte quadratisch (Übersetzung fällt linear), ab 7 kubisch.
+function rearCurve(pts, stroke = 65) {
+  const m = new Map();
+  for (const p of pts || []) if (p && isFinite(p[0]) && isFinite(p[1]) && p[0] > 0.5) m.set(+p[0], +p[1]);
+  const q = [...m].sort((a, b) => a[0] - b[0]);
+  if (!q.length) return { err: '' };
+  if (q.length < 3) return { err: 'Mindestens 3 Punkte eintragen, der Nullpunkt zählt nicht mit.' };
+  const max = q[q.length - 1][0];
+  if (max < stroke * 0.5) return { err: `Der tiefste Punkt liegt bei ${max} mm. Miss auch in der zweiten Hälfte des Hubs.` };
+  const n = q.length >= 7 ? 3 : 2, A = [];
+  for (let i = 0; i < n; i++) {
+    A.push(new Array(n + 1).fill(0));
+    for (const [x, y] of q) { const u = x / stroke; for (let j = 0; j < n; j++) A[i][j] += u ** (i + j + 2); A[i][n] += u ** (i + 1) * y; }
+  }
+  for (let i = 0; i < n; i++) for (let r = 0; r < n; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let k = i; k <= n; k++) A[r][k] -= f * A[i][k]; }
+  const co = A.map((r, i) => r[n] / r[i]);
+  const val = s => { const u = s / stroke; let v = 0; for (let i = n; i > 0; i--) v = (v + co[i - 1]) * u; return v; };
+  const slope = s => { const u = s / stroke; let v = 0; for (let i = n; i > 0; i--) v = v * u + i * co[i - 1]; return v / stroke; };
+  const end = n === 3 ? Math.min(max, stroke) : stroke, first = slope(0), last = slope(end), yEnd = val(end);
+  const fwd = s => s <= 0 ? s * first : s >= end ? yEnd + (s - end) * last : val(s);
+  let lo = 1e9, hi = -1e9;
+  for (let i = 0; i <= 20; i++) { const v = slope(end * i / 20); if (v < lo) lo = v; if (v > hi) hi = v; }
+  let off = 0, bad = null;
+  for (const p of q) { const d = Math.abs(fwd(p[0]) - p[1]); if (d > off) { off = d; bad = p; } }
+  if (!(lo > 0.8 && hi < 6)) return { err: `Aus den Punkten ergibt sich eine unmögliche Übersetzung. Am auffälligsten ist der Punkt bei ${bad ? bad[0] : max} mm Hub, miss ihn noch einmal.` };
+  return { fwd, first, last, max, off, bad };
+}
+// Dämpferhub -> Radweg: gemessene Kurve, sonst Schätzung aus Hub, Federweg und Progression
+function rearMap(rear) {
+  const S = rear.stroke ?? 65, pr = rear.prog ?? 20, cu = rearCurve(rear.curve, S);
+  const fwd = cu.fwd || (s => shockToWheel(s, S, rear.hub, pr));
+  if (!cu.fwd) return { fwd, inv: w => wheelToShock(w, S, rear.hub, pr), measured: false };
+  return { fwd, measured: true, inv: w => { let a = -S, b = S * 1.3; for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (fwd(m) < w) a = m; else b = m; } return (a + b) / 2; } };
+}
+
 function sampledMedian(a, i0 = 0, i1 = a.length) {
   const step = Math.max(1, Math.floor((i1 - i0) / 4000)), s = [];
   for (let i = i0; i < i1; i += step) s.push(a[i]);
@@ -289,9 +325,9 @@ function processRun(parsed, cfg, name, extra = {}) {
       const mm = q.mm;
       let shaftMax = null;
       if (key === 'rear') {
-        const S = cfg.rear.stroke ?? 65, pr = cfg.rear.prog ?? 20;
+        const map = rearMap(cfg.rear);
         shaftMax = -1e9;
-        for (let i = 0; i < mm.length; i++) { if (mm[i] > shaftMax) shaftMax = mm[i]; mm[i] = shockToWheel(mm[i], S, hub, pr); }
+        for (let i = 0; i < mm.length; i++) { if (mm[i] > shaftMax) shaftMax = mm[i]; mm[i] = map.fwd(mm[i]); }
       }
       if (q.flipped) run.notes.push(key);
       run.ch[key] = { mm, v: velocity(mm, parsed.rate), hub, calibrated: true, bad: q.bad, sag: standSag(mm, parsed.rate, hub), shaftMax, string: true };
@@ -419,7 +455,7 @@ function analyze(run, sel, cfg) {
     out[key] = channelStats(ch, run.t, i0, Math.min(i1, run.t.length), ch.hub, cfg.hs, run.rate);
     out[key].sag = ch.sag;
     out[key].calibrated = ch.calibrated;
-    if (ch.shaftMax != null) { let q = -1e9; const S = cfg.rear.stroke ?? 65; for (let i = i0; i < Math.min(i1, run.t.length); i++) if (ch.mm[i] > q) q = ch.mm[i]; out[key].shaftMax = wheelToShock(q, S, ch.hub, cfg.rear.prog ?? 20); }
+    if (ch.shaftMax != null) { let q = -1e9; for (let i = i0; i < Math.min(i1, run.t.length); i++) if (ch.mm[i] > q) q = ch.mm[i]; out[key].shaftMax = rearMap({ ...cfg.rear, hub: ch.hub }).inv(q); }
   }
   return out;
 }

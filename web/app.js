@@ -36,12 +36,21 @@ const alpha = (c, a) => c.replace(/^rgb\(([^)]+)\)$/, `rgba($1,${a})`);
 // ---------- Konfiguration ----------
 const calText = pts => (pts || []).map(p => p.join(', ')).join('\n');
 const calParse = s => { const pts = s.split(/\n/).map(l => l.replace(/;/g, ',').split(/[,\t ]+/).filter(Boolean).map(x => parseFloat(x.replace(',', '.')))).filter(p => p.length >= 2 && isFinite(p[0]) && isFinite(p[1])).map(p => [p[0], p[1]]); return pts.length >= 2 ? pts : null; };
+function curveInfo() {
+  const S = parseFloat($('#c_stroke').value) || 65, cu = rearCurve(calParse($('#c_rcurve').value), S), hub = parseFloat($('#c_rhub').value) || 160, el = $('#curveinfo'), z = x => x.toFixed(1).replace('.', ',');
+  el.style.color = '';
+  if (!cu.fwd) { const txt = $('#c_rcurve').value.trim(); el.textContent = txt ? (cu.err || 'Mindestens 3 Punkte eintragen.') + ' Bis dahin rechnet die Seite mit der Progression.' : ''; if (txt) el.style.color = 'var(--warn)'; return; }
+  const w = cu.fwd(S);
+  el.textContent = `Kurve gilt. Übersetzung ${z(cu.first)} am Anfang, ${z(cu.last)} am Ende (${Math.round((1 - cu.last / cu.first) * 100)} % Progression). Voller Hub ergibt ${Math.round(w)} mm Radweg` + (Math.abs(w - hub) > hub * 0.05 ? `, eingetragen sind ${Math.round(hub)} mm. Prüf Messung, Hub und Federweg.` : '.') + (cu.off > 2.5 ? ` Der Punkt bei ${z(cu.bad[0])} mm Hub liegt ${z(cu.off)} mm neben der Kurve, miss ihn nach.` : '') + (cu.max < S * 0.7 ? ' Der tiefste Punkt liegt weit vor dem Hubende, miss möglichst noch einen tieferen.' : '');
+  if (cu.off > 2.5 || Math.abs(w - hub) > hub * 0.05) el.style.color = 'var(--warn)';
+}
+for (const id of ['#c_rcurve', '#c_stroke', '#c_rhub']) $(id).addEventListener('input', curveInfo);
 function fillCfg() {
   $('#c_fhub').value = cfg.front.hub; $('#c_rhub').value = cfg.rear.hub; $('#c_stroke').value = cfg.rear.stroke ?? 65; $('#c_prog').value = cfg.rear.prog ?? 20;
   $('#c_fs0').value = cfg.front.sag[0]; $('#c_fs1').value = cfg.front.sag[1];
   $('#c_rs0').value = cfg.rear.sag[0]; $('#c_rs1').value = cfg.rear.sag[1];
   $('#c_spring').value = cfg.rear.spring; $('#c_hs').value = cfg.hs; $('#c_minlen').value = cfg.minLen ?? 10; $('#c_mindur').value = cfg.minDur ?? 20; $('#c_circ').value = cfg.wheel?.circ ?? 2300; $('#c_mag').value = cfg.wheel?.magnets ?? 1;
-  $('#c_fcal').value = calText(cfg.front.cal); $('#c_rcal').value = calText(cfg.rear.cal);
+  $('#c_fcal').value = calText(cfg.front.cal); $('#c_rcal').value = calText(cfg.rear.cal); $('#c_rcurve').value = calText(cfg.rear.curve); curveInfo();
 }
 fillCfg();
 $('#cf').addEventListener('submit', e => {
@@ -49,7 +58,7 @@ $('#cf').addEventListener('submit', e => {
   const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : d; };
   cfg = { hs: num('#c_hs', 200), minLen: num('#c_minlen', 10), minDur: num('#c_mindur', 20), wheel: { circ: num('#c_circ', 2300), magnets: Math.max(1, Math.round(num('#c_mag', 1))) },
     front: { hub: num('#c_fhub', 160), sag: [num('#c_fs0', 15), num('#c_fs1', 20)], cal: calParse($('#c_fcal').value) },
-    rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, stroke: num('#c_stroke', 65), prog: Math.max(0, Math.min(60, isFinite(parseFloat($('#c_prog').value)) ? parseFloat($('#c_prog').value) : 20)), cal: calParse($('#c_rcal').value) } };
+    rear: { hub: num('#c_rhub', 160), sag: [num('#c_rs0', 25), num('#c_rs1', 32)], spring: $('#c_spring').value, stroke: num('#c_stroke', 65), prog: Math.max(0, Math.min(60, isFinite(parseFloat($('#c_prog').value)) ? parseFloat($('#c_prog').value) : 20)), cal: calParse($('#c_rcal').value), curve: calParse($('#c_rcurve').value) } };
   lsSet(LS.cfg, cfg);
   const curName = cur?.name;
   runs = runs.map(rebuild);

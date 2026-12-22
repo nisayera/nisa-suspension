@@ -2,12 +2,13 @@
 import zipfile, sys, os, trimesh, numpy as np
 from xml.sax.saxutils import escape
 SRC=sys.argv[1]; OUT=sys.argv[2]; os.makedirs(OUT,exist_ok=True)
-box_teile=lambda v:[(f'Gehaeuse-{v}',1),(f'Deckel-{v}',1),('Kappe-hoch',1),('Kappe-flach',1),('Sattel',2),('Rolle',1),('Achsstift',1),('Gleitlager',3),('Schlitten',1),('Rahmen',1),('Schnurhalter',1)]
+kern=lambda v:[(f'Gehaeuse-{v}',1),(f'Deckel-{v}',1),('Kappe-flach',1),('Sattel',2),('Rolle',1),('Achsstift',1),('Gleitlager',3),('Schlitten',1),('Umlenkrolle',2),('Rahmen',1),('Schnurhalter',1)]
 PL={
- '0-Passungstest':[('Passungstest',1),('Gleitlager',1),('Achsstift',1)],
- '1-Gabel':box_teile('Gabel')+[('Topcap-Klemme',1)],
- '2-Daempfer':box_teile('Daempfer')+[('Anker',1)],
- '3-Logger':[('Logger-unten',1),('Logger-Deckel',1)],
+ '0-Passungstest':[('Passungstest',1),('Gleitlager',1),('Achsstift',1),('Umlenkrolle',1)],
+ '1-Gabel':kern('Gabel')+[('Topcap-Klemme',1)],
+ '2-Daempfer':kern('Daempfer')+[('Huellenhalter',1),('Anker',1)],
+ '3-Logger-klein':[('Mini-unten',1),('Mini-Deckel',1)],
+ '4-Logger-mit-Steckbrett':[('Logger-unten',1),('Logger-Deckel',1),('Kappe-hoch',2)],
 }
 GAP=6; B=256; M=12
 def pack(items):

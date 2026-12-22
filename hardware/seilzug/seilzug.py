@@ -1,34 +1,39 @@
 #!/usr/bin/env python3
-"""Seilzug-Messsystem: alle Druckteile, parametrisch (CadQuery).
+"""Seilzug-Messsystem Version 2: alle Druckteile, parametrisch (CadQuery).
 Achsen im Zusammenbau: z = Laengsrichtung der Box (Schnur geht nach +z raus), y = Tiefe (y=0 Sensorseite, aussen), x = Breite.
+Kraftweg: Hauptschnur wickelt auf der Gewinderille (24 mm), die Innenschnur auf 8 mm. Sie laeuft um die Umlenkrolle am
+Schlitten und endet am Gehaeuse. Gesamtuebersetzung 5,9 : 1, die Hauptschnur kann nicht rutschen.
 Aufruf: python seilzug.py <ausgabeordner>"""
-import cadquery as cq, math, sys, os, json
+import cadquery as cq, math, sys, os
 
 # ---------- Masse (mm) ----------
-D_MAIN, D_SPR = 24.0, 8.0          # Rillen: Hauptschnur, Gummischnur
+D_MAIN, D_SPR = 24.0, 8.0          # Wickeldurchmesser ohne Schnur
 SCHNUR = 0.25
-FLANSCH = 28.0
-SEAT_D, BEAR_T = 16.1, 5.0         # Sitz fuer 688ZZ (8x16x5) oder gedrucktes Gleitlager
+STEIG, RILLE = 1.0, 0.4            # Gewinderille: Steigung, Tiefe
+FLANSCH = 26.6
+SEAT_D, BEAR_T = 12.1, 3.5         # Sitz fuer MR128ZZ (8x12x3,5) oder gedrucktes Gleitlager
 JOURNAL = 7.9
 MAG_D, MAG_T = 4.2, 2.7            # Magnet 3,9 mm, einkleben
 INS_D, INS_T = 4.0, 5.8            # M3-Gewindeeinsatz
 SCR = 3.4
 PCB, PITCH = 23.5, 15.9
-WALL = 2.0
-W = 15.5                           # halbe Innenbreite
-TOP = 16.0                         # Innenkante oben
-SPLIT = 13.6                       # Trennebene Gehaeuse / Deckel
-DEPTH = 26.6                       # Gesamttiefe
-FLOOR = 6.3                        # Innenflaeche des dicken Bereichs
-Y_SPR, Y_MAIN = 10.9, 16.7         # Mitten der Rillen
+WALL = 1.8
+W = 14.0                           # halbe Innenbreite
+TOP = 17.0                         # Innenkante oben
+SPLIT = 10.4                       # Trennebene Gehaeuse / Deckel
+DEPTH = 21.4                       # Gesamttiefe
+FLOOR = 6.3                        # dicker Boden, wo Einsaetze sitzen
+Y_SPR, Y_MAIN = 8.5, 13.2          # Mitten der Rillen
 X_SPR, X_MAIN = D_SPR/2 + SCHNUR/2, D_MAIN/2 + SCHNUR/2
-SL_TOP = -16.0                     # Schlitten-Oberkante, Schnur ganz herausgezogen
-POST = 12.0                        # Schlitten-Oberkante bis Gummizapfen
+PC0 = -22.0                        # Mitte Umlenkrolle, Schnur ganz herausgezogen
+POST = 9.0                         # Umlenkrolle bis Gummischraube
+LANE = 5.9                         # halbe Breite der Schlittenbahn
+KAPPE_Z, KAPPE_X = -23.0, 10.9     # Schrauben der Sensorkappe
 
 VARIANTS = {
     # slide: Schlittenweg, hooks: Haken-Positionen, zi: Innenkante unten, ties: Kabelbinder-Fuehrungen
-    'gabel':    dict(slide=66.0, hooks=[-139.0, -130.0, -121.0, -112.0], zi=-146.0, ties=[-36.0, -122.0]),
-    'daempfer': dict(slide=28.0, hooks=[-100.0, -91.0, -82.0, -73.0], zi=-107.0, ties=[-36.0, -84.0]),
+    'gabel':    dict(slide=34.0, hooks=[-105.0, -96.5], zi=-109.5, ties=[-39.0, -94.0]),
+    'daempfer': dict(slide=14.5, hooks=[-85.5, -77.0], zi=-90.0, ties=[-39.0, -75.0]),
 }
 
 def cylY(d, y0, y1, x=0, z=0):
@@ -43,119 +48,141 @@ def coneZ(d0, d1, z0, z1, x=0, y=0):
 def box(x0, x1, y0, y1, z0, z1):
     return cq.Workplane('XY').box(x1-x0, y1-y0, z1-z0, centered=False).translate((x0, y0, z0))
 
+def kopf(d, D, y, tiefe, auf, x=0, z=0):
+    """Kopfsenkung, die ohne Stuetzen druckt: ueber der Senkung erst Schlitz, dann Quadrat, dann Loch. auf = Druckrichtung in y (+1/-1)"""
+    y0 = y-auf*tiefe; c = cylY(D, min(y0, y), max(y0, y), x=x, z=z)
+    a, b = sorted((y-auf*0.05, y+auf*0.2)); c = c.union(cylY(D, a, b, x=x, z=z).intersect(box(x-d/2, x+d/2, a, b, z-D, z+D)))
+    a, b = sorted((y+auf*0.15, y+auf*0.4)); return c.union(box(x-d/2, x+d/2, a, b, z-d/2, z+d/2))
+
 # ---------- Rolle ----------
-def rolle():
-    r = cylY(JOURNAL, 0.7, 6.6)
-    r = r.union(cylY(10, 6.5, 7.05)).union(cylY(12, 7.0, 7.6)).union(coneY(12, D_SPR, 7.6, 9.6))
-    r = r.union(cylY(D_SPR, 9.5, 12.3)).union(cylY(FLANSCH, 12.2, 12.8)).union(coneY(FLANSCH, D_MAIN, 12.8, 14.8))
-    r = r.union(cylY(D_MAIN, 14.7, 18.7)).union(cylY(FLANSCH, 18.6, 19.8))
-    r = r.cut(cylY(MAG_D, 0.6, 0.7+MAG_T))
-    r = r.cut(coneY(MAG_D+0.7, MAG_D, 0.69, 1.04))
-    r = r.cut(cylY(8.1, 15.2, 19.9)).cut(coneY(8.1, 10.4, 18.66, 19.81))
+def rolle(gewinde=True):
+    r = cylY(JOURNAL, 0.6, 4.9).union(cylY(10, 4.8, 5.35)).union(cylY(11, 5.3, 5.8)).union(coneY(11, D_SPR, 5.8, 7.3))
+    ra = D_MAIN/2 + SCHNUR/2 - 0.177 + RILLE                    # Schnurmitte bleibt auf 24,25 mm Durchmesser
+    r = r.union(cylY(D_SPR, 7.2, 9.8)).union(cylY(FLANSCH, 9.7, 10.2)).union(coneY(FLANSCH, 2*ra, 10.2, 10.2+FLANSCH/2-ra))
+    r = r.union(cylY(2*ra, 11.0, 15.5)).union(cylY(FLANSCH, 15.4, 16.4))
+    if gewinde:                                                 # V-Rille 90 Grad, rechtsgaengig ab Knotenloch Richtung Sensorseite
+        h = 3.4*STEIG
+        pfad = cq.Workplane(obj=cq.Wire.makeHelix(STEIG, h, ra, cq.Vector(0, 0, 0), cq.Vector(0, 0, 1)))
+        t = RILLE
+        v = cq.Workplane('XZ', origin=(0, 0, 0)).polyline([(ra-t, 0), (ra+0.25, t+0.25), (ra+0.25, -t-0.25)]).close().sweep(pfad, isFrenet=True)
+        # Helix entlang +z -> entlang -y, Start bei x=+ra, y=14.8
+        v = v.rotate((0, 0, 0), (1, 0, 0), 90).translate((0, 14.8, 0))
+        r = r.cut(v)
+    r = r.cut(cylY(MAG_D, 0.5, 0.6+MAG_T)).cut(coneY(MAG_D+0.7, MAG_D, 0.59, 0.94))
+    r = r.cut(cylY(8.1, 11.9, 16.5)).cut(coneY(8.1, 10.4, 15.26, 16.41))
     # Hauptschnur: radial aus der Rille in eine Knotentasche (Seite zum Deckel offen)
-    r = r.cut(cylY(4.2, 15.4, 19.9, x=9.0))
-    r = r.cut(cq.Workplane('YZ', origin=(9, 0, 0)).center(Y_MAIN, 0).circle(0.85).extrude(5))
-    # Gummischnur: laengs durch, Knotentasche ebenfalls zum Deckel
-    r = r.cut(cylY(1.7, 12, 19.9, x=-7.4)).cut(cylY(3.6, 17.0, 19.9, x=-7.4))
+    r = r.cut(cylY(4.2, 13.6, 16.5, x=9.0)).cut(cq.Workplane('YZ', origin=(9, 0, 0)).center(14.8, 0).circle(0.8).extrude(5))
+    # Innenschnur: laengs durch, Knotentasche ebenfalls zum Deckel
+    r = r.cut(cylY(1.7, 9.5, 16.5, x=-7.4)).cut(cylY(3.6, 13.8, 16.5, x=-7.4))
     for a in (60, 120, 240, 300):
-        c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
-        r = r.cut(cylY(5.0, 12.1, 19.9, x=8.3*c, z=8.3*s))
+        c, q = math.cos(math.radians(a)), math.sin(math.radians(a))
+        r = r.cut(cylY(5.0, 9.6, 16.5, x=8.3*c, z=8.3*q))
     return r
 def achsstift():
     # Kegel zentriert den Stift in der Rolle; Druck mit dem Steckende nach unten
-    p = cylY(7.85, 15.4, 19.0).edges('<Y').chamfer(0.5).union(coneY(7.85, 10, 18.825, 19.9)).union(cylY(10, 19.85, 20.3))
-    return p.union(cylY(JOURNAL, 20.2, 25.2).edges('>Y').chamfer(0.4))
+    p = cylY(7.85, 12.1, 15.6).edges('<Y').chamfer(0.5).union(coneY(7.85, 10, 15.425, 16.5)).union(cylY(10, 16.45, 16.8))
+    return p.union(cylY(JOURNAL, 16.7, 20.1).edges('>Y').chamfer(0.4))
 def gleitlager():
-    g = cylY(15.9, 0, BEAR_T-0.1).edges('<Y or >Y').chamfer(0.4)
-    return g.cut(cylY(8.25, -1, 6)).cut(coneY(9.0, 8.25, -0.01, 0.4)).cut(coneY(8.25, 9.0, BEAR_T-0.5, BEAR_T-0.09))
+    t = BEAR_T-0.1
+    g = cylY(11.9, 0, t).edges('<Y or >Y').chamfer(0.3)
+    return g.cut(cylY(8.25, -1, 6)).cut(coneY(8.9, 8.25, -0.01, 0.32)).cut(coneY(8.25, 8.9, t-0.32, t+0.01))
 
-# ---------- Schlitten (Oberkante bei z=0) ----------
+# ---------- Schlitten mit Umlenkrolle (Rollenmitte bei z=0) ----------
+def umlenkrolle():
+    g = cylY(10, 7.0, 10.0)
+    v = coneY(10.02, 8.0, 7.49, 8.5).union(coneY(8.0, 10.02, 8.5, 9.51))
+    ring = cylY(11, 7.49, 9.51).cut(v)
+    return g.cut(ring).cut(cylY(3.45, 6, 11))
 def schlitten():
-    x0, x1 = X_SPR-5, X_SPR+5
-    s = box(x0, x1, 6.6, 13.6, -7, 0).edges('|Y').chamfer(0.6)
-    s = s.union(box(x0+1, x1-1, 6.6, 8.6, -16, -6.5).edges('|Y and <Z').chamfer(1.5))
-    s = s.union(cylY(4, 8.5, 13.6, x=X_SPR, z=-POST))
-    s = s.cut(cylZ(1.8, -8, 1, x=X_SPR, y=Y_SPR)).cut(coneZ(1.8, 3.2, -0.7, 0.01, x=X_SPR, y=Y_SPR))
+    s = box(-5.5, 5.5, 2.1, 6.5, -POST-3.4, 4.6).edges('|Y').chamfer(1.0).union(cylY(5.0, 6.4, 6.8))
+    for z in (0, -POST):
+        s = s.cut(cylY(2.9, 0, 9, z=z)).cut(kopf(2.9, 6.0, 5.1, 5, 1, z=z))   # M3x8 von hinten, Kopf versenkt, Schaft ist Achse bzw. Haken
     return s
 
 # ---------- Gehaeuse ----------
 def umriss(zi, y0, y1, fins):
-    zb, zt = zi-WALL, TOP+WALL
-    b = box(-W-WALL, W+WALL, y0, y1, zb, zt).edges('|Y').fillet(3)
-    for z in (zt-6.5, zb+6.5):
-        for s in (-1, 1):
-            b = b.union(box(min(s*(W+0.5), s*(W+10.5)), max(s*(W+0.5), s*(W+10.5)), y0, y1, z-5, z+5).edges('|Y').edges('>X' if s > 0 else '<X').fillet(3))
+    b = box(-W-WALL, W+WALL, y0, y1, zi-WALL, TOP+WALL).edges('|Y').fillet(3)
     for z in fins:
-        for s in (-1, 1):
-            for d in (-6, 6):
-                b = b.union(box(min(s*(W+1), s*(W+4.5)), max(s*(W+1), s*(W+4.5)), y0, y1, z+d-1, z+d+1))
+        for q in (-1, 1):
+            for d in (-6, 6): b = b.union(box(min(q*(W+1), q*(W+WALL+2)), max(q*(W+1), q*(W+WALL+2)), y0, y1, z+d-0.9, z+d+0.9))
     return b
-def lugs(zi):
-    zb, zt = zi-WALL, TOP+WALL
-    return [(s*(W+5.8), z) for z in (zt-6.5, zb+6.5) for s in (-1, 1)]
+def saeulen(zi):
+    return [(-10.7, -15.0), (10.7, -15.0), (-10.7, zi+4.2), (10.7, zi+4.2), (-10.9, 14.6)]
 
 def gehaeuse(v):
-    p = VARIANTS[v]; zi = p['zi']
+    p = VARIANTS[v]; zi = p['zi']; zl = PC0 - p['slide'] - 14
     h = umriss(zi, 0, SPLIT, p['ties'])
-    lx0, lx1 = X_SPR-5.3, X_SPR+5.3                       # Fuehrungsbahn 10,6 breit
     inner = box(-W, W, WALL, SPLIT+1, zi, TOP).edges('|Y').fillet(1.2)
-    solid = box(-W-1, W+1, 0, FLOOR, -24, TOP+1).union(box(lx0-1.8, lx1+1.8, 0, FLOOR, zi-1, -20))
-    h = h.cut(inner.cut(solid))
-    # Fuehrungen und oberer Anschlag
-    zl = SL_TOP - p['slide'] - 18
-    for a, b_ in ((lx0-1.8, lx0), (lx1, lx1+1.8)):
-        h = h.union(box(a, b_, FLOOR-0.5, 13.0, zl, SL_TOP+1.6))
-    h = h.union(box(lx0-0.5, lx0+2.6, FLOOR-0.5, 11.6, SL_TOP, SL_TOP+1.6)).union(box(lx1-2.6, lx1+0.5, FLOOR-0.5, 11.6, SL_TOP, SL_TOP+1.6))
-    # Lager, Magnetfenster
-    h = h.cut(cylY(SEAT_D, 1.2, FLOOR+1)).cut(coneY(SEAT_D, SEAT_D+0.8, FLOOR-0.4, FLOOR+0.01)).cut(cylY(10.5, -1, 2))
-    # Einsaetze: Sensorplatine und Kappe von aussen
+    oben = box(-W-1, W+1, 0, FLOOR, -27.5, TOP+1).cut(box(-LANE, LANE, WALL, FLOOR+1, -40, -13.6))
+    unten = box(-LANE, LANE, 0, FLOOR, zi-1, max(p['hooks'])+5)
+    innen = inner.cut(oben).cut(unten)
+    for x, z in saeulen(zi): innen = innen.cut(cylY(7.2, 0, SPLIT, x=x, z=z)).cut(box(min(x, x*1.5), max(x, x*1.5), 0, SPLIT, z-3.6, z+3.6))
+    h = h.cut(innen)
+    for q in (-1, 1): h = h.union(box(min(q*LANE, q*(LANE+1.3)), max(q*LANE, q*(LANE+1.3)), 1.0, 8.0, zl, -17.2))
+    h = h.union(box(-7.2, -2.2, 1.0, SPLIT, -16.8, -14.2))      # fester Punkt der Innenschnur, zugleich oberer Anschlag
+    h = h.cut(cylZ(1.6, -18, -13, x=-X_SPR, y=Y_SPR)).cut(coneZ(1.6, 2.8, -14.8, -14.19, x=-X_SPR, y=Y_SPR))
+    h = h.cut(cylY(SEAT_D, 1.0, FLOOR+1)).cut(coneY(SEAT_D, SEAT_D+0.8, FLOOR-0.4, FLOOR+0.01)).cut(cylY(10.2, -1, 2))
     for sx in (-1, 1):
         for sz in (-1, 1): h = h.cut(cylY(INS_D, -1, INS_T, x=sx*PITCH/2, z=sz*PITCH/2))
-        h = h.cut(cylY(INS_D, -1, INS_T, x=sx*11, z=-19))
-    for x, z in lugs(zi): h = h.cut(cylY(INS_D, SPLIT-7.8, SPLIT+1, x=x, z=z))
-    for z in p['hooks']: h = h.cut(cylY(INS_D, FLOOR-INS_T, FLOOR+1, x=X_SPR, z=z))
-    h = h.cut(cylZ(3, zi-5, zi+2, x=-9, y=5))              # Wasserablauf
-    return h
+        h = h.cut(cylY(INS_D, -1, INS_T, x=sx*KAPPE_X, z=KAPPE_Z))
+    for x, z in saeulen(zi): h = h.cut(cylY(INS_D, SPLIT-7.6, SPLIT+1, x=x, z=z))
+    for z in p['hooks']: h = h.cut(cylY(INS_D, FLOOR-INS_T, FLOOR+1, z=z))
+    return h.cut(cylZ(2.5, zi-5, zi+2, x=0, y=8.2))              # Wasserablauf
 
 def deckel(v):
-    p = VARIANTS[v]; zi = p['zi']
+    p = VARIANTS[v]; zi = p['zi']; zl = PC0 - p['slide'] - 14
     d = umriss(zi, SPLIT, DEPTH, p['ties'])
-    d = d.cut(box(-W, W, SPLIT-1, DEPTH-WALL+0.4, zi, TOP).edges('|Y').fillet(1.2))
-    # Lagersitz
-    d = d.union(cylY(SEAT_D+4, 20.4, DEPTH)).cut(cylY(SEAT_D, 20.3, 25.6)).cut(coneY(SEAT_D+0.8, SEAT_D, 20.39, 20.8))
-    # Rippen halten Schlitten und Gummi in der Bahn
-    zl = SL_TOP - p['slide'] - 18
-    for a in (X_SPR-4.4, X_SPR+2.8): d = d.union(box(a, a+1.6, 14.1, DEPTH-1, zl, SL_TOP+0.5))
-    # Zentrierrand, greift ins Gehaeuse (nicht auf Hoehe der Rolle)
-    c, t = 0.2, 1.3
-    rim = box(-W+c, W-c, SPLIT-1.8, SPLIT+0.8, zi+c, TOP-c).edges('|Y').fillet(1.1).cut(box(-W+c+t, W-c-t, 0, 40, zi+c+t, TOP-c-t))
-    rim = rim.cut(box(-W-1, W+1, 0, 40, -24, 13.5)).cut(box(8, W+1, 0, 40, 10, TOP+1)).cut(box(-W-1, -W+2, 0, 40, 10, TOP+1))
-    d = d.union(rim)
-    # Keile tragen den Rand, 45 Grad, ohne Stuetzen druckbar
-    q = c+t
-    for sg in (-1, 1):
-        kx = cq.Workplane('XY', origin=(0, 0, zi+2)).polyline([(sg*(W+0.3), SPLIT-0.5), (sg*(W-q), SPLIT-0.5), (sg*(W-q), SPLIT+0.6), (sg*(W+0.3), SPLIT+0.6+q+0.3)]).close().extrude(-24-zi-2)
-        d = d.union(kx.cut(box(-60, 60, 0, SPLIT, -300, 60)))
-    for z0, sg, x0, x1 in ((zi, 1, -W+2, W-2), (TOP, -1, -W+2, 8)):
-        kz = cq.Workplane('YZ', origin=(x0, 0, 0)).polyline([(SPLIT, z0-sg*0.3), (SPLIT, z0+sg*q), (SPLIT+0.6, z0+sg*q), (SPLIT+0.6+q+0.3, z0-sg*0.3)]).close().extrude(x1-x0)
-        d = d.union(kz)
-    # Schnuraustritt
-    x, y = X_MAIN, Y_MAIN
-    d = d.cut(cylZ(2.6, TOP-2, TOP+4, x=x, y=y)).cut(coneZ(5.2, 2.6, TOP-0.01, TOP+0.8, x=x, y=y)).cut(coneZ(2.6, 5.2, TOP+WALL-0.8, TOP+WALL+0.01, x=x, y=y))
-    for lx, z in lugs(zi): d = d.cut(cylY(SCR, SPLIT-1, DEPTH+1, x=lx, z=z)).cut(cylY(6.3, SPLIT+5, DEPTH+1, x=lx, z=z))
+    innen = box(-W, W, SPLIT-1, DEPTH-WALL, zi, TOP).edges('|Y').fillet(1.2)
+    for x, z in saeulen(zi): innen = innen.cut(cylY(8.6, 0, DEPTH, x=x, z=z)).cut(box(min(x, x*1.5), max(x, x*1.5), 0, DEPTH, z-4.3, z+4.3))
+    d = d.cut(innen)
+    d = d.union(cylY(SEAT_D+3.6, 17.0, DEPTH)).cut(cylY(SEAT_D, 16.5, 20.4)).cut(coneY(SEAT_D+0.8, SEAT_D, 16.99, 17.4))
+    for a in (-3.3, 1.9): d = d.union(box(a, a+1.4, 10.5, DEPTH-1, zl, -17.0))   # halten Umlenkrolle und Gummi auf den Achsen
+    # Dichtrand, greift ins Gehaeuse; Keile tragen ihn ohne Stuetzen
+    c, t = 0.2, 1.2; q = c+t; z0, z1 = zi+9.5, -28.5
+    for g in (-1, 1):
+        d = d.union(box(min(g*(W-c), g*(W-q)), max(g*(W-c), g*(W-q)), SPLIT-1.6, SPLIT+0.6, z0, z1))
+        d = d.union(cq.Workplane('XY', origin=(0, 0, z0)).polyline([(g*(W+0.3), SPLIT), (g*(W-q), SPLIT), (g*(W-q), SPLIT+0.6), (g*(W+0.3), SPLIT+0.9+q)]).close().extrude(z1-z0))
+    for zz, g, x0, x1 in ((zi, 1, -5.8, 5.8), (TOP, -1, -5.5, 7.8)):
+        a, b = sorted((zz+g*c, zz+g*q))
+        d = d.union(box(x0, x1, SPLIT-1.6, SPLIT+0.6, a, b))
+        d = d.union(cq.Workplane('YZ', origin=(x0, 0, 0)).polyline([(SPLIT, zz-g*0.3), (SPLIT, zz+g*q), (SPLIT+0.6, zz+g*q), (SPLIT+0.9+q, zz-g*0.3)]).close().extrude(x1-x0))
+    # Schnuraustritt mit Aufnahme 5,2 mm: Schaltzughuelle (Daempfer) oder Filzstopfen (Gabel)
+    x, y, zt = X_MAIN, Y_MAIN, TOP+WALL
+    st = box(x-4.1, W+WALL, SPLIT-1.2, DEPTH, zt-0.5, zt+7.5).edges('|Y and >Z').chamfer(1.0)
+    d = d.union(st.cut(box(-60, 60, 0, SPLIT, -99, zt+0.15)))
+    d = d.cut(cylZ(5.2, zt+1.0, zt+9, x=x, y=y)).cut(cylZ(2.0, TOP-1, zt+2, x=x, y=y)).cut(coneZ(5.6, 2.0, TOP-0.01, TOP+1.8, x=x, y=y)).cut(coneZ(5.2, 6.0, zt+7.1, zt+7.51, x=x, y=y))
+    for lx, z in saeulen(zi): d = d.cut(cylY(SCR, SPLIT-2, DEPTH+1, x=lx, z=z)).cut(kopf(SCR, 6.2, SPLIT+5, 8, -1, x=lx, z=z))
     return d
 
-# ---------- Sattel (an der Box und am Rohr), Laenge 24 ----------
-def sattel():
-    y0 = DEPTH; h = 24.0; w = W+WALL+0.25
-    s = box(-w-2.2, w+2.2, y0, y0+2.8, 0, h)
-    for q in (-1, 1): s = s.union(box(min(q*w, q*(w+2.2)), max(q*w, q*(w+2.2)), y0-5, y0+2.8, 0, h))
+# ---------- Sattel ----------
+RAIL, SP, SR = 10.0, 2.0, 3.6                                   # halber Leistenabstand, Plattendicke, Leistenhoehe
+def leisten(y0, h):
+    r = None
     for q in (-1, 1):
-        r = cq.Workplane('XY').polyline([(q*12, y0+2.5), (q*12, y0+7.3), (q*13.2, y0+8.5), (q*16.5, y0+8.5), (q*19.6, y0+2.5)]).close().extrude(h)
-        s = s.union(r)
-    # Kabelbinder-Rinne in der Mitte: seitliche Lippen dort ausgespart, passt zwischen die Fuehrungen der Box
-    for q in (-1, 1): s = s.cut(box(min(q*(w-1), q*(w+5)), max(q*(w-1), q*(w+5)), y0-6, y0+2.0, h/2-7.3, h/2+7.3))
-    return s.edges('|Z and <Y').chamfer(0.5)
+        a = cq.Workplane('XY').polyline([(q*RAIL, y0-0.3), (q*RAIL, y0+SR-1.0), (q*(RAIL+1.0), y0+SR), (q*(RAIL+3.4), y0+SR), (q*(RAIL+5.4), y0-0.3)]).close().extrude(h)
+        r = a if r is None else r.union(a)
+    return r
+def sattel(h=20.0):
+    y0 = DEPTH; w = W+WALL+0.25
+    s = box(-w-1.8, w+1.8, y0, y0+SP, 0, h)
+    for q in (-1, 1): s = s.union(box(min(q*w, q*(w+1.8)), max(q*w, q*(w+1.8)), y0-4.5, y0+SP, 0, h))
+    s = s.union(leisten(y0+SP, h))
+    for q in (-1, 1): s = s.cut(box(min(q*(w-1), q*(w+5)), max(q*(w-1), q*(w+5)), y0-6, y0+1.2, h/2-7.2, h/2+7.2)).cut(cq.Workplane('YZ', origin=(q*w-(5 if q < 0 else 1), 0, 0)).polyline([(y0+1.2, h/2+7.1), (y0+1.2, h/2+7.2), (y0-5.8, h/2+14.2), (y0-5.8, h/2+7.1)]).close().extrude(6))
+    return s
+
+# ---------- Halter fuer die Schaltzughuelle am Daempfer ----------
+def huellenhalter():
+    """Leisten liegen am Rohr (y+), Huelle steckt von z=0 her, die Schnur tritt bei z=30 aus."""
+    L = 30.0
+    b = cq.Workplane('XY').polyline([(-13.5, 0), (13.5, 0), (13.5, -2.5), (6, -10.6), (-6, -10.6), (-13.5, -2.5)]).close().extrude(L).union(leisten(0, L))
+    b = b.cut(cylZ(5.2, -1, 22, y=-5.6)).cut(coneZ(6.2, 5.2, -0.01, 0.6, y=-5.6)).cut(cylZ(2.0, 20, L+1, y=-5.6)).cut(coneZ(2.0, 5.0, L-1.6, L+0.01, y=-5.6))
+    for z in (7.5, 22.5):                                       # Rinnen fuer zwei Kabelbinder bis 5 mm
+        def rinne(t, z0, z1):                                   # t = Tiefe; oben laeuft sie unter 45 Grad aus
+            i = cq.Workplane('XY', origin=(0, 0, z0-0.01)).polyline([(-13.5+t, 1), (13.5-t, 1), (13.5-t, -2.5+0.4*t), (6-0.5*t, -10.6+t), (-6+0.5*t, -10.6+t), (-13.5+t, -2.5+0.4*t)]).close().extrude(z1-z0+0.02)
+            return box(-20, 20, -12, 0, z0, z1).cut(i)
+        b = b.cut(rinne(1.2, z-2.8, z+2.8))
+        for k in range(1, 6): b = b.cut(rinne(1.2-0.2*k, z+2.8+0.2*(k-1), z+2.8+0.2*k))
+    return b
 
 # ---------- Sensor: Abstandsrahmen und Kappe ----------
 def rahmen(t=2.4):
@@ -166,18 +193,16 @@ def rahmen(t=2.4):
     for sx in (-1, 1):
         for sz in (-1, 1): f = f.cut(cylY(SCR, -t-1, 1, x=sx*PITCH/2, z=sz*PITCH/2))
     return f
-def kappe(hi):
-    """hi = Innenhoehe ueber der Boxflaeche"""
-    i, w = 12.9, 1.8; o = i+w; zt = TOP+WALL+0.25
+def kappe(hi, kw, kh):
+    """hi = Innenhoehe ueber der Boxflaeche, kw x kh = Kabelausgang"""
+    i, w = 12.8, 1.8; o = i+w; zt = TOP+WALL+0.25; ze = KAPPE_Z-4.2
     k = box(-o, o, -hi-w, 0, -o, zt+w).edges('|Y').fillet(2.5).edges('<Y').chamfer(0.8)
-    k = k.cut(box(-i, i, -hi, 1, -i, i).edges('|Y').fillet(1.5)).cut(box(-i, i, -hi, 1, i-2, TOP-0.5))
+    k = k.cut(box(-i, i, -hi, 1, -i, i).edges('|Y').fillet(1.5))
     k = k.union(box(-o+2, o-2, -1, 5, zt, zt+w))                       # Haken ueber die Oberkante
-    # Schraublaschen gehen bis zur Aussenflaeche durch, damit sie ohne Stuetzen drucken
-    for sx in (-1, 1):
-        e = box(min(sx*6.2, sx*o), max(sx*6.2, sx*o), -hi-w, 0, -24.5, -o+0.5).edges('|Y and <Z').fillet(2.5)
-        k = k.union(e).cut(cylY(SCR, -hi-w-1, 1, x=sx*11, z=-19)).cut(cylY(6.3, -hi-w-1, -4, x=sx*11, z=-19))
-    k = k.cut(box(-6, 6, -7, 1, -26, -i+1))                             # Kabelaustritt unten, 12 x 7
-    return k
+    for q in (-1, 1):                                                  # Schraublaschen gehen durch, drucken ohne Stuetzen
+        e = box(min(q*6.4, q*o), max(q*6.4, q*o), -hi-w, 0, ze, -o+0.5).edges('|Y and <Z').fillet(2.5)
+        k = k.union(e).cut(cylY(SCR, -hi-w-1, 1, x=q*KAPPE_X, z=KAPPE_Z)).cut(kopf(SCR, 6.2, -4, hi+w, 1, x=q*KAPPE_X, z=KAPPE_Z))
+    return k.cut(box(-kw/2, kw/2, -kh, 1, -o-1, -i+1))
 
 # ---------- Gabel: Klemme auf den 32er-Sechskant der Topcap ----------
 def zwoelfkant(af, z0, z1):
@@ -188,14 +213,14 @@ def topcap_klemme(af=32.4):
     # z=0 Unterseite, Sechskant steckt von unten in 4,2 mm Tasche, Lippe liegt oben auf den Ecken
     H = 6.0
     k = cylZ(46, 0, H)
-    k = k.union(box(18, 54, -8, 8, 0, H).edges('|Z and >X').fillet(4)).union(cq.Workplane('XY').polyline([(12, 19.5), (34, 8), (34, -8), (12, -19.5)]).close().extrude(H))
+    k = k.union(box(18, 51, -8, 8, 0, H).edges('|Z and >X').fillet(4)).union(cq.Workplane('XY').polyline([(12, 19.5), (32, 8), (32, -8), (12, -19.5)]).close().extrude(H))
     k = k.union(box(-31, -15, -7.5, 7.5, 0, H).edges('|Z and <X').fillet(2))
     k = k.cut(zwoelfkant(af, -1, 4.2)).cut(cylZ(30.4, -1, H+1))
     k = k.cut(box(-40, -10, -1.25, 1.25, -1, H+1))                       # Klemmschlitz
     ax = cq.Workplane('XZ', origin=(0, 20, 0)).center(-26.6, H/2)
     k = k.cut(ax.circle(SCR/2).extrude(40))
     k = k.cut(cq.Workplane('XZ', origin=(0, 8, 0)).center(-26.6, H/2).polygon(6, 6.5).extrude(2.6))   # M3-Mutter
-    k = k.cut(cq.Workplane('XY').center((29.5+50)/2, 0).slot2D(50-29.5+3.4, 3.5).extrude(H))
+    k = k.cut(cq.Workplane('XY').center((27+47)/2, 0).slot2D(47-27+3.4, 3.5).extrude(H))
     return k
 
 # ---------- Schnurhalter (Gabel und Daempfer) ----------
@@ -259,31 +284,61 @@ def logger_deckel():
         for sy in (-1, 1): d = d.union(cylZ(7.4, z-2.8, z+0.1, x=sx*(LI/2-3.4), y=sy*(LB/2-3.4)).cut(cylZ(SCR, 0, 90, x=sx*(LI/2-3.4), y=sy*(LB/2-3.4))).intersect(box(-LI/2+0.25, LI/2-0.25, -LB/2+0.25, LB/2-0.25, 0, 90)))
     return d
 
+# ---------- Kleines Logger-Gehaeuse: nur ESP32 DevKit (51,5 x 28,4 mm), angeloetete Kabel, ohne SD-Karte ----------
+EL, EB = 51.5, 28.4
+KX0, KX1, KY0, KY1, KH = -0.4, 62.0, -0.5, 28.9, 19.6           # Innenraum, Platine liegt bei z 12,0 bis 13,6
+KS = [(57.6, 3.6), (57.6, 24.8)]
+def mini_unten():
+    w = 1.9
+    g = box(KX0-w, KX1+w, KY0-w, KY1+w, 0, KH).edges('|Z').fillet(2.5).cut(box(KX0, KX1, KY0, KY1, w, KH+1))
+    for x0, x1 in ((KX0-0.5, 3.3), (48.6, 53.6)):
+        for y0, y1 in ((KY0-0.5, 3.4), (EB-3.4, KY1+0.5)):
+            g = g.union(box(x0, x1, y0, y1, 0, 12.0))
+            if x0 > 40: g = g.union(box(EL+0.4, 53.6, y0, y1, 11, 14.6))
+    for x, y in KS: g = g.union(cylZ(7.4, 0, KH, x=x, y=y)).union(box(x, KX1+0.5, y-3.7, y+3.7, 0, KH).intersect(box(0, KX1+w, KY0-w, KY1+w, 0, 99)))
+    for x, y in KS: g = g.cut(cylZ(INS_D, KH-6.5, KH+1, x=x, y=y))
+    g = g.cut(box(KX0-w-1, KX0+0.1, 14.2-6.2, 14.2+6.2, 11.4, 19.0-0.0)).cut(box(KX0-w-1, KX0+0.1, 14.2-6.2, 14.2+6.2, 18.9, KH+1))
+    for y in (11.0, 17.4): g = g.cut(box(KX1-1, KX1+w+1, y-2.4, y+2.4, KH-6, KH+1))
+    for y in (3.5, 24.9): g = g.cut(box(KX0-1.3, KX0+0.1, y-3, y+3, KH-3.4, KH-1.6))              # Schlitze fuer die Deckelnasen
+    for q, y0, y1 in ((-1, KY0-w-7, KY0-w+1), (1, KY1+w-1, KY1+w+7)):
+        e = box(14, 44, y0, y1, 0, 3.2).edges('|Z').edges('<Y' if q < 0 else '>Y').fillet(2.5)
+        sy0 = y0+2 if q < 0 else y1-5.2
+        g = g.union(e.cut(box(18, 40, sy0, sy0+3.2, -1, 5)))
+    return g
+def mini_deckel():
+    w = 1.9
+    d = box(KX0-w, KX1+w, KY0-w, KY1+w, KH, KH+1.8).edges('|Z').fillet(2.5)
+    d = d.union(box(KX0-w, KX0-0.2, 14.2-5.9, 14.2+5.9, KH-0.6, KH+0.5))
+    for y in (3.5, 24.9):                                          # Nasen: kurzer Steg mit Haken nach aussen
+        d = d.union(box(KX0+0.2, KX0+1.8, y-2.7, y+2.7, KH-3.2, KH+0.5)).union(cq.Workplane('XZ', origin=(0, y+2.7, 0)).polyline([(KX0+0.3, KH-3.2), (KX0-0.9, KH-3.2), (KX0-0.9, KH-2.9), (KX0+0.3, KH-1.7)]).close().extrude(5.4))
+    for x, y in ((50.0, 1.7), (50.0, EB-1.7)): d = d.union(cylZ(3.0, 13.8, KH+0.5, x=x, y=y))        # halten die Platine unten
+    for y in (11.0, 17.4): d = d.union(box(KX1+0.2, KX1+w, y-2.2, y+2.2, KH-1.4, KH+0.5))
+    for x, y in KS: d = d.cut(cylZ(SCR, KH-1, KH+5, x=x, y=y))
+    return d
+
 # ---------- Passungstest ----------
 def passungstest():
-    p = box(0, 58, 0, 22, 0, 6.3).edges('|Z').fillet(3)
-    p = p.cut(cylZ(SEAT_D, 1.2, 7, x=11, y=11)).cut(cylZ(10.5, -1, 3, x=11, y=11))
-    p = p.cut(cylZ(INS_D, 6.3-INS_T, 7, x=26, y=6)).cut(cylZ(SCR, -1, 7, x=26, y=16))
-    for i, d in enumerate((4.0, 4.1, 4.2, 4.3)): p = p.cut(cylZ(d, 3.6, 7, x=34+i*6.5, y=6))
-    for i in range(4):                                                       # Punkte zaehlen: 1 = 4,0 ... 4 = 4,3
-        for j in range(i+1): p = p.cut(cylZ(1.0, 5.7, 7, x=34+i*6.5-1.8+j*1.2, y=10.2))
-    p = p.cut(cylZ(2.6, -1, 7, x=36, y=16.5)).cut(cylZ(8.1, 1.2, 7, x=48, y=16))
-    return p
+    p = box(0, 58, 0, 20, 0, 6.3).edges('|Z').fillet(3)
+    p = p.cut(cylZ(SEAT_D, 1.0, 7, x=9.5, y=10)).cut(cylZ(10.2, -1, 3, x=9.5, y=10))
+    p = p.cut(cylZ(INS_D, 6.3-INS_T, 7, x=22, y=5.5)).cut(cylZ(5.2, 1.0, 7, x=22, y=14))
+    for i, dd in enumerate((4.0, 4.1, 4.2, 4.3)):
+        p = p.cut(cylZ(dd, 3.6, 7, x=32+i*6.8, y=5.5))
+        for j in range(i+1): p = p.cut(cylZ(1.0, 5.7, 7, x=32+i*6.8-1.8+j*1.2, y=9.6))
+    return p.cut(cylZ(8.1, 1.0, 7, x=36, y=15)).cut(cylZ(3.3, -1, 7, x=48, y=15))
 
-# Druckausrichtung: Drehung (Achse, Winkel) damit die gewuenschte Flaeche unten liegt
-PRINT = {
-    'Rolle': ((1, 0, 0), -90), 'Achsstift': ((1, 0, 0), 90), 'Gleitlager': ((1, 0, 0), 90), 'Schlitten': ((1, 0, 0), 90),
-    'Gehaeuse': ((1, 0, 0), 90), 'Deckel': ((1, 0, 0), -90), 'Sattel': None, 'Rahmen': ((1, 0, 0), 90), 'Kappe': ((1, 0, 0), 90),
-    'Topcap-Klemme': ((1, 0, 0), 180), 'Schnurhalter': ((1, 0, 0), 180), 'Anker': None, 'Logger-unten': None, 'Logger-Deckel': ((1, 0, 0), 180), 'Passungstest': None,
-}
+X90, X_90, X180 = ((1, 0, 0), 90), ((1, 0, 0), -90), ((1, 0, 0), 180)
+# Druckausrichtung: Drehung (Achse, Winkel), damit die gewuenschte Flaeche unten liegt
+PRINT = {'Rolle': X_90, 'Achsstift': X90, 'Gleitlager': X90, 'Umlenkrolle': X90, 'Schlitten': X90, 'Gehaeuse': X90, 'Deckel': X_90, 'Sattel': None,
+    'Huellenhalter': None, 'Rahmen': X90, 'Kappe': X90, 'Topcap-Klemme': X180, 'Schnurhalter': X180, 'Anker': None, 'Logger-unten': None,
+    'Logger-Deckel': X180, 'Mini-unten': None, 'Mini-Deckel': X180, 'Passungstest': None}
 def teile():
     return {
-        'Rolle': rolle(), 'Achsstift': achsstift(), 'Gleitlager': gleitlager(), 'Schlitten': schlitten(),
+        'Rolle': rolle(), 'Achsstift': achsstift(), 'Gleitlager': gleitlager(), 'Umlenkrolle': umlenkrolle(), 'Schlitten': schlitten(),
         'Gehaeuse-Gabel': gehaeuse('gabel'), 'Deckel-Gabel': deckel('gabel'),
         'Gehaeuse-Daempfer': gehaeuse('daempfer'), 'Deckel-Daempfer': deckel('daempfer'),
-        'Sattel': sattel(), 'Rahmen': rahmen(), 'Kappe-flach': kappe(12.5), 'Kappe-hoch': kappe(25.0),
+        'Sattel': sattel(), 'Huellenhalter': huellenhalter(), 'Rahmen': rahmen(), 'Kappe-flach': kappe(9.8, 6.5, 5.5), 'Kappe-hoch': kappe(25.0, 12, 7),
         'Topcap-Klemme': topcap_klemme(), 'Schnurhalter': schnurhalter(), 'Anker': anker(),
-        'Logger-unten': logger_unten(), 'Logger-Deckel': logger_deckel(), 'Passungstest': passungstest(),
+        'Mini-unten': mini_unten(), 'Mini-Deckel': mini_deckel(), 'Logger-unten': logger_unten(), 'Logger-Deckel': logger_deckel(), 'Passungstest': passungstest(),
     }
 def druck(name, w):
     key = next(k for k in sorted(PRINT, key=len, reverse=True) if name.startswith(k))

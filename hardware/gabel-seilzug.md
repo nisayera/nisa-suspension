@@ -10,31 +10,37 @@ Bebilderte Bauanleitung mit Druckplatten: <https://nisayera.github.io/nisa-suspe
 - `dyn.c`: Zeitsimulation der Schnur bei harten Schlägen.
 - `step/`, `stl/`: fertige Einzelteile.
 
-## Aufbau
+## Aufbau (Version 2)
 
-Die Hauptschnur liegt auf einer Rille mit 24 mm Durchmesser, die Gummischnur auf 8 mm. Mit der Schnurdicke ergibt das eine Übersetzung von 2,94 : 1 und 76,2 mm Weg je Umdrehung. Der Sensor löst 4096 Schritte je Umdrehung auf, also 0,019 mm.
+Die Hauptschnur liegt in einer Gewinderille (Steigung 1 mm) mit 24,25 mm Wickeldurchmesser: 76,2 mm Weg je Umdrehung, 0,019 mm je Sensorschritt. Die Innenschnur wickelt auf 8 mm und läuft um eine Umlenkrolle am Schlitten. Zusammen ergibt das 5,9 : 1 zwischen Hauptschnur und Schlitten.
 
 | | Gabel | Dämpfer |
 |---|---|---|
-| Schlittenweg | 66 mm | 28 mm |
-| nutzbarer Schnurweg | 194 mm | 82 mm |
-| Gummi gespannt von / bis | 45 / 111 mm | 44 / 72 mm |
-| Außenmaß mit Laschen | 52 × 166 × 27 mm | 52 × 127 × 27 mm |
+| Schlittenweg | 34 mm | 14,5 mm |
+| nutzbarer Schnurweg | 200 mm | 85 mm |
+| Gummi gespannt von / bis | 40 / 74 mm | 40 / 54,5 mm |
+| Außenmaß mit Stegen und Stutzen, ohne Kappe und Sattel | 36 × 138 × 21 mm | 36 × 118 × 21 mm |
+| Version 1 zum Vergleich | 52 × 166 × 27 mm | 52 × 127 × 27 mm |
+
+Am Dämpfer kann die Schnur durch eine Zughülle laufen. Der `Huellenhalter` stützt das eine Ende am Ausgleichsbehälter ab, der Stutzen am Deckel (5,2 mm) das andere.
 
 ## Schnurverhalten (gerechnet, nicht gemessen)
 
-Die Schnur kann nur ziehen. Federt die Gabel schneller ein, als das Gummi die Rolle beschleunigt, hängt sie kurz durch, und der Messwert hinkt um diesen Betrag nach. Trägheit der Rolle mit Achsstift laut CAD: 3,5e-7 kg m². Werte für gedruckte Gleitlager (Reibwert 0,18 bis 0,30), Gummizug am Schlitten bei voll eingefederter Gabel:
+Die Schnur kann nur ziehen. Federt das Rad schneller ein, als das Gummi die Rolle beschleunigt, hängt sie kurz durch, und der Messwert hinkt um diesen Betrag nach. Annahmen: Reibwert der Gleitlager 0,18 bis 0,30, Umlenkrolle und Schlitten 12 % Verlust, Zughülle mit einem halben Kreis Biegung 30 % Verlust. Gummikraft am Schlitten im eingefederten Zustand:
 
-| Einfedergeschwindigkeit | 3 N | 5 N | 8 N |
+| Fall | 6 N | 10 N | 14 N |
 |---|---|---|---|
-| 4 m/s | 1,3 bis 2,0 mm | 0,7 bis 1,2 mm | 0,4 bis 0,6 mm |
-| 6 m/s | 4,5 bis 16 mm | 1,7 bis 3,7 mm | 1,0 bis 1,6 mm |
-| 8 m/s | 14 bis 30 mm | 3,5 bis 14 mm | 1,9 bis 3,3 mm |
+| Gabel, 4 m/s | 1,8 bis 3,3 mm | 0,9 bis 1,0 mm | 0,6 bis 0,7 mm |
+| Gabel, 6 m/s | 14 bis 19 mm | 3,1 bis 6,1 mm | 1,5 bis 1,7 mm |
+| Dämpfer mit Hülle, 1,6 m/s | 0,4 bis 1,0 mm | 0,2 mm | 0,1 mm |
+| Dämpfer mit Hülle, 2,5 m/s | 4,2 bis 7,6 mm | 0,5 bis 2,4 mm | 0,3 mm |
 
-Daraus folgt: **mindestens 5 N** am eingefederten Ende. Prüfen lässt sich das ohne Waage: Die geschlossene Box muss sich an ihrer eigenen Schnur hochziehen.
+Daraus folgt: etwa **14 N am Schlitten**. An der Hauptschnur sind das rund 2 N, deshalb der 200-Gramm-Test in der Bauanleitung. Die höchste gerechnete Schnurkraft liegt bei gut 40 N, die Sollbruchstelle mit 6 kg darüber.
 
 ## Annahmen, die am Rad noch zu prüfen sind
 
 - Der 32er-Sechskant der Topcap ist mindestens 2 bis 3 mm hoch und frei zugänglich. Die Klemme greift ihn seitlich, eine bestimmte Höhe braucht sie nicht.
-- Außendurchmesser am Tauchrohr 40 bis 60 mm, am Ausgleichsbehälter 34 bis 45 mm. Der Sattel liegt mit zwei Leisten auf und passt sich an.
-- Schnur 38 bis 49 mm von der Holmmitte entfernt, mit gedrehtem Halter ab 31 mm.
+- Außendurchmesser am Tauchrohr 44 bis 56 mm, am Ausgleichsbehälter 34 bis 45 mm. Der Sattel liegt mit zwei Leisten auf und passt sich an.
+- Schnur 35 bis 42 mm von der Holmmitte entfernt (Tauchrohr 44 bis 56 mm).
+- Reibung in der Zughülle bei der tatsächlichen Verlegung.
+- Die Setup-Hinweise der Auswertung beruhen auf Richtwerten, nicht auf Fahrten mit diesem Sensor.

@@ -66,7 +66,7 @@ Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](
 - Die Firmware wird bei jedem Push von GitHub Actions kompiliert. Sensoren und Weboberfläche liefen schon auf einem ESP32. Das Mitzählen der Umdrehungen und das kompakte Format sind nur am Rechner geprüft, die SD-Karte ist noch nicht erfolgreich getestet.
 - Der Seilzug-Sensor ist konstruiert und simuliert, aber noch nicht gebaut und gefahren.
 - Die Schwellen der Setup-Hinweise sind Richtwerte und noch nicht an echten Daten abgeglichen.
-- Gemessen wird mit einer Seilzug-Box der Schnurweg an Gabel und Dämpfer. Hinten rechnet die Webseite den Dämpferhub über eine geschätzte Progression in Radweg um.
+- Gemessen wird mit einer Seilzug-Box der Schnurweg an Gabel und Dämpfer. Hinten rechnet die Webseite den Dämpferhub in Radweg um, über eine geschätzte Progression oder über eine Kurve aus selbst gemessenen Punkten.
 - Rohdaten werden nicht in den gespeicherten Läufen abgelegt, nur Kennzahlen und Histogramme.
 
 ## Ordner
