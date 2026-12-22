@@ -233,19 +233,22 @@ def zwoelfkant(af, z0, z1):
     ru = af/math.sqrt(3)
     a = cq.Workplane('XY', origin=(0, 0, z0)).polygon(6, 2*ru).extrude(z1-z0)
     return a.union(a.rotate((0, 0, 0), (0, 0, 1), 30))
+KL_H = 12.0
 def topcap_klemme(af=32.4):
-    # z=0 Unterseite, Sechskant steckt von unten in 4,2 mm Tasche, Lippe liegt oben auf den Ecken
-    H = 6.0
-    k = cylZ(46, 0, H)
-    k = k.union(box(18, 51, -8, 8, 0, H).edges('|Z and >X').fillet(4)).union(cq.Workplane('XY').polyline([(12, 19.5), (32, 8), (32, -8), (12, -19.5)]).close().extrude(H))
-    k = k.union(box(-31, -15, -7.5, 7.5, 0, H).edges('|Z and <X').fillet(2))
-    k = k.cut(zwoelfkant(af, -1, 4.2)).cut(cylZ(30.4, -1, H+1))
-    k = k.cut(box(-40, -10, -1.25, 1.25, -1, H+1))                       # Klemmschlitz
-    ax = cq.Workplane('XZ', origin=(0, 20, 0)).center(-26.6, H/2)
-    k = k.cut(ax.circle(SCR/2).extrude(40))
-    k = k.cut(cq.Workplane('XZ', origin=(0, 8, 0)).center(-26.6, H/2).polygon(6, 6.5).extrude(2.6))   # M3-Mutter
-    k = k.cut(cq.Workplane('XY').center((27+47)/2, 0).slot2D(47-27+3.4, 3.5).extrude(H))
-    return k
+    """z=0 Unterseite, Sechskant steckt von unten in der 3,4 mm tiefen Tasche, die Lippe liegt oben auf.
+    Der Schnurzug hebelt die Klemme nach aussen, deshalb haelt ein Kabelbinder in der Rille (x -38..-32) sie an der Krone unten."""
+    H, r = KL_H, 25.0
+    k = cylZ(2*r, 0, H)
+    k = k.union(box(18, 51, -8, 8, 0, H).edges('|Z and >X').fillet(4)).union(cq.Workplane('XY').polyline([(12, r-3.5), (32, 8), (32, -8), (12, 3.5-r)]).close().extrude(H))
+    k = k.union(box(-41, -15, -7.5, 7.5, 0, H).edges('|Z and <X').fillet(2))
+    k = k.cut(zwoelfkant(af, -1, 3.4)).cut(cylZ(28, -1, H+1))
+    k = k.cut(box(-50, -10, -1.25, 1.25, -1, H+1))                       # Klemmschlitz
+    k = k.cut(cq.Workplane('XZ', origin=(0, 20, 0)).center(-26.6, 3).circle(SCR/2).extrude(40))
+    k = k.cut(cq.Workplane('XZ', origin=(0, 8, 0)).center(-26.6, 3).polygon(6, 6.5).extrude(2.6))   # M3-Mutter
+    k = k.cut(box(-38.0, -32.4, -10, 10, H-1.2, H+1))                    # Rille fuer den Kabelbinder um die Gabelkrone
+    for q in (-1, 1): k = k.cut(box(-38.0, -32.4, min(q*6.3, q*10), max(q*6.3, q*10), -1, H+1))
+    k = k.cut(cq.Workplane('XY').center(37, 0).slot2D(27.7, 7.8).extrude(H-6))   # Platz fuer Schraubenkopf und Scheibe von unten
+    return k.cut(cq.Workplane('XY').center(37, 0).slot2D(23.4, 3.5).extrude(H))
 
 # ---------- Schnurhalter (Gabel und Daempfer) ----------
 def schnurhalter():

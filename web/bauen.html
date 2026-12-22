@@ -54,12 +54,12 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
 
   <div class="note"><b>Noch ein Prototyp.</b> Die Teile sind am Rechner auf Kollisionen, Druckbarkeit und Schnurverhalten geprüft, aber noch nie an einem Rad gefahren. Eine Box, die sich an der Gabel löst, kann ins Vorderrad geraten. Sichere jede Box mit einem dritten Kabelbinder, prüf vor jeder Fahrt den Sitz und fahr die erste Runde langsam.</div>
 
-  <div class="note"><b>Version 2 vom 22. Dezember 2026.</b> Die Box ist jetzt 36 statt 52 mm breit, 21 statt 27 mm tief und an der Gabel 28 mm kürzer. Teile der ersten Version passen nicht dazu. Lösch die alten Druckdateien, damit nichts durcheinanderkommt.</div>
+  <div class="note"><b>Version 2 vom 22. Dezember 2026.</b> Die Box ist jetzt 36 statt 52 mm breit, 21 statt 27 mm tief und an der Gabel 28 mm kürzer. Teile der ersten Version passen nicht dazu. Lösch die alten Druckdateien, damit nichts durcheinanderkommt. Platte 1 hat seit dem Abend eine verstärkte Topcap-Klemme.</div>
 
   <h2 id="druck">1. Drucken</h2>
   <div class="dl">
     <a href="druck/Platte-0-Passungstest.3mf" download><b>Platte 0: Passungstest</b><span>zuerst drucken, 7 g</span></a>
-    <a href="druck/Platte-1-Gabel.3mf" download><b>Platte 1: Gabel</b><span>74 g</span></a>
+    <a href="druck/Platte-1-Gabel.3mf" download><b>Platte 1: Gabel</b><span>84 g</span></a>
     <a href="druck/Platte-2-Daempfer.3mf" download><b>Platte 2: Dämpfer</b><span>mit Reverse-Haltern für Stahlfederdämpfer, 63 g</span></a>
     <a href="druck/Platte-2b-Daempfer-ohne-Reverse.3mf" download><b>Platte 2b: andere Halter</b><span>nur ohne Reverse-Indikator, 20 g</span></a>
     <a href="druck/Platte-3-Logger-klein.3mf" download><b>Platte 3: kleines Logger-Gehäuse</b><span>ESP32 mit angelöteten Kabeln, 22 g</span></a>
@@ -102,7 +102,7 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
     <tr><td>Schraube M3 × 16 oder 20 mit Mutter</td><td>1</td><td>Klemme auf der Topcap</td></tr>
     <tr><td>Unterlegscheiben M3</td><td>4</td><td>Schnurhalter</td></tr>
     <tr><td>Kabelbinder 4,8 bis 7,6 mm breit, 300 mm lang</td><td>6, für den Anker 2 mehr</td><td>Für dicke Unterrohre von E-Bikes 450 bis 500 mm lang.</td></tr>
-    <tr><td>Kabelbinder bis 4,8 mm breit</td><td>2</td><td>nur für den Hüllenhalter von Platte 2b</td></tr>
+    <tr><td>Kabelbinder 4,8 mm breit, 250 bis 300 mm lang</td><td>1, für den Hüllenhalter 2 mehr</td><td>hält die Topcap-Klemme an der Gabelkrone</td></tr>
     <tr><td>Kabel, 4 Adern</td><td>2 × etwa 80 cm</td><td></td></tr>
     <tr><td>Klettband 20 mm</td><td>1 bis 2 Stück</td><td>für das Logger-Gehäuse</td></tr>
     <tr><td>Filz oder feiner Schaumstoff, Schutzlack für Platinen</td><td>wenig</td><td>Spritzschutz. Filzgleiter für Stuhlbeine reichen.</td></tr>
@@ -152,10 +152,11 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
   </ol>
 
   <h2 id="gabel">4. An die Gabel</h2>
-  <figure><img src="bauen/gabel.webp" width="716" height="1054" alt="Gabel mit Box, ausgefedert und voll eingefedert"><figcaption>Schema am linken Holm (Luftseite), links ausgefedert, rechts mit 180 mm Federweg.</figcaption></figure>
+  <figure><img src="bauen/gabel.webp" width="712" height="1054" alt="Gabel mit Box, ausgefedert und voll eingefedert"><figcaption>Schema am linken Holm (Luftseite), links ausgefedert, rechts mit 180 mm Federweg.</figcaption></figure>
   <ol>
     <li>Rad entlasten, Gabel ganz ausgefedert.</li>
     <li>Klemme von oben auf den 32er-Sechskant der <b>linken</b> Topcap stecken. Die Ventilkappe bleibt drauf und wird nicht angefasst. Der Arm zeigt nach außen oder schräg nach vorn, er lässt sich in 30-Grad-Schritten versetzen. Schraube anziehen, bis nichts mehr wackelt. Die Topcap selbst dabei nicht mitdrehen.</li>
+    <li><b>Kabelbinder um die Gabelkrone:</b> Hinten hat die Klemme eine Rille. Leg einen Kabelbinder (4,8 mm) hinein, führ ihn unter der Krone durch und zieh ihn stramm. Er ist Pflicht: Ohne ihn hebelt der Schnurzug die Klemme nach außen, und sie bricht rechnerisch schon weit unter der Last, die ein harter Schlag bringt. Er darf keine Leitung einklemmen und beim Lenken nirgends anstoßen.</li>
     <li>Zwei Sättel hinten auf die Box stecken, je ein Stück Schlauch zwischen Sattel und Tauchrohr. Box außen an das linke Tauchrohr halten, <b>Oberkante knapp unter dem Abstreifer</b>, Schnuraustritt genau unter dem Arm.</li>
     <li>Zwei Kabelbinder zwischen den Führungsstegen um Box und Rohr legen und fest anziehen. Nicht über Bremsleitung oder Schutzblech. Einen dritten Kabelbinder als Sicherung dazu.</li>
     <li>Schnurhalter mit M3 × 10 und Scheibe von unten in den Schlitz des Arms schrauben, sodass die Schnur senkrecht läuft. Passt der Abstand nicht, dreh den Halter um 180 Grad.</li>

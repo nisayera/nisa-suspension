@@ -39,6 +39,18 @@ Die Schnur kann nur ziehen. Federt das Rad schneller ein, als das Gummi die Roll
 
 Daraus folgt: etwa **14 N am Schlitten**. An der Hauptschnur sind das rund 2 N, deshalb der 200-Gramm-Test in der Bauanleitung. Die höchste gerechnete Schnurkraft liegt bei gut 40 N, die Sollbruchstelle mit 6 kg darüber.
 
+## Belastung mit 60 N Schnurzug (gerechnet, nicht gemessen)
+
+Solver von Claudes 3D Builds, gedrucktes PETG, 4 Wände, 25 % Füllung, kurze Last. Ziel war ein Sicherheitsfaktor von mindestens 2.
+
+| Teil | Faktor |
+|---|---|
+| Topcap-Klemme, 12 mm hoch, mit Kabelbinder um die Krone | 2,6 |
+| `Reverse-Schnur` | 3,7 |
+| `Reverse-Huelle` | 5,4 |
+
+Die erste Klemme (6 mm hoch, ohne Kabelbinder) kam nur auf 0,35. Ein schlechter Druck kann deutlich unter diesen Werten liegen. Nicht gerechnet: Dauerlast, Wärme, Ermüdung, Schrauben und die übrigen Teile.
+
 ## Annahmen, die am Rad noch zu prüfen sind
 
 - Der 32er-Sechskant der Topcap ist mindestens 2 bis 3 mm hoch und frei zugänglich. Die Klemme greift ihn seitlich, eine bestimmte Höhe braucht sie nicht.
