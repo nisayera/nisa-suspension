@@ -1,53 +1,40 @@
-# Gabelsensor: Seilzug-Box (Entwurf)
+# Seilzug-Box für Gabel und Dämpfer
 
-Stand: Entwurf vor dem Bau in SolidCraft. Maße der Fox 38 fehlen noch (siehe unten).
+Bebilderte Bauanleitung mit Druckplatten: <https://nisayera.github.io/nisa-suspension/bauen.html>
 
-## Prinzip
+## Ordner `seilzug/`
 
-- Oben: **Ausleger auf der Luft-Topcap** (linker Holm). Er sitzt mit einer Sechskant-Tasche auf dem 32er-Sechskant und wird von der normalen Ventilkappe gehalten. Am äußeren Ende sitzt die Öse für die Hauptschnur.
-- Unten: **Box am Casting**, mit zwei Schellen um das Tauchrohr.
-- In der Box: **Stufenrolle** auf zwei Kugellagern 688ZZ. Die Hauptschnur liegt auf der großen Rille (24 mm), die Federschnur auf der kleinen (8 mm). Übersetzung 3 : 1.
-- Die Federschnur zieht einen **Schlitten**, eine **Zugfeder** zieht den Schlitten nach unten und hält beide Schnüre gespannt.
-- **Messung:** Magnet (diametral, Ø 4 mm) mittig im gedruckten Achszapfen der Rolle, AS5600 außen an der Gehäusewand davor, Abstand 1 bis 1,5 mm. Firmware und Webseite brauchen keine Änderung: mehrere Umdrehungen werden mitgezählt.
+- `seilzug.py`: alle Teile parametrisch (CadQuery). `python seilzug.py out` schreibt STEP und STL, richtig herum für den Druck.
+- `platten.py out platten`: packt die Teile als 3MF auf 256 × 256 mm.
+- `pruef.py`: setzt beide Boxen mit Schrauben, Platine, Gummi und Rohr zusammen und sucht Überschneidungen in mehreren Schlittenstellungen.
+- `dyn.c`: Zeitsimulation der Schnur bei harten Schlägen.
+- `step/`, `stl/`: fertige Einzelteile.
 
-## Parameter
+## Aufbau
 
-| Name | Wert | Bedeutung |
+Die Hauptschnur liegt auf einer Rille mit 24 mm Durchmesser, die Gummischnur auf 8 mm. Mit der Schnurdicke ergibt das eine Übersetzung von 2,94 : 1 und 76,2 mm Weg je Umdrehung. Der Sensor löst 4096 Schritte je Umdrehung auf, also 0,019 mm.
+
+| | Gabel | Dämpfer |
 |---|---|---|
-| `D_main` | 24 mm | Rillendurchmesser Hauptschnur (Umfang 75,4 mm) |
-| `D_spring` | 8 mm | Rillendurchmesser Federschnur |
-| `travel` | 180 mm | maximaler Federweg (Fox 38) |
-| `slide` | travel · D_spring / D_main = 60 mm | Weg des Schlittens |
-| `bearing` | 688ZZ, 8 × 16 × 5 mm | zwei Stück, Sitze 16,05 mm |
-| `axle_d` | 8 mm | gedruckte Achszapfen der Rolle (keine Stahlachse, Stahl verfälscht das Magnetfeld) |
-| `mag_d` × `mag_h` | 4,3 × 2,6 mm Tasche | für den mitgelieferten AS5600-Magneten |
-| `pcb_pitch` | 15,9 mm | Lochabstand des AS5600-Boards |
-| `insert` | M3-Gewindeeinsatz, Loch 4,0 mm | Gehäusehälften |
-| Box außen | ca. 34 × 140 × 32 mm | wird an die Fox-38-Maße angepasst |
-| `hex` | 32 mm SW, Tasche 32,3 mm | Topcap |
-| `plate` | 1,5 mm | Dicke unter der Ventilkappe |
-| `arm_t` | 5 mm | Dicke des Auslegers neben der Kappe |
-| `hex_angle` | offen | Lage der Sechskantflächen zur Krone, aus Foto von oben |
+| Schlittenweg | 66 mm | 28 mm |
+| nutzbarer Schnurweg | 194 mm | 82 mm |
+| Gummi gespannt von / bis | 45 / 111 mm | 44 / 72 mm |
+| Außenmaß mit Laschen | 52 × 166 × 27 mm | 52 × 127 × 27 mm |
 
-## Feder (Zugfeder statt Druckfeder)
+## Schnurverhalten (gerechnet, nicht gemessen)
 
-Eine Druckfeder müsste für 60 mm Schlittenweg plus Vorspannung über 115 mm lang sein, weil sie sonst auf Block geht. Eine Zugfeder hat das Problem nicht.
+Die Schnur kann nur ziehen. Federt die Gabel schneller ein, als das Gummi die Rolle beschleunigt, hängt sie kurz durch, und der Messwert hinkt um diesen Betrag nach. Trägheit der Rolle mit Achsstift laut CAD: 3,5e-7 kg m². Werte für gedruckte Gleitlager (Reibwert 0,18 bis 0,30), Gummizug am Schlitten bei voll eingefederter Gabel:
 
-Anforderung, gerechnet mit Einfedern bis 4 m/s, Rolle ca. 2 g:
+| Einfedergeschwindigkeit | 3 N | 5 N | 8 N |
+|---|---|---|---|
+| 4 m/s | 1,3 bis 2,0 mm | 0,7 bis 1,2 mm | 0,4 bis 0,6 mm |
+| 6 m/s | 4,5 bis 16 mm | 1,7 bis 3,7 mm | 1,0 bis 1,6 mm |
+| 8 m/s | 14 bis 30 mm | 3,5 bis 14 mm | 1,9 bis 3,3 mm |
 
-- Kraft am Schlitten mindestens **4 bis 6 N** bei voll eingefederter Gabel (Schlitten unten, Feder am kürzesten)
-- höchstens etwa **18 N** bei voll ausgefederter Gabel
-- Federweg der Zugfeder mindestens **60 mm plus Vorspannung**, also zulässiger Federweg **80 mm oder mehr**
-- Federrate etwa **0,1 bis 0,2 N/mm**, Außendurchmesser bis 8 mm
+Daraus folgt: **mindestens 5 N** am eingefederten Ende. Prüfen lässt sich das ohne Waage: Die geschlossene Box muss sich an ihrer eigenen Schnur hochziehen.
 
-Der untere Federhaken bekommt mehrere Löcher, damit die Vorspannung einstellbar ist.
+## Annahmen, die am Rad noch zu prüfen sind
 
-## Fehlende Maße (Fox 38)
-
-1. Sechskant der Topcap: Schlüsselweite, Maß über Ecken, Höhe über der Krone
-2. Ventil: Gewindelänge über dem Sechskant, wie weit die Ventilkappe aufschraubt
-3. Foto genau von oben auf die Krone (Lage der Sechskantflächen)
-4. Abstand Ventilmitte bis Außenkante der Krone in Richtung Box
-5. Durchmesser des linken Tauchrohrs, wo die Box sitzen soll
-6. Abstand Krone bis Oberkante Casting bei voll ausgefederter Gabel
-7. Foto der Gabel von der Seite, mit Schutzblech und Bremssattel
+- Der 32er-Sechskant der Topcap ist mindestens 2 bis 3 mm hoch und frei zugänglich. Die Klemme greift ihn seitlich, eine bestimmte Höhe braucht sie nicht.
+- Außendurchmesser am Tauchrohr 40 bis 60 mm, am Ausgleichsbehälter 34 bis 45 mm. Der Sattel liegt mit zwei Leisten auf und passt sich an.
+- Schnur 38 bis 49 mm von der Holmmitte entfernt, mit gedrehtem Halter ab 31 mm.

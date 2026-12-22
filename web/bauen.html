@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seilzug-Sensor bauen · nisa-suspension</title>
+<meta name="description" content="Druckdateien und Bauanleitung für den Seilzug-Federwegsensor an Gabel und Dämpfer.">
+<meta name="theme-color" content="#0a0e12">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(fonts/barlow-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(fonts/barlow-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
+:root{color-scheme:dark;--bg:#0a0e12;--ink:#e8edf2;--mut:#8794a3;--line:#1f2833;--card:#111820;--card2:#17202a;--or:#ff6a2c;--bl:#35c7e2;--ok:#4fd08a;--warn:#ffb54a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Barlow,system-ui,sans-serif;background-image:radial-gradient(1000px 420px at 85% -120px,color-mix(in srgb,var(--or) 14%,transparent),transparent 70%);background-repeat:no-repeat}
+main{max-width:760px;margin:0 auto;padding:clamp(20px,4vw,48px) 18px 60px}
+a{color:var(--bl)}
+.back{color:var(--mut);text-decoration:none;font-weight:600}
+h1{font:700 clamp(40px,7vw,64px)/1.02 "Barlow Condensed",sans-serif;margin:22px 0 10px}
+.lead{color:var(--mut);font-size:19px;margin:0 0 26px;max-width:52ch}
+.card{border:1px solid var(--line);background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--card) 80%,var(--bg)));border-radius:18px;padding:22px}
+.flash{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;justify-content:space-between}
+.ver{color:var(--mut);font-size:15px}
+.ver b{color:var(--ink);font-weight:600}
+
+ol{padding-left:22px;margin:0}ol li{margin:0 0 12px}
+h2{font:700 28px "Barlow Condensed",sans-serif;margin:34px 0 12px}
+.mut{color:var(--mut)}
+code{overflow-wrap:anywhere;background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:15px}
+
+main{max-width:860px}
+h2{font-size:34px;margin:48px 0 12px;scroll-margin-top:16px}h3{font-size:20px;margin:28px 0 8px}
+img{max-width:100%;height:auto;display:block;border-radius:14px;margin:14px 0;background:#f7f7f5}
+figure{margin:0}figcaption{color:var(--mut);font-size:15px}
+table{width:100%;border-collapse:collapse;margin:10px 0 18px}th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:600}
+.tw{overflow-x:auto}
+.dl{display:grid;gap:10px;margin:14px 0}
+.dl a{display:flex;justify-content:space-between;gap:16px;align-items:center;text-decoration:none;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 18px;min-height:56px}
+.dl a{min-width:0}.dl a:hover{border-color:var(--or)}.dl b{font-weight:600}.dl span{color:var(--mut);font-size:15px}
+.note{background:#241c0f;border-radius:14px;padding:14px 18px;margin:16px 0}
+.note b{color:var(--warn)}
+nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 10px}
+h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-direction:column;align-items:flex-start;gap:2px}h1{font-size:40px}img{height:auto!important}}
+:focus-visible{outline:3px solid var(--bl);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">Zur Auswertung</a> · <a class="back" href="flash.html">Firmware aufspielen</a>
+  <h1>Seilzug-Sensor bauen</h1>
+  <p class="lead">Eine Schnur dreht beim Einfedern eine kleine Rolle, ein Magnetsensor zählt mit. Dieselbe Box gibt es lang für die Gabel (bis 180 mm) und kurz für den Dämpfer (bis 75 mm Hub).</p>
+  <nav><a href="#druck">Drucken</a><a href="#teile">Teile</a><a href="#box">Box bauen</a><a href="#gabel">An die Gabel</a><a href="#daempfer">An den Dämpfer</a><a href="#kabel">Verkabeln</a><a href="#einrichten">Einrichten</a><a href="#fehler">Fehler finden</a></nav>
+
+  <div class="note"><b>Noch ein Prototyp.</b> Die Teile sind am Rechner auf Kollisionen, Druckbarkeit und Schnurverhalten geprüft, aber noch nie an einem Rad gefahren. Eine Box, die sich an der Gabel löst, kann ins Vorderrad geraten. Sichere jede Box mit einem dritten Kabelbinder, prüf vor jeder Fahrt den Sitz und fahr die erste Runde langsam.</div>
+
+  <h2 id="druck">1. Drucken</h2>
+  <div class="dl">
+    <a href="druck/Platte-0-Passungstest.3mf" download><b>Platte 0: Passungstest</b><span>zuerst drucken, 8 g</span></a>
+    <a href="druck/Platte-1-Gabel.3mf" download><b>Platte 1: Gabel</b><span>129 g</span></a>
+    <a href="druck/Platte-2-Daempfer.3mf" download><b>Platte 2: Dämpfer</b><span>115 g</span></a>
+    <a href="druck/Platte-3-Logger.3mf" download><b>Platte 3: Logger-Gehäuse</b><span>86 g</span></a>
+  </div>
+  <p>Jede Platte passt auf 256 × 256 mm (Bambu Lab A1). Alle Teile liegen schon richtig herum. Öffne die Datei in Bambu Studio und bestätige, dass nur die Geometrie geladen wird.</p>
+  <table>
+    <tr><th>Material</th><td>PETG. PLA wird im Sommer im Auto weich.</td></tr>
+    <tr><th>Schichthöhe</th><td>0,2 mm, Düse 0,4 mm</td></tr>
+    <tr><th>Wände</th><td>4</td></tr>
+    <tr><th>Füllung</th><td>25 % Gyroid</td></tr>
+    <tr><th>Stützen</th><td><b>aus</b>, kein Teil braucht welche</td></tr>
+  </table>
+  <h3>Passungstest</h3>
+  <ol>
+    <li>Das Gleitlager muss sich von Hand in den großen runden Sitz drücken lassen.</li>
+    <li>Der Achsstift hat in der Mitte einen Kegel. Das Ende <b>ohne</b> Kegel muss sich im Gleitlager leicht drehen. Hakelt es, kurz mit 400er-Papier abziehen.</li>
+    <li>Das Ende <b>mit</b> Kegel muss in das 8-mm-Loch neben dem Rand passen.</li>
+    <li>Der Magnet muss in das Loch mit <b>drei</b> Punkten passen (4,2 mm). So groß ist die Tasche in der Rolle.</li>
+    <li>Ein M3-Gewindeeinsatz muss sich in das 4-mm-Sackloch direkt neben dem Lagersitz einschmelzen lassen.</li>
+  </ol>
+  <p>Passt alles, druck den Rest mit denselben Einstellungen. Ist alles zu eng oder zu weit, stell in Bambu Studio unter Qualität die „X-Y-Lochkompensation“ in Schritten von 0,05 mm nach und druck den Test noch einmal.</p>
+
+  <h2 id="teile">2. Teile, die du brauchst</h2>
+  <div class="tw"><table>
+    <tr><th>Teil</th><th>Menge für beide Boxen</th><th>Hinweis</th></tr>
+    <tr><td>AS5600-Platine mit Magnet</td><td>2</td><td>Platine 23,5 mm, Magnet etwa 4 × 2,5 mm</td></tr>
+    <tr><td>Geflochtene Angelschnur, 0,25 mm</td><td>2 m</td><td>dehnt sich kaum. Kein Nylon (monofil).</td></tr>
+    <tr><td>Kleine Gummibänder</td><td>2 + Reserve</td><td>flach hingelegt 30 bis 36 mm lang, 2 bis 4 mm breit, am besten Silikon-Haargummis</td></tr>
+    <tr><td>M3-Gewindeeinsätze</td><td>30</td><td>Löcher 4,0 mm, höchstens 5,7 mm lang</td></tr>
+    <tr><td>Schrauben M3 × 8</td><td>14</td><td>Platine, Kappe, Schnurklemme</td></tr>
+    <tr><td>Schrauben M3 × 10</td><td>6</td><td>Schnurhalter, Logger-Deckel</td></tr>
+    <tr><td>Schrauben M3 × 12</td><td>10</td><td>Box zuschrauben, Gummihaken</td></tr>
+    <tr><td>Schraube M3 × 16 oder 20 mit Mutter</td><td>1</td><td>Klemme auf der Topcap</td></tr>
+    <tr><td>Unterlegscheiben M3</td><td>4</td><td>Schnurhalter</td></tr>
+    <tr><td>Kabelbinder 4,8 bis 7,6 mm breit, 300 mm lang</td><td>6 + 2 für den Anker</td><td></td></tr>
+    <tr><td>Kabel, 4 Adern</td><td>2 × etwa 80 cm</td><td></td></tr>
+    <tr><td>Klettband 25 mm</td><td>2 Stück</td><td>für das Logger-Gehäuse</td></tr>
+    <tr><td>Alter Schlauch, Kleber, etwas PTFE- oder Silikonfett</td><td></td><td></td></tr>
+  </table></div>
+  <p class="mut">Kugellager sind nicht nötig, die gedruckten Gleitlager reichen für den Anfang. Willst du später aufrüsten: 688ZZ (8 × 16 × 5 mm) passt in dieselben Sitze.</p>
+
+  <h2 id="box">3. Box zusammenbauen</h2>
+  <figure><img src="bauen/explosion.webp" width="1197" height="1109" alt="Explosionszeichnung der Box mit allen Teilen"><figcaption>Von links: Sättel, Deckel mit Lager, Achsstift, Rolle, Lager, Schlitten mit Gummi, Gehäuse, Abstandsrahmen, Platine, Kappe.</figcaption></figure>
+  <h3>Vorbereiten</h3>
+  <ol>
+    <li><b>Gewindeeinsätze einschmelzen</b> (bei PETG etwa 230 °C), bündig und nicht tiefer. Außen am Gehäuse 4 um das runde Fenster und 2 darunter, 4 in die Ecklaschen des Gehäuses, 1 in das <b>unterste</b> Loch der Schlittenbahn. In den Schnurhalter je einen von oben und von unten.</li>
+    <li><b>Magnet</b> mit einem kleinen Tropfen Kleber in den Zapfen der Rolle setzen. Er muss bündig und mittig sitzen. Nichts in den Lagerbereich laufen lassen.</li>
+    <li><b>Achsstift</b> mit dem Kegel voran in die Rolle kleben, bis er ganz aufsitzt.</li>
+    <li>Kleber ganz aushärten lassen.</li>
+  </ol>
+  <h3>Schnüre anknoten</h3>
+  <figure><img src="bauen/rolle.webp" width="1137" height="614" alt="Rolle von beiden Seiten, mit den zwei Knotentaschen"></figure>
+  <ol>
+    <li><b>Hauptschnur</b> (Gabel 70 cm, Dämpfer 50 cm): von der breiten Rille durch das kleine Loch in die größere Knotentasche fädeln, Achterknoten, zurückziehen, bis er in der Tasche verschwindet.</li>
+    <li><b>Gummischnur:</b> durch das kleine Loch in der anderen Tasche fädeln, sodass sie bei der dünnen Rille herauskommt. Knoten in der Tasche.</li>
+    <li>Das andere Ende der Gummischnur von oben durch den Schlitten fädeln und unten verknoten. Abstand von Knoten zu Knoten: <b>Gabel 110 mm, Dämpfer 70 mm</b> (± 5 mm).</li>
+    <li>Jeden Knoten mit einem winzigen Tropfen Sekundenkleber sichern.</li>
+  </ol>
+  <h3>Einlegen</h3>
+  <figure><img src="bauen/innen.webp" width="582" height="1054" style="max-width:min(430px,100%)" alt="Offene Box, links ausgefedert, rechts eingefedert"><figcaption>Blick in das offene Gehäuse. Hauptschnur und Gummischnur laufen beide an der linken Seite der Rolle.</figcaption></figure>
+  <ol>
+    <li>Ein Gleitlager in das Gehäuse drücken, eins in den Deckel. Beide innen dünn fetten.</li>
+    <li>Rolle mit dem Magnetzapfen in das Gehäuse stecken. Sie muss sich ganz leicht drehen.</li>
+    <li>Schlitten in die Bahn legen. M3 × 12 als Haken in das unterste Loch drehen, bis der Kopf etwa 6 mm über dem Boden steht. Gummi über den Zapfen am Schlitten und über die Schraube hängen.</li>
+    <li>Der Schlitten steht jetzt unten. Die Gummischnur läuft links von der Rolle nach unten und ist knapp eine halbe Umdrehung aufgewickelt.</li>
+    <li>Hauptschnur aufwickeln, <b>ohne die Rolle zu drehen</b>: links von oben kommend unter der Rolle hindurch, also gegen den Uhrzeigersinn. <b>Gabel 3 Umdrehungen, Dämpfer 2.</b> Das Ende läuft links nach oben.</li>
+    <li>Das Ende von innen durch das Loch oben im Deckel fädeln. Deckel aufsetzen, 4 × M3 × 12 handfest anziehen.</li>
+  </ol>
+  <div class="note"><b>Der Test, der zählt:</b> Zieh die Schnur ganz heraus. An der Gabelbox müssen es mindestens 190 mm sein, an der Dämpferbox mindestens 75 mm. Halte dann das Schnurende fest und lass die Box daran hängen. Sie muss sich von selbst nach oben ziehen, auch auf den letzten Zentimetern. Tut sie das nicht, ist das Gummi zu schwach oder die Rolle klemmt.</div>
+  <h3>Sensor</h3>
+  <ol>
+    <li>Kabel an die Platine: VCC, GND, SDA, SCL. <b>DIR mit GND verbinden</b>, sonst springt der Wert.</li>
+    <li>Abstandsrahmen auflegen, Platine mit dem <b>Chip zur Box</b> darauf, 4 × M3 × 8 leicht anziehen.</li>
+    <li>Kabel nach unten herausführen. Kappe oben einhaken und mit 2 × M3 × 8 festschrauben. Die hohe Kappe hat Platz für Steckkabel, die flache ist für angelötete Kabel.</li>
+  </ol>
+
+  <h2 id="gabel">4. An die Gabel</h2>
+  <figure><img src="bauen/gabel.webp" width="1100" height="1054" alt="Gabel mit Box, ausgefedert und voll eingefedert"><figcaption>Schema am linken Holm (Luftseite), links ausgefedert, rechts mit 180 mm Federweg.</figcaption></figure>
+  <ol>
+    <li>Rad entlasten, Gabel ganz ausgefedert.</li>
+    <li>Klemme von oben auf den 32er-Sechskant der <b>linken</b> Topcap stecken. Die Ventilkappe bleibt drauf und wird nicht angefasst. Der Arm zeigt nach außen oder schräg nach vorn, er lässt sich in 30-Grad-Schritten versetzen. Schraube anziehen, bis nichts mehr wackelt. Die Topcap selbst dabei nicht mitdrehen.</li>
+    <li>Zwei Sättel hinten auf die Box stecken, je ein Stück Schlauch zwischen Sattel und Tauchrohr. Box außen an das linke Tauchrohr halten, <b>Oberkante knapp unter dem Abstreifer</b>, Schnuraustritt genau unter dem Arm.</li>
+    <li>Zwei Kabelbinder zwischen den Führungsstegen um Box und Rohr legen und fest anziehen. Nicht über Bremsleitung oder Schutzblech. Einen dritten Kabelbinder als Sicherung dazu.</li>
+    <li>Schnurhalter mit M3 × 10 und Scheibe von unten in den Schlitz des Arms schrauben, sodass die Schnur senkrecht läuft. Passt der Abstand nicht, dreh den Halter um 180 Grad.</li>
+    <li>Schnur von unten durch den Halter fädeln. <b>Ganz herausziehen, bis der Schlitten oben anschlägt, dann etwa 6 mm zurücklassen.</b> Zweimal um die obere Schraube mit Scheibe wickeln und festklemmen. Rest abschneiden, aber 5 cm stehen lassen.</li>
+    <li><b>Prüfen:</b> Lenker langsam ganz nach links und rechts drehen. Arm, Box und Kabel dürfen Rahmen, Rad und Leitungen nicht berühren. Danach die Gabel ein paar Mal kräftig einfedern.</li>
+  </ol>
+
+  <h2 id="daempfer">5. An den Dämpfer</h2>
+  <figure><img src="bauen/daempfer.webp" width="1468" height="612" alt="Dämpfer mit Box am Ausgleichsbehälter und Anker an der Schwinge"><figcaption>Schema für einen Stahlfederdämpfer mit Ausgleichsbehälter. Die Box sitzt am Teil, das sich nicht bewegt.</figcaption></figure>
+  <ol>
+    <li>Box mit zwei Sätteln und Schlauch seitlich an den <b>Ausgleichsbehälter</b> setzen, Schnuraustritt nach hinten. Alternativ geht jede feste Stelle am Rahmen. Sie darf Feder und Einstellknöpfe nicht berühren.</li>
+    <li>Kabelbinder so legen, dass kein Verschluss zur Feder zeigt.</li>
+    <li>Anker mit zwei Kabelbindern auf die Schwinge setzen, dicht hinter dem Dämpferauge. Schnurhalter in den Schlitz schrauben.</li>
+    <li>Die Schnur soll ungefähr parallel zum Dämpfer laufen. Bis 15 mm Versatz kosten nur rund 1 % Genauigkeit, und das gleicht das Einrichten aus.</li>
+    <li>Schnur ganz herausziehen, 5 mm zurücklassen, festklemmen.</li>
+    <li><b>Prüfen:</b> Aufs Rad setzen und einfedern. Die Schnur darf nirgends schleifen, die Box darf dich beim Treten nicht am Bein stören.</li>
+  </ol>
+
+  <h2 id="kabel">6. Verkabeln</h2>
+  <div class="tw"><table>
+    <tr><th>AS5600</th><th>Gabel am ESP32</th><th>Dämpfer am ESP32</th></tr>
+    <tr><td>VCC</td><td>3V3</td><td>3V3</td></tr>
+    <tr><td>GND und DIR</td><td>GND</td><td>GND</td></tr>
+    <tr><td>SDA</td><td>GPIO 25</td><td>GPIO 21</td></tr>
+    <tr><td>SCL</td><td>GPIO 26</td><td>GPIO 22</td></tr>
+  </table></div>
+  <p>Strom kommt von der Powerbank über USB. In das Logger-Gehäuse passt ein Steckbrett mit 400 Kontakten (83 × 55 mm) samt ESP32. Eine <b>SD-Karte ist nicht mehr nötig</b>: Ohne Karte nimmt der Logger rund 19 Minuten in den eigenen Speicher auf. Das reicht für mehrere Abfahrten, danach die Dateien aufs Handy laden und löschen.</p>
+  <p>Kabel zur Gabel mit einer Schlaufe am Steuerrohr verlegen, damit der Lenker frei dreht.</p>
+
+  <h2 id="einrichten">7. Einrichten</h2>
+  <ol>
+    <li>Neue <a href="flash.html">Firmware aufspielen</a>. Das ist Pflicht, die alte zählt keine Umdrehungen.</li>
+    <li>Handy mit dem WLAN <b>Fahrwerk-Logger</b> verbinden (Passwort <code>federweg123</code>) und <code>http://192.168.4.1</code> öffnen.</li>
+    <li>Bei Gabel und Dämpfer muss „Magnet: OK“ stehen.</li>
+    <li><b>Einrichten, Schritt 1:</b> Rad entlastet, „Nullpunkt setzen“.</li>
+    <li><b>Schritt 2:</b> Gummiring ans Standrohr und an die Kolbenstange des Dämpfers schieben, kräftig einfedern und halten. Den Weg messen und eintragen, <b>solange es eingefedert ist</b>. Am leichtesten zu zweit, oder du ziehst das Rad mit einem Spanngurt zusammen.</li>
+    <li>In der <a href="./#einst">Auswertung</a> unter Einstellungen den Federweg der Gabel (Fox 38: 180 mm), den Federweg hinten und den Dämpferhub eintragen.</li>
+  </ol>
+  <p>Der Nullpunkt bleibt nach dem Ausschalten gespeichert. <b>Beim Einschalten darf niemand auf dem Rad sitzen</b>, sonst kann sich der Logger um eine Umdrehung (76 mm) verzählen.</p>
+
+  <h2 id="fehler">Fehler finden</h2>
+  <div class="tw"><table>
+    <tr><th>Was du siehst</th><th>Woran es liegt</th></tr>
+    <tr><td>„Kein Magnet“ oder „zu schwach“</td><td>Magnet sitzt zu tief oder die Platine verkehrt herum. Der Chip muss zur Box zeigen.</td></tr>
+    <tr><td>Wert springt wild</td><td>DIR ist nicht mit GND verbunden, oder der falsche Magnet. Er muss diametral magnetisiert sein, wie der beiliegende.</td></tr>
+    <tr><td>Lesefehler steigen</td><td>Kabel zu lang oder Wackelkontakt. Unter 1 m bleiben. Hilft das nicht: je 4,7 kΩ von SDA und SCL nach 3V3.</td></tr>
+    <tr><td>Weg stimmt um genau 76 mm nicht</td><td>Beim Einschalten war das Fahrwerk belastet. Entlasten und neu starten.</td></tr>
+    <tr><td>Weg bleibt vor dem Ende stehen</td><td>Zu wenig Schnurreserve oder zu wenige Umdrehungen auf der Rolle.</td></tr>
+    <tr><td>Schnur hängt nach harten Schlägen durch</td><td>Gummi zu schwach oder gealtert. Ein kürzeres nehmen oder ein zweites dazuhängen.</td></tr>
+  </table></div>
+  <p class="mut">Einzelteile als STEP und STL sowie das parametrische Modell liegen auf <a href="https://github.com/nisayera/nisa-suspension/tree/main/hardware/seilzug">GitHub</a>.</p>
+</main>
+</body>
+</html>

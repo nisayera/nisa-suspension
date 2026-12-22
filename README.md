@@ -36,6 +36,7 @@ Selbstbau-Fahrwerkstelemetrie fürs Mountainbike: ein **ESP32** misst mit **AS56
 
 | | |
 |---|---|
+| [**Seilzug-Sensor bauen**](https://nisayera.github.io/nisa-suspension/bauen.html) | Druckplatten und bebilderte Anleitung für Gabel und Dämpfer |
 | [Teileliste](docs/teileliste.md) | ESP32, AS5600, SD-Modul und Zubehör |
 | [Verkabelung](docs/verkabelung.md) | Pins, LED-Zustände, Magnetabstand, Live-Seite |
 | [Kalibrierung](docs/kalibrierung.md) | Winkel in Millimeter Radweg umrechnen |
@@ -62,9 +63,10 @@ Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](
 ## Status und Grenzen
 
 - Die Webseite ist mit simulierten Daten getestet. Mit echten Fahrten noch nicht.
-- Die Firmware wird bei jedem Push von GitHub Actions auf Kompilierbarkeit geprüft, ist aber **noch nicht auf echter Hardware gelaufen**. Pins, Magnetabstand und Abtastrate müssen sich im Aufbau erst bewähren.
+- Die Firmware wird bei jedem Push von GitHub Actions kompiliert. Sensoren und Weboberfläche liefen schon auf einem ESP32. Das Mitzählen der Umdrehungen und das kompakte Format sind nur am Rechner geprüft, die SD-Karte ist noch nicht erfolgreich getestet.
+- Der Seilzug-Sensor ist konstruiert und simuliert, aber noch nicht gebaut und gefahren.
 - Die Schwellen der Setup-Hinweise sind Richtwerte und noch nicht an echten Daten abgeglichen.
-- Gemessen wird der Winkel am Wippenlager (hinten) bzw. an einem Knickarm (vorn). Die Genauigkeit hängt an der Kalibrierung und am sauberen Sitz des Magneten.
+- Gemessen wird mit einer Seilzug-Box der Schnurweg an Gabel und Dämpfer. Hinten rechnet die Webseite den Dämpferhub über eine geschätzte Progression in Radweg um.
 - Rohdaten werden nicht in den gespeicherten Läufen abgelegt, nur Kennzahlen und Histogramme.
 
 ## Ordner
@@ -72,6 +74,7 @@ Auf der Webseite gibt es den Knopf **Demo-Lauf laden**. Im Ordner [`beispiel/`](
 ```
 firmware/   ESP32-Firmware (Arduino)
 web/        Auswertung im Browser (HTML, JavaScript, ohne Build-Schritt) und Flash-Seite
+hardware/   Seilzug-Box: parametrisches Modell, STEP, STL
 tools/      auswertung.py, ein Auswertungsskript für die Kommandozeile
 docs/       Bauanleitung
 beispiel/   Beispielaufnahme

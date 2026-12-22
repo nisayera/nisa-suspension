@@ -10,7 +10,7 @@ Alle Pins stehen am Anfang von [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](
 | GND | GND |
 | SDA | GPIO 21 |
 | SCL | GPIO 22 |
-| DIR | GND (oder 3V3, um die Drehrichtung umzukehren) |
+| DIR | GND (muss angeschlossen sein, die Drehrichtung stellt die Einrichtung selbst fest) |
 
 ## AS5600 Gabel (Wire1, I²C-Bus 1), optional
 
@@ -61,7 +61,9 @@ Ein Hall-Schalter wie der A3144 (oder ein Reedkontakt) an der Gabel, ein Magnet 
 
 Auf der Webseite unter *Einstellungen* den Radumfang und die Anzahl der Magnete eintragen. Ohne Radsensor nimmt die Auswertung das Tempo vom GPS.
 
-## microSD-Modul (SPI)
+## microSD-Modul (SPI), optional
+
+Ohne Karte nimmt der Logger kompakt in den internen Speicher auf (500 Hz, nur Federwege, rund 19 Minuten). Mit Karte: 1000 Hz, dazu Beschleunigung, GPS und Radsensor.
 
 | Modul | ESP32 |
 |---|---|
@@ -69,7 +71,7 @@ Auf der Webseite unter *Einstellungen* den Radumfang und die Anzahl der Magnete 
 | SCK | GPIO 18 |
 | MISO | GPIO 19 |
 | MOSI | GPIO 23 |
-| VCC | 3V3 (bei Modulen mit eigenem Spannungsregler: 5V) |
+| VCC | 5V/VIN beim blauen Modul mit Spannungsregler, sonst 3V3 |
 | GND | GND |
 
 ## Bedienung
@@ -88,8 +90,8 @@ Taster:
 LED-Zustände:
 
 - **aus:** bereit, WLAN ist an
-- **an:** Aufnahme läuft, WLAN ist aus (kurz aus: Pin gesetzt)
-- **schnelles Blinken:** Fehler (keine SD-Karte, Magnet nicht erkannt oder kein Sensor gefunden)
+- **an:** Aufnahme läuft (kurz aus: Pin gesetzt)
+- **schnelles Blinken:** Fehler (Magnet nicht erkannt oder kein Sensor gefunden)
 
 ## Magnet und Abstand
 
@@ -101,8 +103,9 @@ Die Live-Seite zeigt den Magnetstatus: „kein Magnet“, „zu schwach (zu weit
 Der ESP32 spannt ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern). Unter <http://192.168.4.1> kannst du:
 
 - die Aufnahme **starten, Pins setzen und beenden**
-- den Winkel beider Sensoren live sehen und nullen (für Kalibrierung und Sag) und den Magnetabstand prüfen
-- die Aufnahmen auf der SD-Karte **herunterladen oder löschen**, ohne die Karte herauszunehmen
+- den Federweg live sehen und beide Seilzug-Boxen **einrichten** (Nullpunkt und Weg)
+- Magnet und Lesefehler prüfen
+- die Aufnahmen **herunterladen oder löschen**
 
 Das WLAN bleibt während der Aufnahme an. Der Messtakt läuft auf dem zweiten Prozessorkern mit hoher Priorität und wird davon nicht gebremst. Ob trotzdem Messwerte fehlen, zeigt die Seite während der Aufnahme als „verlorene Messwerte“.
 

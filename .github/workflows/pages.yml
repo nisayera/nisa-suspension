@@ -65,6 +65,12 @@ jobs:
               0xe000 "$BOOTAPP" \
               0x10000 build/fahrwerk_logger.ino.bin
           fi
+          # Einzelteile statt eines Gesamtabbilds: so bleiben Nullpunkt und Aufnahmen im ESP32 beim Aktualisieren erhalten
+          BOOTAPP=$(find ~/.arduino15/packages/esp32 -name boot_app0.bin | head -1)
+          cp build/fahrwerk_logger.ino.bootloader.bin web/firmware/bootloader.bin
+          cp build/fahrwerk_logger.ino.partitions.bin web/firmware/partitions.bin
+          cp "$BOOTAPP" web/firmware/boot_app0.bin
+          cp build/fahrwerk_logger.ino.bin web/firmware/app.bin
           VERSION="$(date -u +%Y-%m-%d)-${GITHUB_SHA::7}"
           cat > web/firmware/manifest.json <<JSON
           {
@@ -72,7 +78,12 @@ jobs:
             "version": "$VERSION",
             "new_install_prompt_erase": false,
             "builds": [
-              { "chipFamily": "ESP32", "parts": [{ "path": "nisa-suspension.bin", "offset": 0 }] }
+              { "chipFamily": "ESP32", "parts": [
+                { "path": "bootloader.bin", "offset": 4096 },
+                { "path": "partitions.bin", "offset": 32768 },
+                { "path": "boot_app0.bin", "offset": 57344 },
+                { "path": "app.bin", "offset": 65536 }
+              ] }
             ]
           }
           JSON
