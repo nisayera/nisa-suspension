@@ -21,6 +21,24 @@ for last in (0,10,30,55):
 for last in (186,190,194):
     c,o=sim('live','halt=0','live','fahrt=40',LAST=last); n=re.search(r'/(RUN_\d+\.BIN)',o)[1]; sim('dl=/'+n); c2,j=js(n); lv=re.findall(r'"mm":(-?[\d.]+)',o)
     soll(f'Einschalten mit ausgehaengter Schnur ({last} mm), dann einhaengen: Anzeige {lv[2:4]}',c==0 and c2==0 and len(lv)>3 and all(abs(float(v))<1 for v in lv[2:4]),o+j)
+# 1c Anschlusstest: jede Verkabelung muss die richtige Meldung geben, ein guter Aufbau keine Warnung
+for name,env,muss,nicht in (
+    ('alles dran, kein SD-Modul',{},['Sensor Gabel: gefunden','Sensor Dämpfer: gefunden','kein Modul angeschlossen'],['->','FEHLT']),
+    ('Gabel nicht angesteckt',dict(SENSOR='10'),['Sensor Gabel: FEHLT','Beide Kabel offen','Sensor Dämpfer: gefunden'],['VERTAUSCHT']),
+    ('Gabel SDA/SCL vertauscht',dict(SENSOR='13'),['Sensor Gabel: FEHLT','VERTAUSCHT'],[]),
+    ('Dämpfer ohne Strom',dict(SENSOR='21'),['Sensor Dämpfer: FEHLT','keinen Strom','Sensor Gabel: gefunden'],[]),
+    ('Dämpfer stumm',dict(SENSOR='41'),['aber der Chip antwortet nicht'],[]),
+    ('beide ohne Strom',dict(SENSOR='22'),['Sensor Gabel: FEHLT','Sensor Dämpfer: FEHLT','Beide Sensoren fehlen gleichzeitig'],['gefunden']),
+    ('beide abgezogen',dict(SENSOR='00'),['Beide Kabel offen','Beide Sensoren fehlen gleichzeitig'],['gefunden']),
+    ('Gabel nur mit alten Einstellungen',dict(SENSOR='15'),['Antwortet mit anderen Einstellungen (200 kHz','Sensor Dämpfer: gefunden'],['Beide Sensoren']),
+    ('Platinen ohne Widerstände, Gabel ab',dict(SENSOR='60'),['Alle vier Kabel','Sensor Dämpfer: gefunden'],['Beide Kabel offen']),
+    ('SD-Modul dran, Karte stumm',dict(SDM='1111',SDA_='FF'),['SD-Modul:','Keine Antwort'],['kein Modul']),
+    ('SD-Karte exFAT',dict(SDM='1111',SDA_='01'),['FAT32'],[]),
+    ('SD-Karte in Ordnung',dict(MITSD=1),['SD-Karte: gefunden'],['->']),
+    ('Strom eingebrochen',dict(RESET=9),['EINGEBROCHEN'],[])):
+    neu(False); c,o=sim('test',**env); soll('Anschlusstest: '+name,c==0 and all(x in o for x in muss) and not any(x in o for x in nicht),o)
+neu(False); c,o=sim('live',SENSOR='13'); soll('Gabel vertauscht: Dämpfer misst weiter',c==0 and '"rear":{"on":true' in o and '"front":{"on":false' in o,o)
+neu(False); c,o=sim('nullen','fahrt=40','dl=/RUN_0001.BIN',SENSOR='15'); c2,j=js('RUN_0001.BIN'); soll('Gabel nur mit langer Wartezeit: Aufnahme stimmt trotzdem',c==0 and c2==0,o+j)
 # 2 voll
 neu(False); c,o=sim('nullen','fahrt=1500','files','fahrt=5','dl=/RUN_0001.BIN','delall','files','fahrt=30','dl=/RUN_0001.BIN'); soll('Speicher voll: stoppt selbst, meldet es, nach Alles-loeschen geht es weiter',c==0 and 'lief noch 0' in o and '500 Interner Speicher voll' in o and '"files":[]' in o,o); print('    '+'\n    '.join(l for l in o.split('\n') if re.match('start|stop|files|del',l))); c2,j=js('RUN_0001.BIN'); soll('  Fahrt danach stimmt',c2==0,j)
 neu(False); sim('nullen'); c,o=sim('fahrt=1500'); c,o=sim('dl=/RUN_0001.BIN'); c2,j=js('RUN_0001.BIN'); soll('volle 19-min-Aufnahme stimmt',c==0 and c2==0,o+j); print('   ',j.strip())

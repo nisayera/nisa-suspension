@@ -4,7 +4,7 @@
   Pflicht ist nur einer der beiden Sensoren, alles andere ist freiwillig:
   - Dämpfer   : Seilzug-Box mit AS5600 an Wire  (I2C0)  SDA=21, SCL=22
   - Gabel     : Seilzug-Box mit AS5600 an Wire1 (I2C1)  SDA=25, SCL=26
-  - microSD   : SPI  CS=5, SCK=18, MISO=19, MOSI=23
+  - microSD   : SPI  CS=5, SCK=18, MISO=19, MOSI=23 (Modul mit Aufdruck 3V3: nur an 3V3)
   - Taster    : GPIO 4 gegen GND (interner Pull-up)
   - LED       : GPIO 2 (Onboard-LED bei den meisten DevKits)
 
@@ -50,6 +50,7 @@
 #include <Preferences.h>
 #include <esp_partition.h>
 #include "flashlog.h"
+#include "anschlusstest.h"
 
 // ---------- Einstellungen ----------
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
@@ -364,6 +365,7 @@ static uint16_t fileValue(const Channel& c, uint16_t raw) {
   return (uint16_t)constrain(c.counts + POS_OFFSET, (int32_t)0, (int32_t)65534);
 }
 
+static Anschlusstest anschluss;
 static bool as5600Setup(Channel& c) {
   c.pointerSet = false;
   c.fails = 0;
@@ -682,6 +684,7 @@ td:last-child{text-align:right;white-space:nowrap}a{color:#35c7e2}
 <div id="chs"></div>
 <div class="k" id="imu" hidden></div>
 <h2>Aufnahmen</h2><div class="s" id="sd"></div><table id="files"></table><button class="del" id="all" onclick="delall()" hidden>Alle Aufnahmen löschen</button><button class="del" id="sdb" onclick="post('sd')" hidden>SD-Karte suchen</button>
+<p class="s">Sensor oder SD-Karte fehlt? <a href="/test">Anschlusstest ansehen</a></p>
 <p class="s">GPS vom Handy: Starte die Aufnahme hier auf der Seite. Dann merkt sich der Logger die Uhrzeit, und die GPX-Datei deiner Handy-App lässt sich in der Auswertung zuordnen.</p>
 </main><div id="msg" role="status"></div><script>
 const $=i=>document.getElementById(i),N={front:['Gabel','b','#35c7e2',180],rear:['Dämpfer','o','#ff7a40',65]};let rec=false,pk={front:0,rear:0};
@@ -928,6 +931,7 @@ static void wifiStart() {
   server.on("/", []() { server.send_P(200, "text/html", LIVE_HTML); });
   server.on("/live", handleLive);
   server.on("/files", handleFiles);
+  server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten\n\n" + anschluss.text + "\nKabel geändert? Logger kurz vom Strom nehmen, dann wird neu gemessen."); });
   server.on("/dl", handleDownload);
   server.on("/del", HTTP_POST, handleDelete);
   server.on("/delall", HTTP_POST, handleDeleteAll);
@@ -1000,6 +1004,11 @@ void setup() {
   pinMode(PIN_WHEEL, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING);
 
+  Serial.println("\n===== Anschlusstest =====");
+  anschluss.neustart();
+  anschluss.leitungenSensor(0, PIN_SDA0, PIN_SCL0);
+  anschluss.leitungenSensor(1, PIN_SDA1, PIN_SCL1);
+
   Wire.begin(PIN_SDA0, PIN_SCL0, I2C_HZ);
   Wire1.begin(PIN_SDA1, PIN_SCL1, I2C_HZ);
   Wire.setTimeOut(5);                                   // ein Wackelkontakt soll den Messtakt nicht lange blockieren
@@ -1010,6 +1019,10 @@ void setup() {
   loadChannel(chFront, Wire1, "f");
   hasRear  = as5600Setup(chRear);
   hasFront = as5600Setup(chFront);
+  anschluss.ohneWiderstand = (hasFront && anschluss.sda[1] == Anschlusstest::OFFEN) || (hasRear && anschluss.sda[0] == Anschlusstest::OFFEN);
+  if (anschluss.sensor(1, "Gabel",   Wire1, PIN_SDA1, PIN_SCL1, I2C_HZ, AS5600_ADDR, hasFront) && !hasFront) hasFront = as5600Setup(chFront);
+  if (anschluss.sensor(0, "Dämpfer", Wire,  PIN_SDA0, PIN_SCL0, I2C_HZ, AS5600_ADDR, hasRear)  && !hasRear)  hasRear  = as5600Setup(chRear);
+  anschluss.beide(hasFront, hasRear);
   rearStatus  = hasRear  ? i2cRead8(Wire,  AS5600_ADDR, REG_STATUS) : -1;
   frontStatus = hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_STATUS) : -1;
   hasIMU = mpuInit();
@@ -1030,7 +1043,10 @@ void setup() {
   while (millis() < until && !hasGPS) { gpsPoll(); delay(5); }
   Serial.printf("GPS: %s\n", hasGPS ? "gefunden" : "fehlt (wird erkannt, sobald es sendet)");
 
-  if (!sdMount()) Serial.println("SD-Karte: keine gefunden, das ist in Ordnung. Aufnahmen gehen in den internen Speicher.");
+  bool sdModul = anschluss.leitungenSd(PIN_SD_CS, 18, 19, 23);
+  if (sdMount()) anschluss.zeile("SD-Karte: gefunden");
+  else if (sdModul) anschluss.sdFehler(PIN_SD_CS);
+  Serial.println("===== Ende Anschlusstest =====\n");
   const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
   digitalWrite(PIN_LED, HIGH);
   flashReady = flashLog.begin(part, []() { delay(1); }, [](const char* t) { Serial.println(t); });

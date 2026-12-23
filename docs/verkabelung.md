@@ -71,8 +71,14 @@ Ohne Karte nimmt der Logger kompakt in den internen Speicher auf (500 Hz, nur Fe
 | SCK | GPIO 18 |
 | MISO | GPIO 19 |
 | MOSI | GPIO 23 |
-| VCC | 5V/VIN beim blauen Modul mit Spannungsregler, sonst 3V3 |
+| VCC | **3V3**, wenn am Modul „3V3“ steht (kleine Platine, nur Widerstände darauf). Nur größere Module mit Spannungsregler und Aufdruck „5V“ kommen an 5V/VIN |
 | GND | GND |
+
+Achtung: Ein Modul mit Aufdruck 3V3 gibt die angelegte Spannung ungebremst an Karte und ESP32 weiter. An 5V können beide kaputtgehen. Die Karte muss FAT32 sein, Karten ab 64 GB sind ab Werk exFAT.
+
+## Anschlusstest
+
+Beim Einschalten misst der Logger jede Leitung und schreibt im Klartext, was fehlt. Zu sehen im [seriellen Monitor](https://nisayera.github.io/nisa-suspension/monitor.html) oder am Handy im WLAN des Loggers unter `http://192.168.4.1/test`. Nach dem Umstecken den Logger kurz vom Strom nehmen, dann misst er neu.
 
 ## Bedienung
 

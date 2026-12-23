@@ -22,6 +22,8 @@ typedef bool boolean;
 #define LOW 0
 #define OUTPUT 1
 #define INPUT_PULLUP 2
+#define INPUT 0
+#define INPUT_PULLDOWN 3
 #define FALLING 2
 #define SERIAL_8N1 0
 #define constrain(v,a,b) ((v)<(a)?(a):((v)>(b)?(b):(v)))
@@ -58,7 +60,7 @@ struct portMUX_TYPE{};
 #define portENTER_CRITICAL(x)
 #define portEXIT_CRITICAL(x)
 // ---- Pins ----
-extern int PIN[64]; inline void pinMode(int p,int m){if(m==INPUT_PULLUP)PIN[p]=1;} inline void digitalWrite(int p,int v){PIN[p]=v;} inline int digitalRead(int p){return PIN[p];} inline int digitalPinToInterrupt(int p){return p;} inline void attachInterrupt(int,void(*)(),int){}
+extern int PIN[64]; extern int AUSSEN[64]; /* 0 offen, 1 Widerstand nach 3V3, 2 auf GND */ inline void pinMode(int p,int m){if(m==INPUT_PULLUP)PIN[p]=1;if(m==INPUT_PULLDOWN)PIN[p]=0;} inline void digitalWrite(int p,int v){PIN[p]=v;} inline int digitalRead(int p){return AUSSEN[p]==1?1:AUSSEN[p]==2?0:PIN[p];} inline int digitalPinToInterrupt(int p){return p;} inline void attachInterrupt(int,void(*)(),int){}
 extern bool LAUT; struct HardwareSerial{HardwareSerial(int=0){} void begin(int,int=0,int=0,int=0){} void setRxBufferSize(int){} int available(){return 0;} int read(){return -1;} size_t write(const uint8_t*,size_t n){return n;} size_t write(uint8_t){return 1;}
   void println(const char*c){if(LAUT)printf("      [ESP32] %s\n",c);} __attribute__((format(printf,2,3))) void printf(const char*f,...){if(!LAUT)return;va_list a;va_start(a,f);::printf("      [ESP32] ");vprintf(f,a);va_end(a);} };
 extern HardwareSerial Serial;

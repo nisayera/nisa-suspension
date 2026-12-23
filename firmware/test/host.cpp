@@ -5,7 +5,7 @@
 #include "WiFi.h"
 #include "Preferences.h"
 #include "esp_partition.h"
-double NOW=0; int PIN[64]; bool LAUT=false; HardwareSerial Serial; TwoWire Wire(0),Wire1(1); SPIClass SPI; SDFS SD; WiFiClass WiFi; std::map<std::string,std::vector<uint8_t>> SDF; bool SDDA=false; std::map<std::string,double> NVS; std::vector<uint8_t> FL(0x260000,0xFF); esp_partition_t PART{0x190000,0x260000}; long SCHLECHT=0; double LOESCHZEIT=0,STROMWEG=1e18;
+double NOW=0; int PIN[64]; int AUSSEN[64]; int SDANTWORT=0xFF; bool LAUT=false; HardwareSerial Serial; TwoWire Wire(0),Wire1(1); SPIClass SPI; SDFS SD; WiFiClass WiFi; std::map<std::string,std::vector<uint8_t>> SDF; bool SDDA=false; std::map<std::string,double> NVS; std::vector<uint8_t> FL(0x260000,0xFF); esp_partition_t PART{0x190000,0x260000}; long SCHLECHT=0; double LOESCHZEIT=0,STROMWEG=1e18;
 struct T{ucontext_t c;std::vector<char>st;void(*f)(void*);const char*n;int prio;double wake=0;HQ*rx=nullptr,*tx=nullptr;};
 static std::vector<T*> TS; static T*cur=nullptr; static ucontext_t mainc; static bool aus=false;
 static void start(){cur->f(nullptr);}

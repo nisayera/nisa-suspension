@@ -249,6 +249,7 @@ h1,h2,h3,li,p,td{overflow-wrap:break-word}@media(max-width:560px){.dl a{flex-dir
   <h2 id="fehler">Fehler finden</h2>
   <div class="tw"><table>
     <tr><th>Was du siehst</th><th>Woran es liegt</th></tr>
+    <tr><td>„Kein Sensor angeschlossen“</td><td>Am Handy im WLAN des Loggers <code>http://192.168.4.1/test</code> öffnen. Dort steht für jedes Kabel, ob es verbunden ist und was fehlt. Fehlen beide Sensoren gleichzeitig, liegt es fast immer an 3V3 oder GND. Nach dem Umstecken den Logger kurz vom Strom nehmen.</td></tr>
     <tr><td>„Kein Magnet“ oder „zu schwach“</td><td>Magnet sitzt zu tief oder die Platine verkehrt herum. Der Chip muss zur Box zeigen.</td></tr>
     <tr><td>Wert springt wild</td><td>DIR ist nicht mit GND verbunden, oder der falsche Magnet. Er muss diametral magnetisiert sein, wie der beiliegende.</td></tr>
     <tr><td>Lesefehler steigen</td><td>Kabel zu lang oder Wackelkontakt. Unter 1 m bleiben. Hilft das nicht: je 4,7 kΩ von SDA und SCL nach 3V3.</td></tr>
