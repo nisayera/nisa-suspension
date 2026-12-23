@@ -2,6 +2,15 @@
 
 ![Schaltplan](img/verkabelung.webp)
 
+## Pinout zum Löten
+
+<table><tr>
+<td><img src="img/pinout-vorn.webp" alt="Pinout des ESP32 von vorn mit Kabelfarben"></td>
+<td><img src="img/pinout-hinten.webp" alt="Pinout des ESP32 von der Lötseite, spiegelverkehrt"></td>
+</tr></table>
+
+Gilt für das ESP32-DevKit mit 30 Pins. Maßgeblich ist immer der Aufdruck auf der Platine.
+
 Alle Pins stehen am Anfang von [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](../firmware/fahrwerk_logger/fahrwerk_logger.ino) und lassen sich dort ändern.
 
 ## AS5600 hinten (Wire, I²C-Bus 0)

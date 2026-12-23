@@ -198,6 +198,16 @@ Dafür ist Platte 2b: Der **Hüllenhalter** kommt mit Schlauch und zwei Kabelbin
 | SDA | GPIO 25 | GPIO 21 | Grün |
 | SCL | GPIO 26 | GPIO 22 | Weiß |
 
+<details>
+<summary><b>Pinout zum Löten, von vorn und von hinten</b></summary>
+
+<table><tr>
+<td><img src="docs/img/pinout-vorn.webp" alt="Pinout des ESP32 von vorn mit Kabelfarben"></td>
+<td><img src="docs/img/pinout-hinten.webp" alt="Pinout des ESP32 von der Lötseite, spiegelverkehrt"></td>
+</tr></table>
+
+</details>
+
 - **DIR muss an GND**, sonst springt der Wert. Ein kurzer Draht direkt auf der Platine reicht.
 - Nimmst du ein USB-Kabel: **erst beide Stecker abschneiden**, damit nie 5 V auf den Sensor kommen.
 - Kabel unter 1 m halten und zur Gabel eine Schlaufe am Steuerrohr lassen.
