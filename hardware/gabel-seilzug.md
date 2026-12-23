@@ -39,7 +39,7 @@ Die Schnur kann nur ziehen. Federt das Rad schneller ein, als das Gummi die Roll
 | Dämpfer mit Hülle, 1,6 m/s | 0,4 bis 1,0 mm | 0,2 mm | 0,1 mm |
 | Dämpfer mit Hülle, 2,5 m/s | 4,2 bis 7,6 mm | 0,5 bis 2,4 mm | 0,3 mm |
 
-Daraus folgt: etwa **14 N am Schlitten**. An der Hauptschnur sind das rund 2 N, deshalb der 200-Gramm-Test in der Bauanleitung. Die höchste gerechnete Schnurkraft liegt bei gut 40 N, die Sollbruchstelle mit 6 kg darüber.
+Daraus folgt: etwa **14 N am Schlitten**. An der Hauptschnur sind das rund 2 N, deshalb der 200-Gramm-Test in der Bauanleitung. Die höchste gerechnete Schnurkraft liegt bei gut 40 N. Die Sollbruchstelle ist mit 10 kg angegeben, weil Knoten grob ein Drittel bis die Hälfte der Tragkraft kosten: Übrig bleiben etwa 50 bis 65 N, also mehr als die normale Last und weniger, als die Hauptschnur mit 15 kg an ihren Knoten hält.
 
 Als Gummi passt ein Haushaltsgummi mit 40 mm Durchmesser und etwa 3 × 1 mm Querschnitt, dreimal gelegt: gerechnet 14 N eingefedert, 27 N ganz ausgezogen (Dämpfer 20 N).
 
