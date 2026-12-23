@@ -128,9 +128,11 @@ Jedes Schnurende kommt an ein **Querstück**: 3 mm Filament, Schnur zweimal heru
 2. M3 × 12 als Haken in das unterste Loch drehen, bis unter dem Kopf **6,5 mm** Platz sind. Nicht tiefer.
 3. Innenschnur **oben herum** nach links und nach unten legen, das Querstück rechts in den Schlitz im kleinen Steg hängen.
 4. Schlitten in die Bahn legen, die Schlaufe um die Umlenkrolle. Gummi dreimal legen und zwischen Schlitten und Haken spannen.
-5. Hauptschnur **im Uhrzeigersinn** aufwickeln: **Gabel 3 Umdrehungen, Dämpfer 2.** Das Ende läuft links nach oben.
-6. Ende durch das Loch im Deckel fädeln und **sofort eine Wäscheklammer daran**, sonst zieht das Gummi die Schnur in die Box. Deckel mit 5 × M3 × 12 handfest zuschrauben.
-7. Nur Gabel: einen Filzstopfen (5 mm rund, 6 mm lang) auf die Schnur ziehen und in das Loch drücken.
+5. **Spannen:** Hauptschnur lose lassen. Finger auf den Schlitten, Rolle **im Uhrzeigersinn** drehen, bis er oben anschlägt (Gabel etwa 2,5 Umdrehungen, Dämpfer gut eine). Als Kurbel passt ein 4er-Inbus in den Achsstift.
+6. **Feststellen:** Ein Stück zurück, bis eines der großen Rollenlöcher genau oben steht. Eine **M3 × 12 von der Sensorseite** durch das kleine Loch über dem runden Fenster stecken. Die Rolle hält jetzt von allein.
+7. Hauptschnur vom Knotenloch im Uhrzeigersinn nach links, dort gerade hoch und durch das Loch im Deckel fädeln. Deckel mit 5 × M3 × 12 handfest zuschrauben.
+8. **Einziehen lassen:** Ans lose Ende quer einen Zahnstocher knoten. Schnur leicht festhalten, Sperrschraube herausziehen und langsam nachlassen. Das Gummi wickelt sie selbst in die Rillen.
+9. Nur Gabel: einen Filzstopfen (5 mm rund, 6 mm lang) auf die Schnur ziehen und in das Loch drücken.
 
 > [!IMPORTANT]
 > **Der Test, der zählt:** Die Schnur muss sich mindestens **190 mm** (Gabel) oder **75 mm** (Dämpfer) herausziehen lassen. Häng dann **200 g** daran, etwa zwei Tafeln Schokolade: Das Gummi muss sie ganz hochziehen. Schafft es das nicht, leg das Gummi einmal mehr. Zieht es über 400 g hoch, einmal weniger.
@@ -268,7 +270,7 @@ Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die 
 | Wert springt wild | DIR nicht an GND, oder der Magnet ist nicht diametral magnetisiert |
 | Lesefehler steigen | Kabel zu lang oder Wackelkontakt. Sonst je 4,7 kΩ von SDA und SCL nach 3V3 |
 | Weg stimmt um genau 76 mm nicht | beim Einschalten war das Fahrwerk belastet. Entlasten und neu starten |
-| Weg bleibt vor dem Ende stehen | zu wenig Schnurreserve oder zu wenige Umdrehungen auf der Rolle |
+| Weg bleibt vor dem Ende stehen | zu wenig Schnurreserve: ganz herausziehen, 6 mm zurücklassen, neu festklemmen |
 | Schnur hängt nach Schlägen durch | Gummi zu schwach, 200-g-Test wiederholen |
 | SD-Karte wird nicht erkannt | FAT32? Eingerastet? An 3V3? Sonst sagt `/test` den Grund |
 | Logger geht nach kurzer Zeit aus | Die Powerbank schaltet bei kleinem Verbrauch ab, andere nehmen |

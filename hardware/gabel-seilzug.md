@@ -10,9 +10,11 @@ Bebilderte Bauanleitung mit Druckplatten: <https://nisayera.github.io/nisa-suspe
 - `dyn.c`: Zeitsimulation der Schnur bei harten Schlägen.
 - `step/`, `stl/`: fertige Einzelteile.
 
-## Aufbau (Version 2.2)
+## Aufbau (Version 2.3)
 
 Die Hauptschnur liegt in einer Gewinderille (Steigung 1 mm) mit 24,25 mm Wickeldurchmesser: 76,2 mm Weg je Umdrehung, 0,019 mm je Sensorschritt. Die Innenschnur wickelt auf 8 mm und läuft um eine Umlenkrolle am Schlitten. Zusammen ergibt das 5,9 : 1 zwischen Hauptschnur und Schlitten. Jede Schnur endet an einem Querstück aus Filament (1,75 × 3 mm), das in einer Tasche der Rolle oder im Schlitz des Stegs sitzt.
+
+Beim Zusammenbau spannt man die Rolle mit einem 4er-Inbus im Achsstift und stellt sie mit einer M3 × 12 fest, die von der Sensorseite durch das Gehäuse in eines der vier Rollenlöcher greift (Radius 8,3 mm). Danach wickelt das Gummi die Hauptschnur selbst auf.
 
 | | Gabel | Dämpfer |
 |---|---|---|

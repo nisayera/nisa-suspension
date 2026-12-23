@@ -14,6 +14,7 @@ FLANSCH = 26.6
 SEAT_D, BEAR_T = 12.1, 3.5         # Sitz fuer MR128ZZ (8x12x3,5) oder gedrucktes Gleitlager
 JOURNAL = 7.9
 MAG_D, MAG_T = 4.2, 2.7            # Magnet 3,9 mm, einkleben
+SPERR_R, INBUS = 8.3, 4.2          # Sperre: M3x12 von aussen durch ein Radloch; Inbus 4 mm im Achsstift zum Aufziehen
 INS_D, INS_T = 4.0, 5.8            # M3-Gewindeeinsatz
 SCR = 3.4
 PCB, PITCH = 23.5, 15.9
@@ -86,7 +87,9 @@ def rolle(gewinde=True):
 def achsstift():
     # Kegel zentriert den Stift in der Rolle; Druck mit dem Steckende nach unten
     p = cylY(7.85, 12.1, 15.6).edges('<Y').chamfer(0.5).union(coneY(7.85, 10, 15.425, 16.5)).union(cylY(10, 16.45, 16.8))
-    return p.union(cylY(JOURNAL, 16.7, 20.1).edges('>Y').chamfer(0.4))
+    p = p.union(cylY(JOURNAL, 16.7, 20.1).edges('>Y').chamfer(0.4))
+    sk = cq.Workplane('XZ', origin=(0, 20.2, 0)).polygon(6, INBUS/math.cos(math.pi/6)).extrude(2.9)      # Inbus als Kurbel, zeigt zum Deckel
+    return p.cut(sk)
 def gleitlager():
     t = BEAR_T-0.1
     g = cylY(11.9, 0, t).edges('<Y or >Y').chamfer(0.3)
@@ -133,6 +136,7 @@ def gehaeuse(v):
         h = h.cut(cylY(INS_D, -1, INS_T, x=sx*KAPPE_X, z=KAPPE_Z))
     for x, z in saeulen(zi): h = h.cut(cylY(INS_D, SPLIT-7.6, SPLIT+1, x=x, z=z))
     for z in p['hooks']: h = h.cut(cylY(INS_D, FLOOR-INS_T, FLOOR+1, z=z))
+    h = h.cut(cylY(3.2, -1, FLOOR+1, z=SPERR_R)).cut(coneY(4.0, 3.2, -0.01, 0.4, z=SPERR_R))      # Sperre: haelt die Rolle fest, solange der Deckel offen ist
     return h.cut(cylZ(2.5, zi-5, zi+2, x=0, y=8.2))              # Wasserablauf
 
 def deckel(v):
