@@ -97,9 +97,9 @@ struct Anschlusstest {
     digitalWrite(cs, HIGH); SPI.transfer(0xFF);
     SPI.endTransaction();
     char h[48]; snprintf(h, sizeof h, "  Antwort der Karte: 0x%02X", r); zeile(h);
-    zeile(r == 0x01 ? "  -> Die Karte lebt, ist aber nicht lesbar. Sie muss FAT32 sein. Karten ab 64 GB sind ab Werk exFAT."
+    zeile(r == 0x01 ? "  -> Die Karte lebt, ist aber nicht lesbar. Sie muss FAT32 sein, am Mac im Festplattendienstprogramm: MS-DOS (FAT). Karten ab 64 GB sind ab Werk exFAT."
         : r == 0xFF ? "  -> Keine Antwort: Karte nicht ganz drin, Kabel vertauscht oder Karte defekt."
-        : r == 0x00 ? "  -> MISO liegt dauernd auf 0: falsches Kabel, Kurzschluss oder Karte defekt."
+        : r == 0x00 ? "  -> Sobald die Karte angesprochen wird, geht MISO auf 0: MISO berührt CS oder CLK, oder die Karte ist defekt."
                     : "  -> Gestörte Antwort: Kabel kürzer machen, Stecker prüfen.");
     zeile("  Eine Karte ist nicht nötig, Aufnahmen gehen in den internen Speicher.");
   }

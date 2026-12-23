@@ -49,6 +49,7 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <esp_partition.h>
+#include <driver/gpio.h>
 #include "flashlog.h"
 #include "anschlusstest.h"
 
@@ -979,7 +980,7 @@ static bool sdMount() {
   pinMode(PIN_SD_CS, OUTPUT);
   digitalWrite(PIN_SD_CS, HIGH);
   SPI.begin(18, 19, 23, PIN_SD_CS);
-  pinMode(19, INPUT_PULLUP);                            // manche Module haben keinen Pull-up an MISO
+  gpio_pullup_en(GPIO_NUM_19);                          // manche Module haben keinen Pull-up an MISO. Nicht pinMode: das trennt den Pin vom SPI, die Karte liest dann immer 0x00
   delay(100);                                           // Karte nach dem Einschalten hochlaufen lassen
   const uint32_t sdSpeeds[] = {20000000, 8000000, 4000000, 1000000, 400000};
   hasSD = false;
