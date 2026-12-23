@@ -80,6 +80,8 @@ Achtung: Ein Modul mit Aufdruck 3V3 gibt die angelegte Spannung ungebremst an Ka
 
 Beim Einschalten misst der Logger jede Leitung und schreibt im Klartext, was fehlt. Zu sehen im [seriellen Monitor](https://nisayera.github.io/nisa-suspension/monitor.html) oder am Handy im WLAN des Loggers unter `http://192.168.4.1/test`. Nach dem Umstecken den Logger kurz vom Strom nehmen, dann misst er neu.
 
+Vertauschte Datenkabel am SD-Modul (CS, CLK, MISO, MOSI) erkennt der Logger selbst und benutzt sie so. 3V3 und GND müssen stimmen.
+
 ## Bedienung
 
 | Bauteil | ESP32 |

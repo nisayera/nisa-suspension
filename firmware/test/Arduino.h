@@ -24,6 +24,7 @@ typedef bool boolean;
 #define INPUT_PULLUP 2
 #define INPUT 0
 #define INPUT_PULLDOWN 3
+#define OUTPUT_OPEN_DRAIN 4
 #define FALLING 2
 #define SERIAL_8N1 0
 #define constrain(v,a,b) ((v)<(a)?(a):((v)>(b)?(b):(v)))
@@ -60,7 +61,11 @@ struct portMUX_TYPE{};
 #define portENTER_CRITICAL(x)
 #define portEXIT_CRITICAL(x)
 // ---- Pins ----
-extern int PIN[64]; extern int AUSSEN[64]; /* 0 offen, 1 Widerstand nach 3V3, 2 auf GND */ extern bool SPIPIN[64]; /* gehört gerade dem SPI: pinMode trennt die Leitung, wie im echten Core (perimanClearPinBus) */ inline void pinMode(int p,int m){SPIPIN[p]=false;if(m==INPUT_PULLUP)PIN[p]=1;if(m==INPUT_PULLDOWN)PIN[p]=0;} inline void digitalWrite(int p,int v){PIN[p]=v;} inline int digitalRead(int p){return AUSSEN[p]==1?1:AUSSEN[p]==2?0:PIN[p];} inline int digitalPinToInterrupt(int p){return p;} inline void attachInterrupt(int,void(*)(),int){}
+extern int PIN[64]; extern int AUSSEN[64]; /* 0 offen, 1 Widerstand nach 3V3, 2 auf GND */ extern bool SPIPIN[64]; /* gehört gerade dem SPI: pinMode trennt die Leitung, wie im echten Core (perimanClearPinBus) */ inline void pinMode(int p,int m){SPIPIN[p]=false;if(m==INPUT_PULLUP)PIN[p]=1;if(m==INPUT_PULLDOWN)PIN[p]=0;} 
+struct Karte{bool da=false;int cs=5,sck=18,miso=19,mosi=23,antwort=0xFF,bit=1;uint64_t sh=0;std::deque<int>aus; // SD-Karte an den Leitungen: liest MOSI bei steigendem Takt, antwortet auf CMD0
+  void takt(bool hoch){if(!da)return;if(PIN[cs]){sh=0;aus.clear();bit=1;return;} if(hoch){sh=sh<<1|(PIN[mosi]&1);if((sh&0xFFFFFFFFFFFFull)==0x400000000095ull)for(int i=15;i>=0;i--)aus.push_back((0xFF00|antwort)>>i&1);}else{bit=1;if(aus.size()){bit=aus.front();aus.pop_front();}}}};
+extern Karte KARTE; inline void delayMicroseconds(int us){NOW+=us;}
+inline void digitalWrite(int p,int v){int a=PIN[p];PIN[p]=v;if(p==KARTE.sck&&a!=v)KARTE.takt(v);} inline int digitalRead(int p){if(KARTE.da&&p==KARTE.miso&&!PIN[KARTE.cs])return KARTE.bit;return AUSSEN[p]==1?1:AUSSEN[p]==2?0:PIN[p];} inline int digitalPinToInterrupt(int p){return p;} inline void attachInterrupt(int,void(*)(),int){}
 extern bool LAUT; struct HardwareSerial{HardwareSerial(int=0){} void begin(int,int=0,int=0,int=0){} void setRxBufferSize(int){} int available(){return 0;} int read(){return -1;} size_t write(const uint8_t*,size_t n){return n;} size_t write(uint8_t){return 1;}
   void println(const char*c){if(LAUT)printf("      [ESP32] %s\n",c);} __attribute__((format(printf,2,3))) void printf(const char*f,...){if(!LAUT)return;va_list a;va_start(a,f);::printf("      [ESP32] ");vprintf(f,a);va_end(a);} };
 extern HardwareSerial Serial;

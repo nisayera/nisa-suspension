@@ -33,12 +33,21 @@ for name,env,muss,nicht in (
     ('Gabel nur mit alten Einstellungen',dict(SENSOR='15'),['Antwortet mit anderen Einstellungen (200 kHz','Sensor Dämpfer: gefunden'],['Beide Sensoren']),
     ('Platinen ohne Widerstände, Gabel ab',dict(SENSOR='60'),['Alle vier Kabel','Sensor Dämpfer: gefunden'],['Beide Kabel offen']),
     ('SD-Modul dran, Karte stumm',dict(SDM='1111',SDA_='FF'),['SD-Modul:','Keine Antwort'],['kein Modul']),
-    ('SD-Karte exFAT',dict(SDM='1111',SDA_='01'),['FAT32'],[]),
-    ('SD-Karte in Ordnung',dict(MITSD=1),['SD-Karte: gefunden'],['->']),
+    ('SD-Modul ohne Karte',dict(SDM='1111'),['0xFF','Karte einrasten'],['sind vertauscht']),
+    ('SD-Karte zieht MISO auf 0',dict(SDM='1111',SDA_='00'),['0x00','MISO berührt'],['sind vertauscht']),
+    ('SD-Karte zieht den Strom herunter',dict(SDM='1111',SDZIEHT=1),['Sensor Gabel: gefunden','ACHTUNG: Seit die SD-Karte'],[]),
+    ('SD-Karte exFAT',dict(SDM='1111',SDA_='01'),['über SPI: 0x01','FAT32'],['sind vertauscht']),
+    ('SD-Karte in Ordnung',dict(MITSD=1),['SD-Karte: gefunden'],['->','ACHTUNG']),
     ('Strom eingebrochen',dict(RESET=9),['EINGEBROCHEN'],[])):
     neu(False); c,o=sim('test',**env); soll('Anschlusstest: '+name,c==0 and all(x in o for x in muss) and not any(x in o for x in nicht),o)
 neu(False); c,o=sim('live',SENSOR='13'); soll('Gabel vertauscht: Dämpfer misst weiter',c==0 and '"rear":{"on":true' in o and '"front":{"on":false' in o,o)
 neu(False); c,o=sim('nullen','fahrt=40','dl=/RUN_0001.BIN',SENSOR='15'); c2,j=js('RUN_0001.BIN'); soll('Gabel nur mit langer Wartezeit: Aufnahme stimmt trotzdem',c==0 and c2==0,o+j)
+# 1d SD-Kabel in jeder der 24 Reihenfolgen: der Logger muss die Karte finden und die richtigen Pins nennen
+import itertools; schlecht=[]
+for q in itertools.permutations((5,18,19,23)):
+    neu(False); c,o=sim('test',MITSD=1,SDV=','.join(map(str,q))); vt=f'CS steckt an GPIO {q[0]}, CLK an {q[1]}, MISO an {q[2]}, MOSI an {q[3]}.' in o
+    if c or 'SD-Karte: gefunden' not in o or vt==(q==(5,18,19,23)): schlecht.append((q,o))
+soll('SD-Kabel: alle 24 Reihenfolgen erkannt',not schlecht,str(schlecht[:1]))
 # 2 voll
 neu(False); c,o=sim('nullen','fahrt=1500','files','fahrt=5','dl=/RUN_0001.BIN','delall','files','fahrt=30','dl=/RUN_0001.BIN'); soll('Speicher voll: stoppt selbst, meldet es, nach Alles-loeschen geht es weiter',c==0 and 'lief noch 0' in o and '500 Interner Speicher voll' in o and '"files":[]' in o,o); print('    '+'\n    '.join(l for l in o.split('\n') if re.match('start|stop|files|del',l))); c2,j=js('RUN_0001.BIN'); soll('  Fahrt danach stimmt',c2==0,j)
 neu(False); sim('nullen'); c,o=sim('fahrt=1500'); c,o=sim('dl=/RUN_0001.BIN'); c2,j=js('RUN_0001.BIN'); soll('volle 19-min-Aufnahme stimmt',c==0 and c2==0,o+j); print('   ',j.strip())

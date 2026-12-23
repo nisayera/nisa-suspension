@@ -977,15 +977,15 @@ static void stopRecording() {
 
 // SD-Karte suchen: erst schnell, dann langsamer, lange Steckbrett-Kabel schaffen oft keine 20 MHz
 static bool sdMount() {
-  pinMode(PIN_SD_CS, OUTPUT);
-  digitalWrite(PIN_SD_CS, HIGH);
-  SPI.begin(18, 19, 23, PIN_SD_CS);
-  gpio_pullup_en(GPIO_NUM_19);                          // manche Module haben keinen Pull-up an MISO. Nicht pinMode: das trennt den Pin vom SPI, die Karte liest dann immer 0x00
+  pinMode(anschluss.sdCs, OUTPUT);
+  digitalWrite(anschluss.sdCs, HIGH);
+  SPI.begin(anschluss.sdSck, anschluss.sdMiso, anschluss.sdMosi, anschluss.sdCs);
+  gpio_pullup_en((gpio_num_t)anschluss.sdMiso);                     // manche Module haben keinen Pull-up an MISO. Nicht pinMode: das trennt den Pin vom SPI, die Karte liest dann immer 0x00
   delay(100);                                           // Karte nach dem Einschalten hochlaufen lassen
   const uint32_t sdSpeeds[] = {20000000, 8000000, 4000000, 1000000, 400000};
   hasSD = false;
   for (uint32_t hz : sdSpeeds) {
-    hasSD = SD.begin(PIN_SD_CS, SPI, hz) && SD.cardType() != CARD_NONE;
+    hasSD = SD.begin(anschluss.sdCs, SPI, hz) && SD.cardType() != CARD_NONE;
     if (hasSD) { Serial.printf("SD-Karte: OK mit %.1f MHz\n", hz / 1e6); break; }
     SD.end();
     delay(50);
@@ -1045,8 +1045,10 @@ void setup() {
   Serial.printf("GPS: %s\n", hasGPS ? "gefunden" : "fehlt (wird erkannt, sobald es sendet)");
 
   bool sdModul = anschluss.leitungenSd(PIN_SD_CS, 18, 19, 23);
+  if (sdModul) anschluss.sdSuche();
   if (sdMount()) anschluss.zeile("SD-Karte: gefunden");
-  else if (sdModul) anschluss.sdFehler(PIN_SD_CS);
+  else if (sdModul) anschluss.sdFehler();
+  if (sdModul) anschluss.nachSd(hasFront, hasRear, Wire1, Wire, AS5600_ADDR);
   Serial.println("===== Ende Anschlusstest =====\n");
   const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
   digitalWrite(PIN_LED, HIGH);

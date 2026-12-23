@@ -72,11 +72,19 @@ struct Anschlusstest {
   void beide(bool vorne, bool hinten) {
     if (vorne || hinten) return;
     zeile("Beide Sensoren fehlen gleichzeitig. Sie haben getrennte Datenleitungen, gemeinsam ist nur der Strom:");
-    zeile("  3V3 und GND vom ESP32 zum Steckbrett prüfen (die Stromschienen sind oft in der Mitte unterbrochen) und das SD-Modul abziehen.");
+    zeile("  1. SD-Karte herausnehmen und neu einschalten. Sind die Sensoren dann da, zieht die Karte den Strom herunter: Karte defekt oder Modul falsch angeschlossen.");
+    zeile("  2. 3V3 und GND vom ESP32 zum Steckbrett prüfen. Die Stromschienen sind oft in der Mitte unterbrochen.");
+  }
+
+  // Nach der SD-Karte noch einmal: sind die Sensoren noch da?
+  void nachSd(bool vorne, bool hinten, TwoWire& wVorne, TwoWire& wHinten, uint8_t adr) {
+    bool weg = (vorne && !da(wVorne, adr) && !da(wVorne, adr)) || (hinten && !da(wHinten, adr) && !da(wHinten, adr));
+    if (weg) zeile("ACHTUNG: Seit die SD-Karte angesprochen wurde, antwortet ein Sensor nicht mehr. Die Karte zieht den Strom herunter. Karte herausnehmen.");
   }
 
   // Vor SPI.begin() aufrufen. false = kein Modul dran
   bool leitungenSd(int cs, int sck, int miso, int mosi) {
+    sdCs = cs; sdSck = sck; sdMiso = miso; sdMosi = mosi;
     Lage a = leitung(cs), b = leitung(sck), c = leitung(miso), d = leitung(mosi);
     if (a == OFFEN && b == OFFEN && c == OFFEN && d == OFFEN) { zeile("SD-Karte: kein Modul angeschlossen. Das ist in Ordnung, Aufnahmen gehen in den internen Speicher."); return false; }
     zeile("SD-Modul:");
@@ -84,23 +92,70 @@ struct Anschlusstest {
     return true;
   }
 
-  // Erste Antwort der Karte auf den Befehl CMD0: 0x01 = Karte lebt
-  void sdFehler(int cs) {
-    pinMode(cs, OUTPUT); digitalWrite(cs, HIGH);
-    SPI.beginTransaction(SPISettings(200000, MSBFIRST, SPI_MODE0));
-    for (int i = 0; i < 12; i++) SPI.transfer(0xFF);
+  // Fragt die Karte zu Fuß mit CMD0, ohne SPI-Hardware. Ausgänge ziehen nur nach unten (Open Drain), nach oben zieht der
+  // Widerstand am Modul. So passiert auch bei vertauschten Kabeln nichts. 0x01 = Karte lebt, 0xFF = keine Antwort
+  static uint8_t frag(int cs, int sck, int miso, int mosi) {
+    auto takt = [&](int bit) {
+      digitalWrite(mosi, bit); delayMicroseconds(8);
+      digitalWrite(sck, HIGH); delayMicroseconds(8);
+      int r = digitalRead(miso);
+      digitalWrite(sck, LOW);
+      return r;
+    };
+    pinMode(miso, INPUT_PULLUP);
+    for (int p : {cs, sck, mosi}) { pinMode(p, OUTPUT_OPEN_DRAIN); digitalWrite(p, p == sck ? LOW : HIGH); }
+    for (int i = 0; i < 100; i++) takt(1);
     digitalWrite(cs, LOW);
-    const uint8_t cmd0[] = {0x40, 0, 0, 0, 0, 0x95};
-    for (uint8_t b : cmd0) SPI.transfer(b);
-    uint8_t r = 0xFF;
-    for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
-    digitalWrite(cs, HIGH); SPI.transfer(0xFF);
-    SPI.endTransaction();
-    char h[48]; snprintf(h, sizeof h, "  Antwort der Karte: 0x%02X", r); zeile(h);
-    zeile(r == 0x01 ? "  -> Die Karte lebt, ist aber nicht lesbar. Sie muss FAT32 sein, am Mac im Festplattendienstprogramm: MS-DOS (FAT). Karten ab 64 GB sind ab Werk exFAT."
-        : r == 0xFF ? "  -> Keine Antwort: Karte nicht ganz drin, Kabel vertauscht oder Karte defekt."
-        : r == 0x00 ? "  -> Sobald die Karte angesprochen wird, geht MISO auf 0: MISO berührt CS oder CLK, oder die Karte ist defekt."
-                    : "  -> Gestörte Antwort: Kabel kürzer machen, Stecker prüfen.");
+    for (int i = 0; i < 8; i++) takt(1);
+    for (uint8_t b : {0x40, 0, 0, 0, 0, 0x95}) for (int k = 7; k >= 0; k--) takt(b >> k & 1);
+    int r = 1, n = 0;
+    while (n < 80 && (r = takt(1))) n++;                 // die Antwort beginnt mit einer 0
+    uint8_t antwort = 0xFF;
+    if (!r) { antwort = 0; for (int k = 0; k < 7; k++) antwort = antwort << 1 | takt(1); }
+    digitalWrite(cs, HIGH);
+    for (int i = 0; i < 8; i++) takt(1);
+    return antwort;
+  }
+
+  int sdCs = 5, sdSck = 18, sdMiso = 19, sdMosi = 23;    // so nutzt der Logger die Karte
+  uint8_t sdAntwort = 0xFF;                              // Antwort zu Fuß, zum Vergleich mit dem SPI
+  // Probiert alle 24 Reihenfolgen der vier Kabel. Vor SPI.begin() aufrufen
+  void sdSuche() {
+    const int p[4] = {sdCs, sdSck, sdMiso, sdMosi};
+    for (int i = 0; i < 3 && sdAntwort != 0x01; i++) sdAntwort = frag(p[0], p[1], p[2], p[3]);
+    for (int a = 0; a < 4 && sdAntwort != 0x01; a++) for (int b = 0; b < 4 && sdAntwort != 0x01; b++) for (int c = 0; c < 4 && sdAntwort != 0x01; c++) {
+      if (a == b || a == c || b == c) continue;
+      int d = 6 - a - b - c;
+      frag(p[a], p[b], p[c], p[d]);                      // der erste Befehl kann verloren gehen
+      if (frag(p[a], p[b], p[c], p[d]) != 0x01 || frag(p[a], p[b], p[c], p[d]) != 0x01) continue;
+      sdAntwort = 0x01; sdCs = p[a]; sdSck = p[b]; sdMiso = p[c]; sdMosi = p[d];
+      zeile(String("  -> Kabel sind vertauscht: CS steckt an GPIO ") + String(sdCs) + ", CLK an " + String(sdSck) + ", MISO an " + String(sdMiso) + ", MOSI an " + String(sdMosi) + ".");
+      zeile("     Der Logger nutzt sie jetzt so. Du musst nichts umstecken.");
+    }
+    for (int x : p) pinMode(x, INPUT);
+  }
+
+  // Karte lässt sich nicht öffnen: warum?
+  void sdFehler() {
+    if (sdAntwort != 0x01) {
+      char h[48]; snprintf(h, sizeof h, "  Antwort der Karte: 0x%02X", sdAntwort); zeile(h);
+      zeile(sdAntwort == 0xFF ? "  -> Keine Antwort, auch nicht mit vertauschten Kabeln. Karte einrasten lassen, GND am Modul prüfen. Hilft das nicht, ist die Karte oder das Modul defekt."
+          : sdAntwort == 0x00 ? "  -> Sobald die Karte angesprochen wird, geht MISO auf 0: MISO berührt CS oder CLK, oder die Karte ist defekt."
+                              : "  -> Gestörte Antwort: Kabel kürzer machen, Stecker prüfen.");
+    } else {
+      pinMode(sdCs, OUTPUT); digitalWrite(sdCs, HIGH);
+      SPI.beginTransaction(SPISettings(200000, MSBFIRST, SPI_MODE0));
+      for (int i = 0; i < 12; i++) SPI.transfer(0xFF);
+      digitalWrite(sdCs, LOW);
+      for (uint8_t b : {0x40, 0, 0, 0, 0, 0x95}) SPI.transfer(b);
+      uint8_t r = 0xFF;
+      for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+      digitalWrite(sdCs, HIGH); SPI.transfer(0xFF);
+      SPI.endTransaction();
+      char h[64]; snprintf(h, sizeof h, "  Antwort der Karte: 0x01, über SPI: 0x%02X", r); zeile(h);
+      zeile(r == 0x01 ? "  -> Karte und Kabel sind in Ordnung, nur das Format passt nicht. Sie muss FAT32 sein, am Mac im Festplattendienstprogramm: MS-DOS (FAT). Karten ab 64 GB sind ab Werk exFAT."
+                      : "  -> Die Karte lebt, aber der SPI-Anschluss der Firmware liest sie nicht. Bitte diesen Text weitergeben.");
+    }
     zeile("  Eine Karte ist nicht nötig, Aufnahmen gehen in den internen Speicher.");
   }
 };
