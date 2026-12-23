@@ -28,6 +28,7 @@ for name,env,muss,nicht in (
     ('Gabel SDA/SCL vertauscht',dict(SENSOR='13'),['Sensor Gabel: FEHLT','VERTAUSCHT'],[]),
     ('Dämpfer ohne Strom',dict(SENSOR='21'),['Sensor Dämpfer: FEHLT','keinen Strom','Sensor Gabel: gefunden'],[]),
     ('Dämpfer stumm',dict(SENSOR='41'),['aber der Chip antwortet nicht'],[]),
+    ('beide ohne Strom, melden sich scheinbar',dict(SENSOR='77'),['Sensor Gabel: FEHLT','Sensor Dämpfer: FEHLT','keinen Strom','Beide Sensoren fehlen gleichzeitig'],['gefunden']),
     ('beide ohne Strom',dict(SENSOR='22'),['Sensor Gabel: FEHLT','Sensor Dämpfer: FEHLT','Beide Sensoren fehlen gleichzeitig'],['gefunden']),
     ('beide abgezogen',dict(SENSOR='00'),['Beide Kabel offen','Beide Sensoren fehlen gleichzeitig'],['gefunden']),
     ('Gabel nur mit alten Einstellungen',dict(SENSOR='15'),['Antwortet mit anderen Einstellungen (200 kHz','Sensor Dämpfer: gefunden'],['Beide Sensoren']),
@@ -48,6 +49,9 @@ for q in itertools.permutations((5,18,19,23)):
     neu(False); c,o=sim('test',MITSD=1,SDV=','.join(map(str,q))); vt=f'CS steckt an GPIO {q[0]}, CLK an {q[1]}, MISO an {q[2]}, MOSI an {q[3]}.' in o
     if c or 'SD-Karte: gefunden' not in o or vt==(q==(5,18,19,23)): schlecht.append((q,o))
 soll('SD-Kabel: alle 24 Reihenfolgen erkannt',not schlecht,str(schlecht[:1]))
+# 1e Chips, die sich anders verhalten: Werte und Aufnahme muessen trotzdem stimmen
+for z,was in (('8','obere Bits gesetzt'),('9','Zeiger wandert')):
+    neu(False); c,o=sim('nullen','live','fahrt=40','dl=/RUN_0001.BIN','test',SENSOR=z+z); c2,j=js('RUN_0001.BIN'); soll('Chip mit Eigenheit ('+was+'): Aufnahme stimmt',c==0 and c2==0 and o.count('"on":true')>=2,o+j)
 # 2 voll
 neu(False); c,o=sim('nullen','fahrt=1500','files','fahrt=5','dl=/RUN_0001.BIN','delall','files','fahrt=30','dl=/RUN_0001.BIN'); soll('Speicher voll: stoppt selbst, meldet es, nach Alles-loeschen geht es weiter',c==0 and 'lief noch 0' in o and '500 Interner Speicher voll' in o and '"files":[]' in o,o); print('    '+'\n    '.join(l for l in o.split('\n') if re.match('start|stop|files|del',l))); c2,j=js('RUN_0001.BIN'); soll('  Fahrt danach stimmt',c2==0,j)
 neu(False); sim('nullen'); c,o=sim('fahrt=1500'); c,o=sim('dl=/RUN_0001.BIN'); c2,j=js('RUN_0001.BIN'); soll('volle 19-min-Aufnahme stimmt',c==0 and c2==0,o+j); print('   ',j.strip())

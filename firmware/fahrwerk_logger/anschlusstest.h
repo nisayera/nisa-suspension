@@ -37,12 +37,21 @@ struct Anschlusstest {
 
   static bool da(TwoWire& w, uint8_t a) { w.beginTransmission(a); return w.endTransmission() == 0; }
 
+  // Ein Register wirklich lesen. da() allein reicht nicht: eine Leitung auf 0 sieht wie eine Antwort aus
+  static bool liest(TwoWire& w, uint8_t a, uint8_t reg) {
+    for (int i = 0; i < 3; i++) {
+      w.beginTransmission(a); w.write(reg);
+      if (w.endTransmission(false) == 0 && w.requestFrom((int)a, 1) == 1) { w.read(); return true; }
+    }
+    return false;
+  }
+
   static void bus(TwoWire& w, int a, int b, uint32_t hz, int ms) { w.end(); w.begin(a, b, hz); w.setTimeOut(ms); }
 
   // Nach der Suche: Klartext, was fehlt. Findet er den Sensor mit den Einstellungen der ersten Firmware, bleiben diese aktiv.
   // Rückgabe: Sensor ist (jetzt) da
   bool ohneWiderstand = false;                           // ein gefundener Sensor zeigt "OFFEN": seine Platine hat keine Widerstände, die Messung sagt dann nichts
-  bool sensor(int i, const char* name, TwoWire& w, int pSda, int pScl, uint32_t hz, uint8_t adr, bool gefunden) {
+  bool sensor(int i, const char* name, TwoWire& w, int pSda, int pScl, uint32_t hz, uint8_t adr, uint8_t reg, bool gefunden) {
     if (gefunden) { zeile(String("Sensor ") + name + ": gefunden"); return true; }
     zeile(String("Sensor ") + name + ": FEHLT");
     zeile(String("  ") + teil("SDA", pSda, sda[i]) + ", " + teil("SCL", pScl, scl[i]));
@@ -53,15 +62,16 @@ struct Anschlusstest {
     const uint32_t tempo[] = {hz, 100000, 400000};
     for (uint32_t t : tempo) {
       bus(w, pSda, pScl, t, 50);
-      if (da(w, adr)) { zeile(String("  -> Antwortet mit anderen Einstellungen (") + String((int)(t / 1000)) + " kHz, lange Wartezeit). Läuft jetzt damit. Bitte diesen Text weitergeben."); return true; }
+      if (liest(w, adr, reg)) { zeile(String("  -> Antwortet mit anderen Einstellungen (") + String((int)(t / 1000)) + " kHz, lange Wartezeit). Läuft jetzt damit. Bitte diesen Text weitergeben."); return true; }
     }
-    bus(w, pSda, pScl, hz, 5);
+    bus(w, pSda, pScl, hz, 20);
+    if (da(w, adr)) { zeile("  -> Der Chip meldet sich, liefert aber keine Werte. SDA, GND und VCC dieses Sensors prüfen."); return false; }
     String andere;
     for (uint8_t a = 0x08; a < 0x78; a++) if (a != adr && da(w, a)) { andere += andere.length() ? ", 0x" : "0x"; char h[4]; snprintf(h, sizeof h, "%02X", a); andere += h; }
     if (andere.length()) { zeile("  -> An diesen Leitungen antwortet ein anderer Baustein: " + andere); return false; }
-    bus(w, pScl, pSda, hz, 5);
-    bool tausch = da(w, adr);
-    bus(w, pSda, pScl, hz, 5);
+    bus(w, pScl, pSda, hz, 20);
+    bool tausch = liest(w, adr, reg);
+    bus(w, pSda, pScl, hz, 20);
     if (tausch) zeile("  -> SDA und SCL sind VERTAUSCHT. Die beiden Kabel tauschen.");
     else if (ohneWiderstand) zeile("  -> Keine Antwort. Alle vier Kabel dieses Sensors prüfen: VCC an 3V3, GND, SDA, SCL.");
     else if (sda[i] == OFFEN && scl[i] == OFFEN) zeile("  -> Beide Kabel offen: nicht angeschlossen, oder der Sensor hat keinen Strom (VCC an 3V3, GND an GND).");
@@ -77,8 +87,8 @@ struct Anschlusstest {
   }
 
   // Nach der SD-Karte noch einmal: sind die Sensoren noch da?
-  void nachSd(bool vorne, bool hinten, TwoWire& wVorne, TwoWire& wHinten, uint8_t adr) {
-    bool weg = (vorne && !da(wVorne, adr) && !da(wVorne, adr)) || (hinten && !da(wHinten, adr) && !da(wHinten, adr));
+  void nachSd(bool vorne, bool hinten, TwoWire& wVorne, TwoWire& wHinten, uint8_t adr, uint8_t reg) {
+    bool weg = (vorne && !liest(wVorne, adr, reg)) || (hinten && !liest(wHinten, adr, reg));
     if (weg) zeile("ACHTUNG: Seit die SD-Karte angesprochen wurde, antwortet ein Sensor nicht mehr. Die Karte zieht den Strom herunter. Karte herausnehmen.");
   }
 

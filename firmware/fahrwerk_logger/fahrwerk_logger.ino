@@ -302,11 +302,13 @@ static int i2cRead8(TwoWire& w, uint8_t addr, uint8_t reg) {
   return w.read();
 }
 
-// Rohwinkel lesen. Der AS5600 bleibt nach dem Lesen auf dem Register RAW ANGLE stehen, die Adresse
-// muss deshalb nicht jedes Mal neu gesendet werden (spart die Hälfte der Buszeit). Zur Sicherheit alle 50 Werte neu.
+// Rohwinkel lesen, 12 Bit. Die oberen vier Bit des ersten Bytes sind laut Datenblatt nicht belegt. Manche Chips liefern dort
+// Einsen, also ausblenden und NICHT als Fehler werten (das hat am 22.12.2026 alle Messwerte verworfen).
+// Die Registeradresse wird jedes Mal mitgesendet. Nur mit Beschleunigungssensor am selben Bus reicht die Zeit dafür nicht,
+// dann bleibt sie bis zu 50 Werte stehen.
 static uint16_t as5600RawAngle(Channel& c) {
   TwoWire& w = *c.bus;
-  if (!c.pointerSet || c.sincePointer >= 50) {
+  if (!hasIMU || !c.pointerSet || c.sincePointer >= 50) {
     w.beginTransmission(AS5600_ADDR);
     w.write(REG_RAW_ANGLE_H);
     if (w.endTransmission(false) != 0) { c.pointerSet = false; c.errors = c.errors + 1; return 0xFFFF; }
@@ -317,8 +319,7 @@ static uint16_t as5600RawAngle(Channel& c) {
   c.sincePointer++;
   uint16_t hi = w.read();
   uint16_t lo = w.read();
-  if (hi & 0xF0) { c.pointerSet = false; c.errors = c.errors + 1; return 0xFFFF; }   // obere 4 Bit sind immer 0
-  return (hi << 8) | lo;
+  return ((hi << 8) | lo) & 0x0FFF;
 }
 
 // kürzester Weg zwischen zwei 12-Bit-Winkeln, -2048..2047
@@ -373,7 +374,8 @@ static bool as5600Setup(Channel& c) {
   if (!i2cPresent(*c.bus, AS5600_ADDR)) return false;
   i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_H, CONF_H_VALUE);
   i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_L, CONF_L_VALUE);
-  return true;
+  // Liegt SDA auf 0, sieht das wie eine Antwort aus. Da ist der Sensor erst, wenn er auch Werte liefert.
+  return Anschlusstest::liest(*c.bus, AS5600_ADDR, REG_STATUS);
 }
 
 static void loadChannel(Channel& c, TwoWire& w, const char* key) {
@@ -727,6 +729,10 @@ t();files();
 )HTML";
 
 static uint16_t pinCount = 0;
+static String jetzt(const char* name, const Channel& c, bool has, uint16_t raw, int st) {
+  return String(name) + ": " + (!has ? String("kein Sensor") : raw == 0xFFFF ? String("Sensor da, aber keine Messwerte") : String(raw * 360.0f / 4096.0f, 1) + " Grad")
+       + (has ? String(", Magnet: ") + magnetStatusText(st) : String("")) + ", Lesefehler: " + String((unsigned)c.errors) + "\n";
+}
 static const char* storeName() { return hasSD ? "SD" : flashReady ? "Flash" : ""; }
 
 static void handleLive() {
@@ -932,7 +938,7 @@ static void wifiStart() {
   server.on("/", []() { server.send_P(200, "text/html", LIVE_HTML); });
   server.on("/live", handleLive);
   server.on("/files", handleFiles);
-  server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten\n\n" + anschluss.text + "\nKabel geändert? Logger kurz vom Strom nehmen, dann wird neu gemessen."); });
+  server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten\n\n" + anschluss.text + "\nJetzt gerade:\n" + jetzt("Gabel", chFront, hasFront, liveFront, frontStatus) + jetzt("Dämpfer", chRear, hasRear, liveRear, rearStatus) + "\nKabel geändert? Logger kurz vom Strom nehmen, dann wird neu gemessen."); });
   server.on("/dl", handleDownload);
   server.on("/del", HTTP_POST, handleDelete);
   server.on("/delall", HTTP_POST, handleDeleteAll);
@@ -1012,8 +1018,8 @@ void setup() {
 
   Wire.begin(PIN_SDA0, PIN_SCL0, I2C_HZ);
   Wire1.begin(PIN_SDA1, PIN_SCL1, I2C_HZ);
-  Wire.setTimeOut(5);                                   // ein Wackelkontakt soll den Messtakt nicht lange blockieren
-  Wire1.setTimeOut(5);
+  Wire.setTimeOut(20);                                  // ein Wackelkontakt soll den Messtakt nicht lange blockieren
+  Wire1.setTimeOut(20);
 
   prefs.begin("fahrwerk", false);
   loadChannel(chRear,  Wire,  "r");
@@ -1021,8 +1027,8 @@ void setup() {
   hasRear  = as5600Setup(chRear);
   hasFront = as5600Setup(chFront);
   anschluss.ohneWiderstand = (hasFront && anschluss.sda[1] == Anschlusstest::OFFEN) || (hasRear && anschluss.sda[0] == Anschlusstest::OFFEN);
-  if (anschluss.sensor(1, "Gabel",   Wire1, PIN_SDA1, PIN_SCL1, I2C_HZ, AS5600_ADDR, hasFront) && !hasFront) hasFront = as5600Setup(chFront);
-  if (anschluss.sensor(0, "Dämpfer", Wire,  PIN_SDA0, PIN_SCL0, I2C_HZ, AS5600_ADDR, hasRear)  && !hasRear)  hasRear  = as5600Setup(chRear);
+  if (anschluss.sensor(1, "Gabel",   Wire1, PIN_SDA1, PIN_SCL1, I2C_HZ, AS5600_ADDR, REG_STATUS, hasFront) && !hasFront) hasFront = as5600Setup(chFront);
+  if (anschluss.sensor(0, "Dämpfer", Wire,  PIN_SDA0, PIN_SCL0, I2C_HZ, AS5600_ADDR, REG_STATUS, hasRear)  && !hasRear)  hasRear  = as5600Setup(chRear);
   anschluss.beide(hasFront, hasRear);
   rearStatus  = hasRear  ? i2cRead8(Wire,  AS5600_ADDR, REG_STATUS) : -1;
   frontStatus = hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_STATUS) : -1;
@@ -1048,7 +1054,7 @@ void setup() {
   if (sdModul) anschluss.sdSuche();
   if (sdMount()) anschluss.zeile("SD-Karte: gefunden");
   else if (sdModul) anschluss.sdFehler();
-  if (sdModul) anschluss.nachSd(hasFront, hasRear, Wire1, Wire, AS5600_ADDR);
+  if (sdModul) anschluss.nachSd(hasFront, hasRear, Wire1, Wire, AS5600_ADDR, REG_STATUS);
   Serial.println("===== Ende Anschlusstest =====\n");
   const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
   digitalWrite(PIN_LED, HIGH);
