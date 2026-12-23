@@ -1,5 +1,7 @@
 # Verkabelung
 
+![Schaltplan](img/verkabelung.webp)
+
 Alle Pins stehen am Anfang von [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](../firmware/fahrwerk_logger/fahrwerk_logger.ino) und lassen sich dort ändern.
 
 ## AS5600 hinten (Wire, I²C-Bus 0)
@@ -21,6 +23,8 @@ Alle Pins stehen am Anfang von [`firmware/fahrwerk_logger/fahrwerk_logger.ino`](
 | SDA | GPIO 25 |
 | SCL | GPIO 26 |
 | DIR | GND |
+
+**Altes USB-Kabel nehmen:** Rot = VCC, Schwarz = GND, Grün = SDA, Weiß = SCL. Vorher beide Stecker abschneiden, damit nie 5 V auf den Sensor kommen. DIR mit einem kurzen Draht direkt auf der Platine an GND löten.
 
 Beide Sensoren haben dieselbe I²C-Adresse (0x36). Deshalb hängt jeder an einem eigenen Bus, ein Multiplexer ist nicht nötig. Die Firmware erkennt beim Start automatisch, welche Sensoren angeschlossen sind.
 
