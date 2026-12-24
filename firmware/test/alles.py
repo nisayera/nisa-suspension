@@ -175,7 +175,7 @@ def taster():
     soll('BOOT liegt dauerhaft auf 0 (USB-Chip): keine Wirkung, GPIO 4 geht', c == 0 and [x['rec'] for x in l] == [False, False, True], o)
     neu(); c, o = sim('taste=0,8000', 'warte=.5', 'live'); soll('im Leerlauf lange gehalten startet nicht', c == 0 and not live(o)[0]['rec'], o)
     # Handy geht beim Herunterladen aus der Reichweite: loop() hängt 10 s in der Übertragung
-    neu(); c, o = sim('nullen', 'fahrt=60', 'warte=1', 'netzweg=40000', 'tasteab=4,1,200', 'dl=/RUN_0001.BIN', 'warte=.1', 'live'); l = live(o)
+    neu(); c, o = sim('nullen', 'fahrt=60', 'warte=1', 'netzweg=10000', 'tasteab=4,1,200', 'dl=/RUN_0001.BIN', 'warte=.1', 'live'); l = live(o)
     soll('Druck während eines hängenden Downloads geht nicht verloren', c == 0 and l[0]['rec'], o)
     # Fahrt nur mit dem Taster, Uhrzeit kommt vom Handy, das vorher einmal verbunden war
     neu(); c, o = sim('nullen', 'get=/live?ms=1797966874621', 'warte=30', 'tfahrt=40', 'dl=/RUN_0001.BIN', 'files'); c2, j = js('RUN_0001.BIN'); i = info('RUN_0001.BIN')[0]; f = json.loads(re.search(r'^files 200 (.*)$', o, re.M)[1])['files'][0]
@@ -183,7 +183,8 @@ def taster():
     # LED: bereit blitzt, Aufnahme leuchtet, Fehler blinkt schnell, Start ohne Platz blinkt schnell
     neu(); c, o = sim('led=9', 'taste=0,150', 'warte=.2', 'led=5', 'agc=64,64,0,0', SENSOR='11'); a = re.findall(r'led an (\d+)% wechsel (\d+)', o)
     neu(); c2, o2 = sim('led=5', SENSOR='00'); b = re.findall(r'led an (\d+)% wechsel (\d+)', o2)
-    neu(); c3, o3 = sim('post=/start', 'warte=1000', 'led=4', 'warte=120', 'led=4'); w = [int(x) for x in re.findall(r'wechsel (\d+)', o3)]; soll(f'LED warnt in den letzten 2 Minuten Speicher: Wechsel {w}', w[0] == 0 and w[1] >= 20, o3)
+    neu(); c3, o3 = sim('post=/start', 'warte=60', 'live', RAUSCH=3); l = live(o3)[0]; uebrig = l['free'] / l['perSec']
+    neu(); c3, o3 = sim('post=/start', f'warte={60 + uebrig - 200:.0f}', 'led=4', 'warte=150', 'led=4', RAUSCH=3); w = [int(x) for x in re.findall(r'wechsel (\d+)', o3)]; soll(f'LED warnt in den letzten 2 Minuten Speicher: Wechsel {w}', w[0] == 0 and w[1] >= 20, o3)
     soll(f'LED: bereit {a[0]}, Aufnahme {a[1]}, Fehler {b[0]}', 1 <= int(a[0][0]) <= 4 and int(a[0][1]) == 6 and a[1] == ('100', '0') and int(b[0][1]) >= 45, o + o2)
 
 
@@ -217,11 +218,38 @@ def pins():
 
 @teil
 def speicher_voll():
-    neu(); c, o = sim('nullen', 'fahrt=1500', 'files', 'fahrt=5', 'dl=/RUN_0001.BIN', 'delall', 'files', 'fahrt=30')
-    soll('Speicher voll: stoppt selbst, meldet es, nach Alles-löschen geht es weiter', c == 0 and 'lief noch 0' in o and '500 Interner Speicher voll' in o and '"files":[]' in o, o)
-    print('    ' + '\n    '.join(l[:200] for l in o.split('\n') if re.match('start|stop|files|del', l)))
+    neu(); c, o = sim('nullen', 'fahrt=2600', 'files', 'live', 'fahrt=5', 'dl=/RUN_0001.BIN', 'delall', 'files', 'fahrt=30', RAUSCH=2); c1, j1 = js('RUN_0001.BIN')
+    soll('Speicher voll: stoppt selbst, meldet es, nach Alles-löschen geht es weiter', c == 0 and 'lief noch 0' in o and '500 Interner Speicher voll' in o and '"files":[]' in o and 'Speicher voll' in live(o)[0]['hin'], o)
+    print('    ' + '\n    '.join(l[:200] for l in o.split('\n') if re.match('start|stop|files|del', l))); soll('  die volle Aufnahme stimmt', c1 == 0, j1); print('   ', j1.strip())
     n = re.findall(r'start 200 ok /(RUN_\d+\.BIN)', o)[-1]; sim('dl=/' + n); c2, j = js(n); soll('  Fahrt danach stimmt', c2 == 0, j)
-    neu(); sim('nullen'); c, o = sim('fahrt=1500'); c, o = sim('dl=/RUN_0001.BIN'); c2, j = js('RUN_0001.BIN'); soll('volle Aufnahme stimmt', c == 0 and c2 == 0, o + j); print('   ', j.strip())
+
+
+@teil
+def kapazitaet():
+    # So lange reicht der interne Speicher (2,5 MB) bei einer durchgehend ruppigen Fahrt. Rauschen des AS5600 laut Datenblatt: 0,5 Schritte
+    for hz, mind in ((1000, 50), (500, 80)):
+        neu(); c, o = sim('nullen', f'post=/rate?hz={hz}', 'schuettel=400', 'post=/start', 'warte=300', 'live', 'post=/stop', 'files', RAUSCH=.5); l = live(o)[0]; f = json.loads(re.search(r'^files 200 (.*)$', o, re.M)[1])['files'][0]; m = 2490112 / (f['s'] / 300) / 60
+        soll(f'{hz} Hz: Speicher reicht für {m:.0f} Minuten, die Seite schätzt {2490112 / l["perSec"] / 60:.0f}', c == 0 and l['hz'] == hz and m > mind and abs(l['perSec'] * 300 / f['s'] - 1) < .1 and f['d'] in (299, 300), o)
+
+
+@teil
+def gepackt():
+    # beide Takte, mit Rauschen, ein Kanal fehlt ganz, Sensor zwischendurch weg, Pins, Neustart. Aufnahmen aus alter Firmware bleiben lesbar
+    for hz in (1000, 500):
+        neu(); sim('nullen', f'post=/rate?hz={hz}'); c, o = sim('fahrt=90', 'dl=/RUN_0001.BIN', RAUSCH=.7); c2, j = js('RUN_0001.BIN'); i = info('RUN_0001.BIN')[0]
+        soll(f'{hz} Hz gepackt, mit Rauschen, nach Neustart: {j.strip()[8:95]}', c == 0 and c2 == 0 and i['rate'] == hz and abs(i['werte'] - 90 * hz) <= 4 and len(i['pins']) == 1 and abs(i['pins'][0]['t'] - 36) < .1 and float(re.search(r'mittel ([\d.]+)', j)[1]) < .06, o + j + str(i))
+        neu(); c, o = sim('nullen', f'post=/rate?hz={hz}', 'schuettel=60', 'post=/start', 'warte=50', 'post=/stop', 'dl=/RUN_0001.BIN', SENSOR='01'); i = info('RUN_0001.BIN')[0]
+        soll(f'{hz} Hz, nur Gabel angeschlossen: eine Datei mit einem Kanal, {len(open("/tmp/fw/RUN_0001.BIN", "rb").read()) // 50} Byte je Sekunde', c == 0 and list(i['bad']) == ['front'] and i['bad']['front'] == 0 and abs(i['werte'] - 50 * hz) <= hz * .01, o + str(i))
+        neu(); c, o = sim(f'post=/rate?hz={hz}', 'fahrt=40', 'dl=/RUN_0001.BIN', RAUSCH=.5); c2, j = js('RUN_0001.BIN'); soll(f'{hz} Hz, noch kein Nullpunkt gesetzt (reiner Winkel, läuft bei 360 Grad über): {j.strip()[8:95]}', c == 0 and c2 == 0, o + j)
+    roh = subprocess.run(['g++', '-std=c++17', '-O2', '-I../fahrwerk_logger', 'kompakt_probe.cpp', '-o', '/tmp/fw/kompakt'], capture_output=True, text=True)
+    r = subprocess.run(['/tmp/fw/kompakt', '/tmp/fw/probe.bin'], capture_output=True, text=True); r2 = subprocess.run(['node', '../../tests/kompakt_gegen.js', '/tmp/fw/probe.bin'], capture_output=True, text=True)
+    soll('Zufallswerte, Sprünge und Lücken: gepackt und in der Webseite entpackt bitgenau gleich', roh.returncode == 0 and r2.returncode == 0, roh.stderr + r.stdout + r2.stdout + r2.stderr); print('   ', r2.stdout.strip())
+    try: import matplotlib, numpy, scipy
+    except ImportError: print('    (tools/auswertung.py nicht geprüft, numpy, scipy oder matplotlib fehlen)'); return
+    neu(); c, o = sim('nullen', 'fahrt=30', 'dl=/RUN_0001.BIN', RAUSCH=.7)
+    r = subprocess.run([sys.executable, '-c', "import sys; sys.path.insert(0, '../../tools'); import auswertung as a; r, m, d = a.lade_bin('/tmp/fw/RUN_0001.BIN'); d = d['seilzug']; print(r, len(d['v']), d['v'].mean(), d['v'].max(), d['h'].mean(), d['h'].max())"], capture_output=True, text=True)
+    n = subprocess.run(['node', '-e', "const fs=require('fs'),C=eval('(()=>{'+fs.readFileSync('../../web/core.js','utf8')+';return{parseBin}})()'),b=fs.readFileSync('/tmp/fw/RUN_0001.BIN'),p=C.parseBin(b.buffer.slice(b.byteOffset,b.byteOffset+b.length)),f=a=>{let s=0,m=0;for(const x of a){const y=(x-16384)/4096*76.2;s+=y;if(y>m)m=y}return s/a.length+' '+m};console.log(p.rate,p.t.length,f(p.raw.front),f(p.raw.rear))"], capture_output=True, text=True)
+    x, y = [[float(v) for v in q.stdout.split()] for q in (r, n)]; soll('tools/auswertung.py liest dieselben Werte wie die Webseite', len(x) == len(y) == 6 and all(abs(p - q) < .02 for p, q in zip(x, y)), r.stdout + r.stderr + n.stdout + n.stderr)
 
 
 @teil
@@ -336,7 +364,7 @@ def sensor_haengt():
     # Kabel gequetscht, Datenleitung liegt auf 0: jeder Zugriff läuft in die Zeitgrenze. Der andere Sensor muss weiter sauber messen
     for wer, heil, x in (('Dämpfer', 'front', 'h'), ('Gabel', 'rear', 'v')):
         neu(); c, o = sim('nullen', f'haengt={x},5,20', 'fahrt=40', 'dl=/RUN_0001.BIN', 'live'); i = info('RUN_0001.BIN')[0]; c2, j = js('RUN_0001.BIN'); f = [float(v) for v in re.findall(r'max ([\d.]+)', j)]
-        soll(f'{wer}-Kabel blockiert 20 s lang: der andere Sensor misst richtig weiter, danach kommt {"die" if x == "v" else "der"} {wer} zurück', c == 0 and i['bad'][heil] < 60 and f[0 if heil == 'front' else 1] < 12 and i['luecken'] <= 14 and abs(live(o)[0]['rear']['mm'] - 16) < .2 and abs(live(o)[0]['front']['mm'] - 35) < .2, o + j + str(i))
+        soll(f'{wer}-Kabel blockiert 20 s lang: der andere Sensor misst richtig weiter, danach kommt {"die" if x == "v" else "der"} {wer} zurück', c == 0 and i['bad'][heil] < 60 and f[0 if heil == 'front' else 1] < 6 and i['luecken'] <= 14 and abs(live(o)[0]['rear']['mm'] - 16) < .2 and abs(live(o)[0]['front']['mm'] - 35) < .2, o + j + str(i))
 
 
 def wie_arduino(ziel):

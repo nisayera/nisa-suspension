@@ -18,6 +18,7 @@ Ausgabe: <datei>_auswertung.png und Kennzahlen im Terminal.
 Benötigt: pip install numpy scipy matplotlib
 """
 import argparse
+import binascii
 import struct
 import sys
 from pathlib import Path
@@ -38,9 +39,9 @@ def lade_bin(pfad):
         sys.exit(f"{pfad}: kein gültiges Logfile (Header fehlt)")
     version, rate = struct.unpack_from("<HH", daten, 4)
     maske = daten[8]
-    if version > 3:
+    if version > 4:
         sys.exit(f"{pfad}: Dateiformat {version} ist neuer als dieses Skript")
-    if version == 3:
+    if version >= 3:
         return lade_v3(daten, rate, maske)
     if version >= 2:
         # Version 2: 16 Byte je Datensatz, GPS- und Pin-Datensätze (Zeit 0xFFFFFFFF / 0xFFFFFFFE) werden hier übersprungen
@@ -53,16 +54,59 @@ def lade_bin(pfad):
     return rate, maske, roh
 
 
+def entpacke(bits, n):
+    """Ein gepacktes Stück (Typ 2, siehe docs/dateiformat.md): n Werte hinten, n Werte vorne."""
+    s, o, aus = bin(int.from_bytes(b"\1" + bits, "big"))[3:], 0, []
+    for _ in range(2):
+        a = b = 16384
+        w = []
+        while len(w) < n:
+            m, k = min(64, n - len(w)), int(s[o:o + 4], 2)
+            o += 4
+            if k == 15:
+                w += [RAW_INVALID] * m
+                b = a
+                continue
+            for _ in range(m):
+                q = s.find("0", o, o + 12) - o
+                if q < 0:
+                    x = int(s[o + 12:o + 28], 2)
+                    o += 28
+                else:
+                    o += q + 1 + k
+                    z = q << k | (int(s[o - k:o], 2) if k else 0)
+                    x = 2 * a - b + (-(z + 1) // 2 if z & 1 else z // 2)
+                w.append(x)
+                if x == RAW_INVALID:
+                    b = a
+                elif abs(x - 2 * a + b) > 2048:
+                    a = b = x
+                else:
+                    a, b = x, a
+        aus.append(np.array(w, "<u2"))
+    return aus
+
+
 def lade_v3(daten, rate, maske):
-    """Version 3: 32 Byte Kopf, Seilzug-Kanäle als Position ab Nullpunkt, wahlweise kompakt (interner Flash)."""
-    if daten[20] == 1:
+    """Version 3 und 4: 32 Byte Kopf, Seilzug-Kanäle als Position ab Nullpunkt, aus dem internen Speicher in Stücken."""
+    if daten[20]:
         t, h, v, o = [], [], [], 32
         while o + 8 <= len(daten):
             us, n, typ = struct.unpack_from("<IHH", daten, o)
             o += 8
-            if typ > 1:
+            if typ > 2:
                 break
             if typ == 1:
+                continue
+            if typ == 2:
+                laenge, pruef = struct.unpack_from("<HH", daten, o)
+                bits = daten[o + 4:o + 4 + laenge]
+                if len(bits) < laenge:
+                    break
+                if binascii.crc_hqx(bits, binascii.crc_hqx(daten[o - 8:o + 2], 0xFFFF)) == pruef:
+                    hinten, vorne = entpacke(bits, n)
+                    t.append(us + np.arange(n) * 1e6 / rate); h.append(hinten); v.append(vorne)
+                o += 4 + laenge
                 continue
             n = min(n, (len(daten) - o) // 4)
             w = np.frombuffer(daten, "<u2", n * 2, o).reshape(-1, 2)

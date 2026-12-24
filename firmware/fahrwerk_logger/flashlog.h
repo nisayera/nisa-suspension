@@ -157,20 +157,28 @@ class FlashLog {
     }
     return true;
   }
-  // Am Inhalt entlanggehen: 32 Byte Dateikopf, dann Stücke mit je 8 Byte Kopf. Liefert das Ende des letzten Stücks und die Dauer
+  // Am Inhalt entlanggehen: 32 Byte Dateikopf, dann Stücke mit eigenem Kopf (Typen siehe docs/dateiformat.md). Liefert das Ende des letzten Stücks und die Dauer
   uint32_t durchlaufe(uint32_t s, uint32_t grenze, uint32_t& dauerMs) const {
-    uint32_t o = 0, k[2];
+    uint32_t o = 0, k[2], vorigeUs = 0, ueberlauf = 0;  // die Zeit läuft nach 71 Minuten über
     dauerMs = 0;
     if (esp_partition_read(p, s * SEC + KOPF, k, 8) != ESP_OK || k[0] != 0x50535553UL) return 0;   // "SUSP"
     uint32_t rate = k[1] >> 16;
     if (!rate) rate = 1000;
     o = 32;
     while (o + 8 <= grenze && esp_partition_read(p, s * SEC + KOPF + o, k, 8) == ESP_OK) {
-      uint32_t anzahl = k[1] & 0xFFFF, typ = k[1] >> 16;
-      if (typ > 1 || (typ == 0 && anzahl == 0)) break;
-      uint32_t len = 8 + (typ == 0 ? anzahl * 4 : 0);
+      uint32_t anzahl = k[1] & 0xFFFF, typ = k[1] >> 16, len = 8, bytes = 0;
+      if (typ > 2 || (typ != 1 && anzahl == 0)) break;
+      if (typ == 0) len += anzahl * 4;                  // Aufnahme aus älterer Firmware, ungepackt
+      if (typ == 2) {
+        if (o + 12 > grenze || esp_partition_read(p, s * SEC + KOPF + o + 8, &bytes, 2) != ESP_OK || bytes > SEC + 1024) break;
+        len = 12 + bytes;
+      }
       if (o + len > grenze) break;
-      dauerMs = k[0] / 1000 + (typ == 0 ? anzahl * 1000 / rate : 0);
+      if (typ != 1) {
+        if (k[0] < vorigeUs && vorigeUs - k[0] > 0x80000000UL) ueberlauf += 4294967;
+        vorigeUs = k[0];
+        dauerMs = ueberlauf + k[0] / 1000 + anzahl * 1000 / rate;
+      }
       o += len;
     }
     return o;

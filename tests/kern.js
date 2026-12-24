@@ -30,5 +30,17 @@ teil('einlesen', () => {
   soll('eine Lücke in der Aufnahme lässt den Rest heil (fehlend ' + n + ' von ' + p.t.length + ')', n < 20, { n, gaps: p.gaps });
 });
 
+// Aufnahmen aus älterer Firmware müssen lesbar bleiben. Die beiden Dateien in daten/ hat die Firmware vor der Umstellung (Commit e4818ed) im Nachbau geschrieben
+teil('alte Dateien', () => {
+  const lade = n => { const b = fs.readFileSync(path.join(__dirname, n)); const p = C.parseBin(ab(b)), r = C.processRun(p, CFG, n), k = {}; for (const c in r.ch) { let s = 0, m = -1e9; for (const x of r.ch[c].mm) { s += x; if (x > m) m = x; } k[c] = [s / p.t.length, m]; } return { p, r, k }; };
+  const passt = (k, soll) => Object.keys(soll).every(c => nah(k[c][0], soll[c][0], .1) && nah(k[c][1], soll[c][1], .05));
+  let x = lade('daten/alt_intern_v3.BIN'); soll('Version 3 aus dem internen Speicher: 12,0 s, Werte wie bisher, Pin da', x.p.t.length === 6000 && x.p.rate === 500 && !x.p.gaps && x.p.pins.length === 1 && passt(x.k, { rear: [48.83, 160.0], front: [40.26, 179.92] }), x.k);
+  x = lade('daten/alt_sd_v3.BIN'); soll('Version 3 von der SD-Karte', nah(x.p.t.length, 3002, 2) && !x.p.gaps && x.p.pins.length === 1 && passt(x.k, { rear: [28.27, 62.55], front: [23.2, 51.94] }), x.k);
+  x = lade('../beispiel/DEMO_RUN.BIN'); soll('Version 2 (Beispieldatei)', x.p.t.length === 150000 && x.p.pins.length === 2 && x.p.gps.length > 700 && x.p.rad.length > 300 && passt(x.k, { rear: [69.03, 183.27], front: [76.02, 211.17] }), { k: x.k, gps: x.p.gps.length, rad: x.p.rad?.length });
+  const v1 = [kopf({ ver: 1, mask: 3 })]; for (let i = 0; i < 3000; i++) { const b = Buffer.alloc(8); b.writeUInt32LE(i * 1000, 0); b.writeUInt16LE(1000 + i % 100, 4); b.writeUInt16LE((4000 + i) % 4096, 6); v1.push(b); }
+  const p = C.parseBin(ab(...v1)); soll('Version 1', p.t.length === 3000 && p.raw.rear[250] === 1050 && p.raw.front[200] === 104 && !p.gaps, { n: p.t.length, r: p.raw.rear[250], f: p.raw.front[200] });
+  let f = ''; try { C.parseBin(ab(kopf({ ver: 9 }), Buffer.alloc(9999))); } catch (e) { f = e.message; } soll('Datei aus neuerer Firmware: klare Meldung statt Unsinn', /neuer als diese Seite/.test(f), f);
+});
+
 for (const [name, f] of P.faelle) if (!nur.length || nur.some(w => name.includes(w))) f();
 console.log('FEHLER GESAMT', schlecht); process.exit(schlecht ? 1 : 0);

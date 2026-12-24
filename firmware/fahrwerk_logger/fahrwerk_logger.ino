@@ -8,7 +8,8 @@
   - Taster    : BOOT auf dem DevKit (GPIO 0). Wer will, lötet einen zweiten an GPIO 4 gegen GND, beide können dasselbe
   - LED       : GPIO 2 (Onboard-LED bei den meisten DevKits)
 
-  Ohne SD-Karte nimmt der Logger kompakt in den internen Flash auf (500 Hz, nur Federwege, knapp 20 Minuten).
+  Ohne SD-Karte nimmt der Logger verlustfrei gepackt in den internen Flash auf (1000 Hz, nur Federwege, rund 50 Minuten,
+  mit 500 Hz rund 80 Minuten, siehe kompakt.h). Eine Karte ist also nur für Beschleunigung, GPS und Radsensor nötig.
   Gelöscht wird der Speicher nur im Stand, damit der Messtakt während der Fahrt nicht stockt (siehe flashlog.h).
 
   Seilzug: Die Schnur dreht die Rolle mehrmals (Gabel gut 2,3 Umdrehungen). Die Firmware zählt die Umdrehungen mit.
@@ -39,7 +40,7 @@
     an, flackert jede Sekunde = Aufnahme läuft, aber der Speicher ist fast voll oder ein Sensor fehlt
     schnell blinken       = Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher, Start ging nicht)
 
-  Dateiformat /RUN_xxxx.BIN, Version 3: siehe docs/dateiformat.md
+  Dateiformat /RUN_xxxx.BIN, Version 3 (SD-Karte) und 4 (intern): siehe docs/dateiformat.md
 
   Board: "ESP32 Dev Module" (Arduino-ESP32 Core 2.x oder 3.x), keine zusätzlichen Bibliotheken.
 */
@@ -56,6 +57,7 @@
 #include <vector>
 #include <algorithm>
 #include "flashlog.h"
+#include "kompakt.h"
 #include "anschlusstest.h"
 #include "seiten.h"
 
@@ -892,42 +894,74 @@ static bool wechsleInFlash() {
 }
 
 // ---------- Schreiben (Core 0) ----------
-// Kompaktes Format für den internen Flash: jeder 2. Messwert (500 Hz), nur Federwege, 4 Byte je Wert.
-// Stücke: uint32 t_us | uint16 anzahl | uint16 typ, danach anzahl x (uint16 hinten, uint16 vorne). typ 1 = Pin (anzahl = Nummer).
-// Bei einer Zeitlücke beginnt ein neues Stück, damit die Zeitstempel stimmen.
-static uint8_t compactBuf[RECS_PER_BLOCK * 8 + 64];
-static uint32_t compactPhase = 0;
+// Für den internen Speicher: nur Federwege, verlustfrei gepackt. teiler 2 = immer zwei Messwerte mitteln (500 Hz, länger)
+static uint8_t  teiler = 1;
+static uint8_t  packPuffer[4700];                       // reicht auch für lauter unvorhersehbare Werte
+static uint16_t packH[RECS_PER_BLOCK + 8], packV[RECS_PER_BLOCK + 8];
 static uint32_t letzteZeitUs = 0;                       // Zeit des letzten Messwerts, auch über Blockgrenzen: ein Pin am Blockanfang braucht sie
-static size_t compactBlock(const Block& b) {
-  size_t o = 0, head = 0;
-  uint16_t n = 0;
-  uint32_t& lastT = letzteZeitUs;
-  auto close = [&]() { if (n) memcpy(compactBuf + head + 4, &n, 2); n = 0; };
-  for (size_t i = 0; i < b.n && o + 16 < sizeof(compactBuf); i++) {
+// Beim Schreiben in den Flash stockt der Messtakt kurz, die Werte danach kommen etwas zu spät. Jeder hat aber einen genauen
+// Zeitstempel. Damit wird er hier auf ein festes Raster von 1 ms umgerechnet (gerade Linie zwischen zwei Messwerten).
+static bool     vorDa = false, halbDa = false;
+static Rec      vor;                                    // letzter Messwert
+static uint32_t rasterUs = 0, rasterMs = 0;             // nächster Punkt im Raster; Millisekunden seit Beginn (läuft nicht über)
+static uint16_t halbH = 0, halbV = 0;                   // teiler 2: erster der beiden Werte, die gemittelt werden
+static uint32_t rasterAb = 0;                           // rasterMs, als der interne Speicher übernahm
+static uint32_t bytesJeS = 0;                           // gemessener Platzbedarf der laufenden Aufnahme
+static bool     alsWinkel[2] = {false, false};          // Kanal ohne Nullpunkt: reiner Winkel, läuft bei 4096 über
+static uint16_t zwischen(uint16_t a, uint16_t b, int32_t n, int32_t d, bool winkel) {
+  if (a == 0xFFFF || b == 0xFFFF) return 2 * n < d ? a : b;
+  int32_t w = (int32_t)b - (int32_t)a;
+  if (winkel) w = wrapDiff(w);
+  int32_t x = (int32_t)a + (w * n + (w >= 0 ? d / 2 : -d / 2)) / d;
+  return (uint16_t)(winkel ? x & 0x0FFF : x);
+}
+static uint16_t mittel(uint16_t a, uint16_t b, bool winkel) { return zwischen(a, b, 1, 2, winkel); }
+static void packStart() { vorDa = halbDa = false; rasterUs = rasterMs = rasterAb = 0; letzteZeitUs = 0; bytesJeS = 0; }
+static size_t packeBlock(const Block& b) {
+  const uint32_t takt = 1000UL * teiler;
+  size_t o = 0, n = 0;
+  uint32_t t0 = 0;
+  struct { uint32_t t; uint16_t nr; } pin[8];
+  size_t pins = 0;
+  auto stueck = [&]() { if (n) o += kompakt::stueck(packPuffer + o, sizeof(packPuffer) - o, t0, packH, packV, (uint16_t)n); n = 0; };
+  auto wert = [&](uint32_t t, uint16_t h, uint16_t v) {
+    if (n && t != t0 + (uint32_t)n * takt) stueck();    // nach einer Lücke beginnt ein neues Stück mit eigener Zeit
+    if (!n) t0 = t;
+    packH[n] = h; packV[n] = v;
+    if (++n == RECS_PER_BLOCK) stueck();
+  };
+  for (size_t i = 0; i < b.n; i++) {
     const Rec& r = b.r[i];
     if (r.t_us == TAG_GPS) continue;
-    if (r.t_us == TAG_PIN) {
-      close();
-      uint16_t typ = 1;
-      memcpy(compactBuf + o, &lastT, 4); memcpy(compactBuf + o + 4, &r.rear, 2); memcpy(compactBuf + o + 6, &typ, 2);
-      o += 8;
-      continue;
+    if (r.t_us == TAG_PIN) { if (pins < 8) { pin[pins].t = letzteZeitUs; pin[pins].nr = r.rear; pins++; } continue; }
+    letzteZeitUs = r.t_us;
+    if (!vorDa) { vor = r; vorDa = true; rasterUs = r.t_us; rasterMs = r.t_us / 1000; rasterAb = rasterMs; }
+    int32_t d = (int32_t)(r.t_us - vor.t_us);
+    if (d > 5000) {                                     // Lücke: Rasterpunkte darin auslassen
+      uint32_t aus = (r.t_us - rasterUs + 999) / 1000;
+      rasterUs += aus * 1000; rasterMs += aus; halbDa = false;
     }
-    if (n && r.t_us - lastT > 1600) { close(); compactPhase = 0; }   // Lücke
-    if (!n && lastT && r.t_us - lastT > 1600) compactPhase = 0;
-    lastT = r.t_us;
-    if (compactPhase++ & 1) continue;
-    if (!n) {
-      uint16_t typ = 0;
-      head = o;
-      memcpy(compactBuf + o, &r.t_us, 4); memcpy(compactBuf + o + 6, &typ, 2);
-      o += 8;
+    for (; (int32_t)(r.t_us - rasterUs) >= 0; rasterUs += 1000, rasterMs++) {
+      int32_t m = (int32_t)(rasterUs - vor.t_us);
+      uint16_t h = d > 0 ? zwischen(vor.rear, r.rear, m, d, alsWinkel[0]) : r.rear, v = d > 0 ? zwischen(vor.front, r.front, m, d, alsWinkel[1]) : r.front;
+      if (teiler < 2) wert(rasterUs, h, v);
+      else if (halbDa) { wert(rasterUs - 500, mittel(halbH, h, alsWinkel[0]), mittel(halbV, v, alsWinkel[1])); halbDa = false; }
+      else if (!(rasterMs & 1)) { halbH = h; halbV = v; halbDa = true; }   // immer gerade mit ungerader Millisekunde
     }
-    memcpy(compactBuf + o, &r.rear, 2); memcpy(compactBuf + o + 2, &r.front, 2);
-    o += 4; n++;
+    vor = r;
   }
-  close();
+  stueck();
+  for (size_t i = 0; i < pins && o + 8 <= sizeof(packPuffer); i++) {
+    uint16_t typ = 1;
+    memcpy(packPuffer + o, &pin[i].t, 4); memcpy(packPuffer + o + 4, &pin[i].nr, 2); memcpy(packPuffer + o + 6, &typ, 2);
+    o += 8;
+  }
   return o;
+}
+// Verbrauch in Byte je Sekunde: in der laufenden Aufnahme gemessen, sonst ein vorsichtiger Erfahrungswert
+static uint32_t verbrauch() {
+  if (hasSD && !(recording && storeIsFlash)) return 16000;
+  return recording && bytesJeS ? bytesJeS : teiler < 2 ? 850 : 500;
 }
 static void writerLoop(void*) {
   uint32_t lastFlush = millis();
@@ -935,7 +969,7 @@ static void writerLoop(void*) {
     Block* b;
     if (xQueueReceive(fullQ, &b, portMAX_DELAY) != pdTRUE) continue;
     if (b == nullptr) {
-      if (storeIsFlash) { xSemaphoreTake(flashSperre, portMAX_DELAY); flashLog.schliesse(letzteZeitUs / 1000); xSemaphoreGive(flashSperre); }
+      if (storeIsFlash) { xSemaphoreTake(flashSperre, portMAX_DELAY); flashLog.schliesse(rasterMs); xSemaphoreGive(flashSperre); }
       else if (logFile) { logFile.flush(); logFile.close(); }
       fileOpen = false;
       Serial.printf("Aufnahme beendet: %s  (verlorene Messwerte: %u)\n", currentFile, (unsigned)droppedSamples);
@@ -944,8 +978,9 @@ static void writerLoop(void*) {
     if (!storageFull) {
       if (!storeIsFlash && !sdSchreibe((const uint8_t*)b->r, b->n * sizeof(Rec)) && !wechsleInFlash()) storageFull = true;
       if (storeIsFlash && !storageFull) {
-        size_t len = compactBlock(*b);
-        if (len && !flashLog.schreibe(compactBuf, len)) storageFull = true;
+        size_t len = packeBlock(*b);
+        if (len && !flashLog.schreibe(packPuffer, len)) storageFull = true;
+        if (rasterMs - rasterAb > 20000) bytesJeS = (uint32_t)((uint64_t)flashLog.geschrieben() * 1000 / (rasterMs - rasterAb));
       }
     }
     b->n = 0;
@@ -962,7 +997,7 @@ static bool schreibeKopf() {
   uint8_t hdr[32] = {'S', 'U', 'S', 'P'};
   uint32_t startS = (uint32_t)(recEpochMs / 1000);
   uint16_t startMs = (uint16_t)(recEpochMs % 1000);
-  uint16_t version = 3, rate = storeIsFlash ? SAMPLE_RATE_HZ / 2 : SAMPLE_RATE_HZ;
+  uint16_t version = storeIsFlash ? 4 : 3, rate = storeIsFlash ? SAMPLE_RATE_HZ / teiler : SAMPLE_RATE_HZ;
   memcpy(&hdr[4], &version, 2);
   memcpy(&hdr[6], &rate, 2);
   hdr[8] = (hasRear ? 0x01 : 0) | (hasFront ? 0x02 : 0) | (hasIMU && !storeIsFlash ? 0x04 : 0) | (hasGPS && !storeIsFlash ? 0x08 : 0) | (storeIsFlash ? 0 : 0x10);
@@ -972,11 +1007,12 @@ static bool schreibeKopf() {
   uint16_t mr = (uint16_t)lroundf(chRear.mmPerTurn * 100), mf = (uint16_t)lroundf(chFront.mmPerTurn * 100);
   memcpy(&hdr[16], &mr, 2);                             // Weg je Umdrehung in 1/100 mm
   memcpy(&hdr[18], &mf, 2);
-  hdr[20] = storeIsFlash ? 1 : 0;                       // 1 = kompaktes Format
+  hdr[20] = storeIsFlash ? 2 : 0;                       // 2 = gepackt, siehe kompakt.h (1 = kompakt, ältere Firmware)
   const float laengen[4] = {chFront.hub, chRear.hub, chFront.auszug, chRear.auszug};   // in 1/10 mm, 0 = unbekannt
   for (int i = 0; i < 4; i++) { uint16_t z = (uint16_t)lroundf(laengen[i] * 10); memcpy(&hdr[21 + 2 * i], &z, 2); }
   hdr[29] = (uint8_t)(chFront.box + 1) | (uint8_t)((chRear.box + 1) << 4);
-  compactPhase = 0;
+  packStart();
+  alsWinkel[0] = !chRear.zeroed; alsWinkel[1] = !chFront.zeroed;
   if (storeIsFlash) {
     if (flashLog.schreibe(hdr, sizeof(hdr))) return true;
     flashLog.schliesse(0);
@@ -989,7 +1025,6 @@ static bool schreibeKopf() {
 }
 static bool openNewLogFile() {
   recEpochMs = uhrVersatz ? (uint64_t)(uhrVersatz + (int64_t)millis()) : 0;
-  letzteZeitUs = 0;
   uint16_t nr = hoechsteNr();
   nr = nr >= 9999 ? 1 : nr + 1;
   if (hasSD) {                                          // Karte gezogen oder voll: in den internen Speicher ausweichen
@@ -1053,7 +1088,8 @@ static void handleLive() {
   j += ",\"sdok\":"; j += storeOk() ? "true" : "false";
   j += ",\"store\":\""; j += storeName(); j += "\"";
   j += ",\"free\":"; j += String((double)freeCached, 0);
-  j += ",\"perSec\":"; j += hasSD ? "16000" : "2100";
+  j += ",\"perSec\":"; j += String((unsigned)verbrauch());
+  j += ",\"hz\":"; j += String((unsigned)(SAMPLE_RATE_HZ / teiler));
   j += ",\"late\":"; j += String((unsigned)lateTicks);
   j += ",\"uhr\":"; j += uhrVersatz ? "true" : "false";
   j += ",\"auss\":"; j += String((unsigned)sdAussetzer);
@@ -1310,6 +1346,14 @@ static void handleReset() {
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
 }
+// Interner Speicher: 1000 Hz oder 500 Hz und dafür deutlich länger
+static void handleRate() {
+  long hz = server.arg("hz").toInt();
+  if (recording || (hz != SAMPLE_RATE_HZ && hz != SAMPLE_RATE_HZ / 2)) { server.send(409, "text/plain", "Nicht möglich"); return; }
+  teiler = hz == SAMPLE_RATE_HZ ? 1 : 2;
+  prefs.putUChar("teiler", teiler);
+  server.send(200, "text/plain", "ok");
+}
 static bool sdMount();
 static void handleSd() {
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
@@ -1347,6 +1391,7 @@ static void wifiStart() {
   server.on("/cal", HTTP_POST, handleCal);
   server.on("/reset", HTTP_POST, handleReset);
   server.on("/sd", HTTP_POST, handleSd);
+  server.on("/rate", HTTP_POST, handleRate);
   server.on("/stop", HTTP_POST, []() { stopRecording(); server.send(200, "text/plain", "ok"); });
   server.on("/pin", HTTP_POST, []() {
     if (recording) setzePin();
@@ -1430,6 +1475,7 @@ void setup() {
   Wire1.setTimeOut(20);
 
   prefs.begin("fahrwerk", false);
+  teiler = prefs.getUChar("teiler", 1) == 2 ? 2 : 1;
   loadChannel(chRear,  Wire,  "r", 65);
   loadChannel(chFront, Wire1, "f", 180);
   hasRear  = as5600Setup(chRear);
@@ -1467,7 +1513,7 @@ void setup() {
   digitalWrite(PIN_LED, HIGH);
   flashReady = flashLog.begin(part, []() { delay(1); }, [](const char* t) { Serial.println(t); });
   digitalWrite(PIN_LED, LOW);
-  if (flashReady) Serial.printf("Interner Speicher: %u Aufnahmen, frei für ca. %u min\n", (unsigned)flashLog.dateien().size(), (unsigned)(flashLog.frei() / 2100 / 60));
+  if (flashReady) Serial.printf("Interner Speicher: %u Aufnahmen, frei für ca. %u min\n", (unsigned)flashLog.dateien().size(), (unsigned)(flashLog.frei() / verbrauch() / 60));
   else Serial.println("Interner Speicher: FEHLER. Partitionstabelle prüfen (partitions.csv).");
 
   flashSperre = xSemaphoreCreateMutex();
@@ -1503,8 +1549,8 @@ void loop() {
   static uint32_t platzAb = 0;
   if (recording && millis() - platzAb > 1000) {         // Vorwarnung an der LED: keine 2 Minuten mehr
     platzAb = millis();
-    uint64_t rest = storeIsFlash ? flashLog.frei() / 2100 : (sdFreiStart > dateiSoll ? (sdFreiStart - dateiSoll) / 16000 : 0);
-    knapp = rest < 120;
+    uint64_t frei = storeIsFlash ? flashLog.frei() : sdFreiStart > dateiSoll ? sdFreiStart - dateiSoll : 0;
+    knapp = frei / verbrauch() < 120;
   } else if (!recording) knapp = false;
   if (startWunsch) startRecording();
   if (storageFull && recording) {

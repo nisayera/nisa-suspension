@@ -43,6 +43,7 @@ a{color:var(--bl)}
 <div id="chs"></div>
 <button id="sagb" class="voll">Sag messen</button>
 <h2>Aufnahmen</h2><section class="k"><div id="files"><p class="s">Wird geladen …</p></div><p class="s" id="sd" style="margin:10px 0 0"></p>
+<label id="hzl" style="margin-top:12px" hidden>Messungen je Sekunde<select id="hz"><option value="1000">1000, am genauesten</option><option value="500">500, reicht 1,5-mal so lange</option></select></label>
 <button id="all" class="voll" style="margin-top:12px" hidden>Alle löschen</button><button id="sdb" class="voll" style="margin-top:12px" hidden>SD-Karte suchen</button></section>
 <p class="s">Ohne Handy: <b>BOOT</b> am ESP32 kurz drücken startet, nochmal kurz setzt einen Pin, 2 Sekunden halten beendet.</p>
 <p class="s"><a href="/test">Anschlusstest</a> · Firmware <span id="fw"></span></p>
@@ -110,12 +111,13 @@ txt('netz','verbunden','s ok');
 txt('state',rec?'Aufnahme läuft  '+mmss(j.dur):j.sdok?'Bereit':'Kein Speicher',rec?'':j.sdok?'ok':'bad');$('state').style.color=rec?'var(--or)':'';
 const min=Math.floor(j.free/j.perSec/60),st=j.store=='Flash'?'Interner Speicher':'SD-Karte';
 txt('sub',(rec?j.file.slice(1,9)+' · '+(j.pins==1?'1 Pin':j.pins+' Pins')+' · ':'')+(j.sdok?st+', noch '+(min>=600?'viele Stunden':min>=120?Math.floor(min/60)+' h':min+' min'):'')+(j.dropped?' · '+j.dropped+' Messwerte verloren':'')+(rec&&j.auss?' · Karte war '+j.auss+'x kurz weg':''),'s'+(rec&&min<3?' warn':''));
-zu('hin',j.hin);txt('hin',j.hin);
+zu('hin',j.hin);txt('hin',j.hin);zu('hzl',j.store=='Flash');$('hz').disabled=rec;if(document.activeElement!==$('hz'))$('hz').value=j.hz;
 txt('big',rec?'Aufnahme beenden':'Aufnahme starten');$('big').disabled=!j.sdok;zu('pin',rec);$('sagb').disabled=rec||!['front','rear'].some(c=>j[c].on&&j[c].zero);
 kanal('front',j.front);kanal('rear',j.rear);txt('fw',j.fw||'');if(lief&&!rec)files();if(!$('sag').hidden)sagTakt()}
 async function takt(){if(!document.hidden)try{await live()}catch(e){if(++fehl>1){txt('netz','keine Verbindung','s bad');txt('state','Keine Verbindung','bad');txt('sub','Ist das Handy noch im WLAN „Fahrwerk-Logger“? Die Aufnahme läuft auch ohne Handy weiter.')}}setTimeout(takt,rec?500:150)}
 $('big').onclick=async()=>{if(rec&&!confirm('Aufnahme beenden?'))return;$('big').disabled=true;await post(rec?'stop':'start?ms='+Date.now());files()};
 $('pin').onclick=()=>post('pin','Pin gesetzt');
+$('hz').onchange=e=>post('rate?hz='+e.target.value,'Gespeichert');
 
 // ---- Aufnahmen
 const wann=t=>{const d=new Date(t*1000),h=new Date(),g=new Date(h-864e5),u=d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});return (d.toDateString()==h.toDateString()?'heute':d.toDateString()==g.toDateString()?'gestern':d.toLocaleDateString('de-DE',{day:'numeric',month:'numeric'}))+', '+u+' Uhr'};

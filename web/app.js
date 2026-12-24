@@ -78,9 +78,10 @@ function addRun(parsed, name, demo) {
   runs = runs.filter(x => x.name !== name && (demo || !x.demo)).concat(r);
   select(r);
 }
+const alles = r => [r.t.t0, r.t.ende];
 function select(r) {
   cur = r;
-  sel = [r.t[0], r.t[r.t.length - 1]];
+  sel = alles(r);
   $('#runs').innerHTML = runs.map((x, i) => `<button data-i="${i}" aria-pressed="${x === cur}">${esc(x.name)}</button>`).join('');
   refresh();
 }
@@ -111,12 +112,11 @@ function drawSeries(g, x0, y0, w, h, a, b, dense) {
     g.beginPath();
     const Y = mm => y0 + h - Math.max(0, Math.min(1.05, mm / ch.hub)) * h / 1.05;
     if (per <= 2) {
-      for (let i = i0; i <= i1; i++) { const x = x0 + (t[i] - a) / span * w, y = Y(ch.mm[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      for (let i = i0; i <= i1; i++) { const x = x0 + (t.von(i) - a) / span * w, y = Y(ch.mm[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
     } else {
       for (let px = 0; px < w; px++) {
         const s = i0 + Math.floor(px * per), e = Math.min(i1, i0 + Math.floor((px + 1) * per));
-        let lo = Infinity, hi = -Infinity;
-        for (let i = s; i <= e; i++) { const v = ch.mm[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        const [lo, hi] = spanne(ch, s, e + 1);
         g.moveTo(x0 + px + 0.5, Y(lo)); g.lineTo(x0 + px + 0.5, Y(hi));
       }
     }
@@ -161,7 +161,7 @@ function drawOV() {
   const { g, w, h } = sizeCanvas(ov);
   if (!cur) return;
   g.fillStyle = C.card; g.fillRect(0, 0, w, h);
-  const T0 = cur.t[0], T1 = cur.t[cur.t.length - 1];
+  const [T0, T1] = alles(cur);
   drawSeries(g, 0, 4, w, h - 8, T0, T1, false);
   const xa = (sel[0] - T0) / (T1 - T0) * w, xb = (sel[1] - T0) / (T1 - T0) * w;
   g.fillStyle = alpha(C.ink, 0.12); g.fillRect(0, 0, xa, h); g.fillRect(xb, 0, w - xb, h);
@@ -192,13 +192,13 @@ tlo.addEventListener('pointerup', e => {
 });
 tlo.addEventListener('pointerleave', () => { if (dragX == null) overlay(null); });
 tlo.addEventListener('pointercancel', () => { dragX = null; overlay(null); });
-tlo.addEventListener('dblclick', () => { if (cur) { sel = [cur.t[0], cur.t[cur.t.length - 1]]; refresh(); } });
+tlo.addEventListener('dblclick', () => { if (cur) { sel = alles(cur); refresh(); } });
 let ovDrag = null;
-const ovT = e => { const r = ov.getBoundingClientRect(), T0 = cur.t[0], T1 = cur.t[cur.t.length - 1]; return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); };
+const ovT = e => { const r = ov.getBoundingClientRect(), [T0, T1] = alles(cur); return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); };
 ov.addEventListener('pointerdown', e => { if (!cur) return; ovDrag = ovT(e); ov.setPointerCapture(e.pointerId); });
 ov.addEventListener('pointermove', e => { if (ovDrag == null) return; const t = ovT(e); if (Math.abs(t - ovDrag) > 1) { sel = [Math.min(t, ovDrag), Math.max(t, ovDrag)]; drawTL(); drawOV(); } });
 ov.addEventListener('pointerup', () => { if (ovDrag != null) { ovDrag = null; refresh(); } });
-$('#all').addEventListener('click', () => { if (cur) { sel = [cur.t[0], cur.t[cur.t.length - 1]]; refresh(); } });
+$('#all').addEventListener('click', () => { if (cur) { sel = alles(cur); refresh(); } });
 $('#trim').addEventListener('click', () => {
   if (!cur) return;
   const t = cur.t, n = t.length, w = cur.rate;
@@ -206,7 +206,7 @@ $('#trim').addEventListener('click', () => {
   let a = 0, b = n - 1;
   for (let i = 0; i < n; i += w / 10) if (moving(i | 0)) { a = Math.max(0, (i | 0) - w); break; }
   for (let i = n - 1; i > 0; i -= w / 10) if (moving(i | 0)) { b = Math.min(n - 1, (i | 0) + w); break; }
-  if (t[b] - t[a] > 2) { sel = [t[a], t[b]]; refresh(); }
+  if (b - a > 2 * w) { sel = [t.von(a), t.von(b)]; refresh(); }
 });
 
 // ---------- Kennzahlen ----------
@@ -445,7 +445,7 @@ function renderStrokes() {
 }
 $('#dets').addEventListener('click', e => {
   const t = +e.target.dataset.t; if (!cur || !isFinite(t)) return;
-  sel = [Math.max(cur.t[0], t - 3), Math.min(cur.t[cur.t.length - 1], t + 3)]; refresh();
+  const [T0, T1] = alles(cur); sel = [Math.max(T0, t - 3), Math.min(T1, t + 3)]; refresh();
   $('#verlauf').scrollIntoView({ behavior: 'smooth' });
 });
 
@@ -454,7 +454,7 @@ $('#gpxin').addEventListener('change', async e => {
   if (!f || !cur) return;
   try {
     if (f.size > 50e6) throw new Error('Datei zu groß');
-    const T1 = cur.t[cur.t.length - 1];
+    const T1 = cur.t.ende;
     const { gps, aligned } = gpxToTrack(await f.text(), cur.parsed.startEpoch, T1);
     cur.parsed.gps = gps; cur.parsed.gpsSrc = 'Handy-GPS';
     const name = cur.name; runs = runs.map(x => x.name === name ? rebuild(x) : x); cur = runs.find(x => x.name === name);
@@ -469,7 +469,7 @@ const kmh = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
 function renderPins() {
   const pins = cur?.ride?.pins || [], bar = $('#pinbar');
   if (!pins.length) { bar.innerHTML = ''; return; }
-  const T0 = cur.t[0], T1 = cur.t[cur.t.length - 1], edges = [{ t: T0, l: 'Start' }, ...pins.map(q => ({ t: q.t, l: 'Pin ' + q.n })), { t: T1, l: 'Ende' }];
+  const [T0, T1] = alles(cur), edges = [{ t: T0, l: 'Start' }, ...pins.map(q => ({ t: q.t, l: 'Pin ' + q.n })), { t: T1, l: 'Ende' }];
   const segs = []; for (let j = 0; j + 1 < edges.length; j++) if (edges[j + 1].t - edges[j].t > 2) segs.push([edges[j], edges[j + 1]]);
   bar.innerHTML = '<span class="mut small" style="align-self:center">Abschnitt zwischen Pins:</span>' + segs.map(([a, b]) => `<button class="ghost" data-a="${a.t.toFixed(3)}" data-b="${b.t.toFixed(3)}">${a.l} bis ${b.l} (${Math.round(b.t - a.t)} s)</button>`).join('');
 }
@@ -546,15 +546,17 @@ function refresh() {
   if (!cur) { drawTL(); drawOV(); return; }
   stats = analyze(cur, sel, cfg);
   exs = extras(cur, sel, cfg);
-  const dur = cur.t[cur.t.length - 1] - cur.t[0];
+  const dur = cur.t.ende - cur.t.t0;
   $('#title').textContent = cur.name;
   $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${cur.parsed?.startEpoch ? new Date(cur.parsed.startEpoch).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
   const w = [];
-  const kompakt = cur.parsed?.rate === 500;
-  if (cur.gaps) w.push(kompakt ? `${cur.gaps} kurze Lücken überbrückt. Mit der neuen Firmware treten sie nicht mehr auf` : `${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
+  if (cur.gaps) w.push(`${cur.gaps === 1 ? '1 Lücke' : cur.gaps + ' Lücken'} in der Aufnahme, geradlinig überbrückt`);
+  if (cur.parsed?.kaputt) w.push(`${cur.parsed.kaputt === 1 ? '1 beschädigter Block' : cur.parsed.kaputt + ' beschädigte Blöcke'} ausgelassen, der Rest ist in Ordnung`);
   for (const k of KEYS) if (cur.notes?.includes(k + ':umdrehung')) w.push(`${NAME[k]}: Um eine Rollenumdrehung verzählt, automatisch korrigiert. Beim Einschalten sollte niemand auf dem Rad sitzen`);
-  for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung umgekehrt. Auf der Logger-Seite unter „Einrichten“ den gemessenen Weg eintragen`);
-  if (!kompakt || !cur.gaps) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
+  for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung war am Logger noch nicht erkannt, hier umgedreht. Nach dem Nullsetzen einmal kräftig einfedern`);
+  for (const k of KEYS) if (cur.ch[k]?.versatz) w.push(`${NAME[k]}: Nullpunkt lag ${KOMMA(Math.abs(cur.ch[k].versatz))} mm daneben, aus den Sprüngen nachgestellt`);
+  for (const k of KEYS) if (cur.ch[k]?.boxAmEnde) w.push(`${NAME[k]}: Schnur war ganz eingezogen, die Box hat den Weg begrenzt. Einbau-Check am Logger wiederholen`);
+  if (!cur.gaps) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
   const mmz = x => x.toFixed(0) + ' mm', FC = cur.ch.front, RC = cur.ch.rear;
   if (FC?.string && FC.peak > FC.hub * 1.03) w.push(`Gabel: ${mmz(FC.peak)} gemessen, in den Einstellungen stehen aber nur ${mmz(FC.hub)} Federweg`);
   if (RC?.string && RC.shaftMax > (cfg.rear.stroke || 65) * 1.04) w.push(`Dämpfer: ${mmz(RC.shaftMax)} Hub gemessen, in den Einstellungen stehen aber nur ${mmz(cfg.rear.stroke || 65)}`);
@@ -712,7 +714,7 @@ $('#csv').addEventListener('click', () => {
   const i0 = idxAt(cur.t, sel[0]), i1 = Math.min(cur.t.length - 1, idxAt(cur.t, sel[1]) + 1), step = Math.max(1, Math.round(cur.rate / 200));
   const ks = KEYS.filter(k => cur.ch[k]), nm = { front: 'gabel', rear: 'daempfer' };
   const rows = [['zeit_s', ...ks.flatMap(k => [nm[k] + '_mm', nm[k] + '_mm_pro_s'])].join(';')];
-  for (let i = i0; i <= i1; i += step) rows.push([cur.t[i].toFixed(3), ...ks.flatMap(k => [cur.ch[k].mm[i].toFixed(2), cur.ch[k].v[i].toFixed(1)])].join(';').replace(/\./g, ','));
+  for (let i = i0; i <= i1; i += step) rows.push([cur.t.von(i).toFixed(3), ...ks.flatMap(k => [cur.ch[k].mm[i].toFixed(2), cur.ch[k].v[i].toFixed(1)])].join(';').replace(/\./g, ','));
   download(`${cur.name.replace(/\.[^.]*$/, '').replace(/[^\w.-]+/g, '_')}_${sel[0].toFixed(0)}-${sel[1].toFixed(0)}s.csv`, rows.join('\r\n'), 'text/csv');
   say(`CSV mit ${rows.length - 1} Zeilen (200 Hz, Dezimalkomma, Semikolon) gespeichert`);
 });
