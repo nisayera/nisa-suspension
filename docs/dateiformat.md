@@ -17,7 +17,8 @@ Der Kopf ist 32 Byte lang. Byte 0 bis 14 wie unten beschrieben, dazu:
 | 25 | uint16 | ausgezogene Schnurlänge vorne bei ausgefederter Gabel aus dem Einbau-Check in 1/10 mm (0 = kein Check) |
 | 27 | uint16 | ausgezogene Schnurlänge hinten |
 | 29 | uint8 | Box: untere 4 Bit vorne, obere 4 Bit hinten. 0 = unbekannt, 1 = V2, 2 = V1 |
-| 30 | 2 Byte | reserviert |
+| 30 | uint8 | Bit 7: die beiden folgenden Bits gelten. Bit 0: Drehrichtung hinten steht fest, Bit 1: vorne |
+| 31 | 1 Byte | reserviert |
 
 **Position:** `Weg in mm = (Wert - 16384) / 4096 * Weg je Umdrehung`, 0 = ausgefedert, Einfedern positiv. Die Umdrehungen sind mitgezählt. `0xFFFF` = fehlt. Hinten ist das der Dämpferhub, nicht der Radweg.
 

@@ -1064,6 +1064,7 @@ static bool schreibeKopf() {
   const float laengen[4] = {chFront.hub, chRear.hub, chFront.auszug, chRear.auszug};   // in 1/10 mm, 0 = unbekannt
   for (int i = 0; i < 4; i++) { uint16_t z = (uint16_t)lroundf(laengen[i] * 10); memcpy(&hdr[21 + 2 * i], &z, 2); }
   hdr[29] = (uint8_t)(chFront.box + 1) | (uint8_t)((chRear.box + 1) << 4);
+  hdr[30] = 0x80 | (chRear.dirOk ? 1 : 0) | (chFront.dirOk ? 2 : 0);   // steht die Drehrichtung schon fest?
   packStart();
   alsWinkel[0] = !chRear.zeroed; alsWinkel[1] = !chFront.zeroed;
   if (storeIsFlash) {
