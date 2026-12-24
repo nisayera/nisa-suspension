@@ -149,6 +149,9 @@ struct Channel {
   bool     pointerSet = false;
   uint8_t  sincePointer = 0;
   uint16_t fails = 0;
+  uint16_t still = 0;                                   // so viele ms steht der Wert schon eine ganze Umdrehung neben null
+  uint32_t pauseBis = 0;                                // nach einer Zeitüberschreitung erst dann wieder lesen
+  uint16_t pauseMs = 0;
   volatile int32_t counts = 0;                          // Umdrehungen mitgezählt, 4096 je Umdrehung, relativ zum Nullpunkt
   volatile uint32_t errors = 0;
   uint32_t lastUs = 0;
@@ -170,12 +173,9 @@ static FlashLog flashLog;
 static bool flashReady = false;
 static bool storeIsFlash = false;
 static volatile bool storageFull = false;
-static volatile uint32_t writeErrors = 0;
+static volatile uint16_t sdAussetzer = 0;               // so oft wurde die Karte während dieser Aufnahme neu geöffnet
+static const char* volatile hinweis = "";               // steht auf der Seite, bis die nächste Aufnahme startet
 static bool storeOk() { return hasSD || flashReady; }
-static uint64_t storeFree() {
-  if (hasSD) return SD.totalBytes() - SD.usedBytes();
-  return flashReady ? flashLog.frei() : 0;
-}
 static volatile bool hasGPS = false;
 static File logFile;
 static TaskHandle_t samplerTask = nullptr, writerTask = nullptr;
@@ -337,6 +337,36 @@ static uint16_t as5600RawAngle(Channel& c) {
   return ((hi << 8) | lo) & 0x0FFF;
 }
 
+static void as5600Einstellen(Channel& c) {
+  i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_H, CONF_H_VALUE);
+  i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_L, CONF_L_VALUE);
+  c.pointerSet = false;
+}
+// Liegt eine Leitung auf 0 (gequetschtes Kabel), läuft jeder Zugriff in die Zeitgrenze von 20 ms. Der andere Sensor käme dann
+// nur noch auf 50 Werte je Sekunde und würde sich verzählen. Deshalb nach einer Zeitüberschreitung Pause machen: 250 ms, dann
+// doppelt so lang bis 2 s. Nachgefragt wird mit 4 ms Zeitgrenze, so weit kommt das Rad in der Zeit nie (halbe Umdrehung = 38 mm).
+static uint16_t messe(Channel& c, bool da) {
+  if (!da) return 0xFFFF;
+  uint32_t t = micros();
+  uint16_t raw = 0xFFFF;
+  if (!c.pauseMs || (int32_t)(t - c.pauseBis) >= 0) {
+    uint16_t grenze = c.bus->getTimeOut();
+    if (c.pauseMs) c.bus->setTimeOut(4);
+    raw = as5600RawAngle(c);
+    c.bus->setTimeOut(grenze);
+    uint32_t dauer = micros() - t;
+    if (raw != 0xFFFF) {
+      c.pauseMs = 0;
+      if (c.fails > 20) as5600Einstellen(c);            // Strom am Sensor war weg: Filter wieder schnell stellen
+    } else if (dauer > 3000) {
+      c.pauseMs = !c.pauseMs ? 250 : c.pauseMs < 1000 ? c.pauseMs * 2 : 2000;
+      c.pauseBis = micros() + c.pauseMs * 1000UL;
+    }
+  }
+  if (raw != 0xFFFF) c.fails = 0; else if (c.fails < 60000) c.fails++;
+  return raw;
+}
+
 // kürzester Weg zwischen zwei 12-Bit-Winkeln, -2048..2047
 static int32_t wrapDiff(int32_t d) { d &= 0x0FFF; return d >= 2048 ? d - 4096 : d; }
 
@@ -363,6 +393,7 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
     if (ms < 0.2f) ms = 0.2f;
     if (ms > 6.0f) {
       if (ms < 300.0f) d += 4096 * (int32_t)lroundf((c.vel * ms * 0.75f - d) / 4096.0f);
+      else c.fresh = c.zeroed;                          // so lange weg: Umdrehung so unsicher wie nach dem Einschalten
       c.vel = d / ms;
     } else {
       c.vel += (d / ms - c.vel) * 0.25f;
@@ -372,11 +403,18 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
   c.lastRaw = raw;
   c.lastUs = us;
 }
-// Eingeschaltet, während die Schnur ausgehängt war: Dann steht die Box um ganze Umdrehungen falsch, und beim Einhängen
-// läuft der Wert weit unter null. Weiter als ein paar Millimeter lässt sich die Schnur nie herausziehen, also stimmt
-// die Umdrehung nicht. Nur im Leerlauf und nur, bis ein neuer Nullpunkt gesetzt wird.
+// Umdrehung richtigstellen, solange sie unsicher ist (nach dem Einschalten oder einem langen Ausfall, bis zum nächsten
+// Nullpunkt). Nur im Leerlauf.
+// - War die Schnur beim Einschalten ausgehängt, steht die Box um bis zu vier ganze Umdrehungen falsch, und beim Einhängen läuft
+//   der Wert weit unter null. Weiter als ein paar Millimeter lässt sich die Schnur nie herausziehen, also fehlt eine Umdrehung.
+// - Steht der Wert 2 s lang genau eine oder mehrere Umdrehungen neben null, ist das Rad in Wahrheit entlastet. Stimmt das
+//   nicht, läuft er beim nächsten Ausfedern unter null, und die erste Regel stellt ihn wieder richtig.
 static void fixUnhooked(Channel& c) {
-  if (c.fresh && c.dirOk && c.tracking && c.zeroed && c.counts < -1200) c.counts = c.counts + 4096;   // -22 mm
+  if (!c.fresh || !c.dirOk || !c.tracking || !c.zeroed) return;
+  if (c.counts < -1200) c.counts = c.counts + 4096;     // -22 mm
+  int32_t nah = wrapDiff(c.counts);
+  if (c.counts == nah || nah < -110 || nah > 110) c.still = 0;                 // 2 mm
+  else if (++c.still >= 2000) { c.counts = nah; c.still = 0; }
 }
 // ---------- Drehrichtung ----------
 static void dreheUm(Channel& c) {
@@ -397,7 +435,7 @@ static void pruefeRichtung(Channel& c, bool darfDrehen) {         // alle 10 ms
   int32_t x = c.counts;
   if (!c.scharf) {
     int32_t nah = wrapDiff(x);
-    if (nah > -430 && nah < 430 && fabsf(c.vel) < 1.0f) { if (++c.ruhe >= 50) { c.counts = nah; starteRichtung(c, true); } }
+    if (nah > -430 && nah < 430) { if (++c.ruhe >= 50) { c.counts = nah; starteRichtung(c, true); } }
     else c.ruhe = 0;
     return;
   }
@@ -424,9 +462,9 @@ static Anschlusstest anschluss;
 static bool as5600Setup(Channel& c) {
   c.pointerSet = false;
   c.fails = 0;
+  c.pauseMs = 0;
   if (!i2cPresent(*c.bus, AS5600_ADDR)) return false;
-  i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_H, CONF_H_VALUE);
-  i2cWrite(*c.bus, AS5600_ADDR, REG_CONF_L, CONF_L_VALUE);
+  as5600Einstellen(c);
   // Liegt SDA auf 0, sieht das wie eine Antwort aus. Da ist der Sensor erst, wenn er auch Werte liefert.
   return Anschlusstest::liest(*c.bus, AS5600_ADDR, REG_STATUS);
 }
@@ -583,11 +621,9 @@ static void samplerLoop(void*) {
       if (!hasFront || chFront.fails > 200) { hasFront = as5600Setup(chFront); if (hasFront) chFront.tracking = false; }
     }
 
-    uint16_t r = hasRear  ? as5600RawAngle(chRear)  : 0xFFFF;
+    uint16_t r = messe(chRear, hasRear);
     uint32_t nowUs = (uint32_t)esp_timer_get_time();    // Messzeitpunkt: zwischen den beiden Sensoren
-    uint16_t f = hasFront ? as5600RawAngle(chFront) : 0xFFFF;
-    if (hasRear)  { if (r == 0xFFFF) { if (chRear.fails  < 60000) chRear.fails++;  } else chRear.fails  = 0; }
-    if (hasFront) { if (f == 0xFFFF) { if (chFront.fails < 60000) chFront.fails++; } else chFront.fails = 0; }
+    uint16_t f = messe(chFront, hasFront);
     if (retrack) { if (retrack & 1) chRear.tracking = false; if (retrack & 2) chFront.tracking = false; retrack = 0; }
     trackPosition(chRear, r, nowUs);
     trackPosition(chFront, f, nowUs);
@@ -664,6 +700,98 @@ static void samplerLoop(void*) {
   }
 }
 
+// ---------- Dateinamen ----------
+// nur Dateinamen wie /RUN_0001.BIN zulassen
+static bool validName(const String& n) {
+  if (n.length() != 13 || !n.startsWith("/RUN_") || !n.endsWith(".BIN")) return false;
+  for (int i = 5; i < 9; i++) if (!isDigit(n[i])) return false;
+  return true;
+}
+static uint16_t fileNr(const String& n) { return (uint16_t)n.substring(5, 9).toInt(); }
+static void dateiName(char* ziel, size_t n, uint16_t nr) { snprintf(ziel, n, "/RUN_%04u.BIN", (unsigned)nr); }
+
+static uint64_t storeFree() {
+  if (hasSD) {
+    uint64_t alle = SD.totalBytes();
+    if (alle) return alle - SD.usedBytes();
+    hasSD = false;                                      // Karte wurde gezogen
+  }
+  return flashReady ? flashLog.frei() : 0;
+}
+
+// Nummern aller Aufnahmen auf der Karte. Liest nur das Verzeichnis und öffnet keine Datei
+static std::vector<uint16_t> sdNummern() {
+  std::vector<uint16_t> v;
+  File root = SD.open("/");
+  if (!root) return v;
+  for (String n = root.getNextFileName(); n.length(); n = root.getNextFileName()) {
+    n = String("/") + n.substring(n.lastIndexOf('/') + 1);
+    if (validName(n)) v.push_back(fileNr(n));
+  }
+  root.close();
+  return v;
+}
+// Jede Nummer kommt nur einmal vor, auch nachdem Aufnahmen gelöscht wurden. Sonst hätten zwei Fahrten auf dem Handy denselben
+// Namen. Gemerkt wird die höchste vergebene Nummer beim Löschen, solange liegt sie ja im Speicher.
+static uint16_t hoechsteNr() {
+  uint16_t m = prefs.getUShort("nr", 0);
+  for (auto& e : flashLog.dateien()) if (e.nr > m) m = e.nr;
+  if (hasSD) for (uint16_t n : sdNummern()) if (n > m) m = n;
+  return m;
+}
+static void merkeNr() { uint16_t m = hoechsteNr(); if (m != prefs.getUShort("nr", 0)) prefs.putUShort("nr", m); }
+
+// ---------- SD-Karte: Aussetzer überstehen ----------
+// Wackelt am Rad kurz ein Stecker, ist die offene Datei für FatFs endgültig ungültig, auch wenn die Karte längst wieder da ist
+// (Core 4.0.0, sd_diskio.cpp: STA_NOINIT). Deshalb neu öffnen und genau dort weiterschreiben, wo die Datei auf der Karte endet.
+// Klappt das nicht, geht die Aufnahme im internen Speicher weiter.
+static const uint64_t SD_MINDESTENS = 4000000;          // darunter gilt die Karte als voll (gut 4 Minuten)
+static uint32_t dateiSoll = 0;                          // Länge, die die Datei auf der Karte haben müsste
+static uint32_t sdHz = 4000000;                         // Takt, mit dem die Karte zuletzt lief
+static uint64_t sdFreiStart = 0;
+static uint64_t recEpochMs = 0;                         // Uhrzeit am Aufnahmestart, gilt auch für eine zweite Datei
+static bool schreibeKopf();
+
+static bool sdPruefe() { logFile.flush(); return logFile.size() >= dateiSoll; }   // flush() selbst meldet keine Fehler
+static bool sdSchreibe(const uint8_t* d, uint32_t len) {
+  if (logFile && logFile.write(d, len) == len) { dateiSoll += len; return true; }
+  for (int versuch = 0; versuch < 3; versuch++) {
+    logFile.close();
+    if (versuch) {                                      // erst nur neu öffnen, dann die Karte ganz neu starten, langsamer
+      delay(150);
+      SD.end();
+      if (sdHz > 1000000) sdHz /= 2;
+      if (!SD.begin(anschluss.sdCs, SPI, sdHz)) continue;
+    }
+    logFile = SD.open(currentFile, FILE_APPEND);
+    if (!logFile) continue;
+    uint32_t ist = (uint32_t)logFile.size();
+    if (ist < 32) break;                                // nicht einmal der Kopf steht auf der Karte
+    uint32_t schonDa = ist > dateiSoll && ist - dateiSoll <= len ? ist - dateiSoll : 0;   // Anfang dieses Blocks kam noch an
+    if (logFile.write(d + schonDa, len - schonDa) != len - schonDa) continue;
+    dateiSoll = ist + len - schonDa;
+    if (!sdPruefe()) continue;
+    sdAussetzer = sdAussetzer + 1;
+    return true;
+  }
+  return false;
+}
+static bool wechsleInFlash() {
+  logFile.close();
+  hasSD = false;                                        // bis zum nächsten Einschalten oder "SD-Karte suchen"
+  if (!flashReady) return false;
+  uint16_t nr = hoechsteNr(), alt = fileNr(String(currentFile));
+  if (alt > nr) nr = alt;
+  nr = nr >= 9999 ? 1 : nr + 1;
+  while (flashLog.finde(nr)) nr++;
+  if (!flashLog.neu(nr)) return false;
+  dateiName(currentFile, sizeof(currentFile), nr);
+  storeIsFlash = true;
+  hinweis = "SD-Karte ausgefallen oder voll. Die Aufnahme geht im internen Speicher weiter, der Anfang liegt auf der Karte.";
+  Serial.printf("SD-Karte ausgefallen, weiter im internen Speicher: %s\n", currentFile);
+  return schreibeKopf();
+}
+
 // ---------- Schreiben (Core 0) ----------
 // Kompaktes Format für den internen Flash: jeder 2. Messwert (500 Hz), nur Federwege, 4 Byte je Wert.
 // Stücke: uint32 t_us | uint16 anzahl | uint16 typ, danach anzahl x (uint16 hinten, uint16 vorne). typ 1 = Pin (anzahl = Nummer).
@@ -714,89 +842,70 @@ static void writerLoop(void*) {
       Serial.printf("Aufnahme beendet: %s  (verlorene Messwerte: %u)\n", currentFile, (unsigned)droppedSamples);
       continue;
     }
-    size_t len = b->n * sizeof(Rec);
     if (!storageFull) {
-      if (storeIsFlash) {
-        len = compactBlock(*b);
+      if (!storeIsFlash && !sdSchreibe((const uint8_t*)b->r, b->n * sizeof(Rec)) && !wechsleInFlash()) storageFull = true;
+      if (storeIsFlash && !storageFull) {
+        size_t len = compactBlock(*b);
         if (len && !flashLog.schreibe(compactBuf, len)) storageFull = true;
-      } else if (logFile && logFile.write((const uint8_t*)b->r, len) != len) {
-        writeErrors = writeErrors + 1;
-        if (writeErrors > 20) storageFull = true;         // Karte voll oder herausgezogen
       }
     }
     b->n = 0;
     xQueueSend(freeQ, &b, portMAX_DELAY);
-    if (!storeIsFlash && millis() - lastFlush > 2000 && logFile) { logFile.flush(); lastFlush = millis(); }
+    if (!storeIsFlash && millis() - lastFlush > 1000) {   // einmal je Sekunde festschreiben und nachsehen, ob es ankam
+      if (logFile && !sdPruefe()) logFile.close();        // der nächste Block öffnet neu
+      lastFlush = millis();
+    }
   }
 }
 
 // ---------- Datei ----------
-// nur Dateinamen wie /RUN_0001.BIN zulassen
-static bool validName(const String& n) {
-  if (n.length() != 13 || !n.startsWith("/RUN_") || !n.endsWith(".BIN")) return false;
-  for (int i = 5; i < 9; i++) if (!isDigit(n[i])) return false;
-  return true;
-}
-static uint16_t fileNr(const String& n) { return (uint16_t)n.substring(5, 9).toInt(); }
-static void dateiName(char* ziel, size_t n, uint16_t nr) { snprintf(ziel, n, "/RUN_%04u.BIN", (unsigned)nr); }
-
-// Nummern aller Aufnahmen auf der Karte. Liest nur das Verzeichnis und öffnet keine Datei
-static std::vector<uint16_t> sdNummern() {
-  std::vector<uint16_t> v;
-  File root = SD.open("/");
-  if (!root) return v;
-  for (String n = root.getNextFileName(); n.length(); n = root.getNextFileName()) {
-    n = String("/") + n.substring(n.lastIndexOf('/') + 1);
-    if (validName(n)) v.push_back(fileNr(n));
-  }
-  root.close();
-  return v;
-}
-// Jede Nummer kommt nur einmal vor, auch nachdem Aufnahmen gelöscht wurden. Sonst hätten zwei Fahrten auf dem Handy denselben
-// Namen. Gemerkt wird die höchste vergebene Nummer beim Löschen, solange liegt sie ja im Speicher.
-static uint16_t hoechsteNr() {
-  uint16_t m = prefs.getUShort("nr", 0);
-  for (auto& e : flashLog.dateien()) if (e.nr > m) m = e.nr;
-  if (hasSD) for (uint16_t n : sdNummern()) if (n > m) m = n;
-  return m;
-}
-static void merkeNr() { uint16_t m = hoechsteNr(); if (m != prefs.getUShort("nr", 0)) prefs.putUShort("nr", m); }
-
-static bool openNewLogFile() {
-  storeIsFlash = !hasSD;
-  uint16_t nr = hoechsteNr();
-  nr = nr >= 9999 ? 1 : nr + 1;
-  dateiName(currentFile, sizeof(currentFile), nr);
-  if (storeIsFlash) {
-    while (flashLog.finde(nr)) { nr++; dateiName(currentFile, sizeof(currentFile), nr); }
-    if (!flashLog.neu(nr)) return false;
-  } else {
-    while (SD.exists(currentFile) && nr < 9999) { nr++; dateiName(currentFile, sizeof(currentFile), nr); }
-    logFile = SD.open(currentFile, FILE_WRITE);
-    if (!logFile) return false;
-  }
-  fileOpen = true;
-
+static bool schreibeKopf() {
   uint8_t hdr[32] = {'S', 'U', 'S', 'P'};
-  uint64_t jetztMs = uhrVersatz ? (uint64_t)(uhrVersatz + (int64_t)millis()) : 0;
-  uint32_t startEpochS = (uint32_t)(jetztMs / 1000);
-  uint16_t startEpochMs = (uint16_t)(jetztMs % 1000);
+  uint32_t startS = (uint32_t)(recEpochMs / 1000);
+  uint16_t startMs = (uint16_t)(recEpochMs % 1000);
   uint16_t version = 3, rate = storeIsFlash ? SAMPLE_RATE_HZ / 2 : SAMPLE_RATE_HZ;
   memcpy(&hdr[4], &version, 2);
   memcpy(&hdr[6], &rate, 2);
   hdr[8] = (hasRear ? 0x01 : 0) | (hasFront ? 0x02 : 0) | (hasIMU && !storeIsFlash ? 0x04 : 0) | (hasGPS && !storeIsFlash ? 0x08 : 0) | (storeIsFlash ? 0 : 0x10);
-  memcpy(&hdr[9], &startEpochS, 4);                     // Startzeit für den Abgleich mit Handy-GPS (GPX), 0 = unbekannt
-  memcpy(&hdr[13], &startEpochMs, 2);
+  memcpy(&hdr[9], &startS, 4);                          // Startzeit für den Abgleich mit Handy-GPS (GPX), 0 = unbekannt
+  memcpy(&hdr[13], &startMs, 2);
   hdr[15] = (chRear.zeroed ? 0x01 : 0) | (chFront.zeroed ? 0x02 : 0);   // Kanal enthält Position ab Nullpunkt
   uint16_t mr = (uint16_t)lroundf(chRear.mmPerTurn * 100), mf = (uint16_t)lroundf(chFront.mmPerTurn * 100);
   memcpy(&hdr[16], &mr, 2);                             // Weg je Umdrehung in 1/100 mm
   memcpy(&hdr[18], &mf, 2);
   hdr[20] = storeIsFlash ? 1 : 0;                       // 1 = kompaktes Format
-  bool ok = storeIsFlash ? flashLog.schreibe(hdr, sizeof(hdr)) : logFile.write(hdr, sizeof(hdr)) == sizeof(hdr);
-  if (!ok) { if (storeIsFlash) flashLog.schliesse(0); else logFile.close(); fileOpen = false; return false; }
   compactPhase = 0;
+  if (storeIsFlash) {
+    if (flashLog.schreibe(hdr, sizeof(hdr))) return true;
+    flashLog.schliesse(0);
+    return false;
+  }
+  dateiSoll = sizeof(hdr);
+  if (logFile.write(hdr, sizeof(hdr)) == sizeof(hdr) && sdPruefe()) return true;   // Kopf sofort auf die Karte
+  logFile.close();
+  return false;
+}
+static bool openNewLogFile() {
+  recEpochMs = uhrVersatz ? (uint64_t)(uhrVersatz + (int64_t)millis()) : 0;
   letzteZeitUs = 0;
-  return true;
+  uint16_t nr = hoechsteNr();
+  nr = nr >= 9999 ? 1 : nr + 1;
+  if (hasSD) {                                          // Karte gezogen oder voll: in den internen Speicher ausweichen
+    storeIsFlash = false;
+    dateiName(currentFile, sizeof(currentFile), nr);
+    while (SD.exists(currentFile) && nr < 9999) dateiName(currentFile, sizeof(currentFile), ++nr);
+    sdFreiStart = storeFree();
+    if (hasSD && sdFreiStart > SD_MINDESTENS) logFile = SD.open(currentFile, FILE_WRITE);
+    if (logFile && schreibeKopf()) { fileOpen = true; return true; }
+    hinweis = hasSD ? "SD-Karte voll oder schreibgeschützt. Aufnahme liegt im internen Speicher." : "Keine SD-Karte mehr da. Aufnahme liegt im internen Speicher.";
+    hasSD = false;
+  }
+  if (!flashReady) return false;
+  storeIsFlash = true;
+  while (flashLog.finde(nr)) nr++;
+  dateiName(currentFile, sizeof(currentFile), nr);
+  fileOpen = flashLog.neu(nr) && schreibeKopf();
+  return fileOpen;
 }
 
 // ---------- WLAN / Webseite ----------
@@ -893,10 +1002,11 @@ static void handleLive() {
   uebernimmUhr();
   uint16_t r = liveRear, f = liveFront;
   GpsFix g;
-  // Freien Platz nur alle 3 s abfragen, das bremst sonst Karte und Flash
+  // Freien Platz nur alle 3 s abfragen, das bremst sonst Karte und Flash. Während einer Aufnahme die Karte gar nicht anfassen
   static uint64_t freeCached = 0;
   static uint32_t freeAt = 0;
-  if (!freeAt || millis() - freeAt > 3000) { freeCached = storeFree(); freeAt = millis() | 1; }
+  if (recording && !storeIsFlash) freeCached = sdFreiStart > dateiSoll ? sdFreiStart - dateiSoll : 0;
+  else if (!freeAt || millis() - freeAt > 3000) { freeCached = storeFree(); freeAt = millis() | 1; }
   portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
   String j = "{";
   j += "\"rec\":"; j += recording ? "true" : "false";
@@ -910,6 +1020,8 @@ static void handleLive() {
   j += ",\"perSec\":"; j += hasSD ? "16000" : "2100";
   j += ",\"late\":"; j += String((unsigned)lateTicks);
   j += ",\"uhr\":"; j += uhrVersatz ? "true" : "false";
+  j += ",\"auss\":"; j += String((unsigned)sdAussetzer);
+  j += ",\"hin\":\""; j += hinweis; j += "\"";
   auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc) {
     j += ",\""; j += name; j += "\":{\"on\":"; j += (has && raw != 0xFFFF) ? "true" : "false";
     j += ",\"deg\":"; j += (raw == 0xFFFF) ? "null" : String(raw * 360.0f / 4096.0f, 2);
@@ -953,14 +1065,13 @@ static void handleFiles() {
   };
   uint8_t kopf[32];
   uint32_t startS;
-  if (hasSD) {
+  if (hasSD && !recording) {                            // während der Aufnahme gehört die Karte dem Schreib-Task
     std::vector<uint16_t> v = sdNummern();
     std::sort(v.begin(), v.end(), [](uint16_t x, uint16_t y) { return x > y; });
     alle = v.size();
     for (uint16_t nr : v) {
       if (n >= HOECHSTENS) break;
       char name[20]; dateiName(name, sizeof(name), nr);
-      if (recording && !strcmp(name, currentFile)) { alle--; continue; }   // läuft gerade
       File f = SD.open(name, FILE_READ);
       if (!f) continue;
       uint32_t g = (uint32_t)f.size();
@@ -969,7 +1080,7 @@ static void handleFiles() {
       f.close();
       add(nr, g, startS, g > 32 ? (g - 32) / 16 / SAMPLE_RATE_HZ : 0);
     }
-  } else if (flashReady) {
+  } else if (!hasSD && flashReady) {
     xSemaphoreTake(flashSperre, portMAX_DELAY);
     std::vector<FlashLog::Eintrag> v = flashLog.dateien();
     xSemaphoreGive(flashSperre);
@@ -1062,7 +1173,7 @@ static void handleStart() {
   if (!storeOk()) { server.send(503, "text/plain", "Kein Speicher"); return; }
   uebernimmUhr();
   startRecording();
-  server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : hasSD ? "Datei konnte nicht angelegt werden" : "Interner Speicher voll. Aufnahmen herunterladen und löschen.");
+  server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : "Interner Speicher voll. Aufnahmen herunterladen und löschen.");
 }
 
 // ---------- Einrichten ----------
@@ -1120,9 +1231,10 @@ static void handleReset() {
 static bool sdMount();
 static void handleSd() {
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
-  if (hasSD && SD.cardType() != CARD_NONE) { server.send(200, "text/plain", "SD-Karte ist schon aktiv"); return; }
+  if (hasSD && SD.totalBytes()) { server.send(200, "text/plain", "SD-Karte ist schon aktiv"); return; }
   bool ok = sdMount();
-  server.send(ok ? 200 : 503, "text/plain", ok ? "SD-Karte gefunden" : "Keine SD-Karte gefunden. Verkabelung, 5 V am blauen Modul und Format FAT32 prüfen.");
+  if (ok) hinweis = "";
+  server.send(ok ? 200 : 503, "text/plain", ok ? "SD-Karte gefunden" : "Keine SD-Karte gefunden. Karte eingerastet? Format FAT32? Modul an 3V3 und GND?");
 }
 
 static void wifiStart() {
@@ -1160,9 +1272,10 @@ static void startRecording() {
   if (recording || fileOpen) return;
   if (!storeOk()) { ledFehlerBis = millis() + 4000; Serial.println("Kein Speicher, Aufnahme nicht möglich"); return; }
   storageFull = false;
+  hinweis = "";
   if (!openNewLogFile()) { ledFehlerBis = millis() + 4000; Serial.println("Datei konnte nicht angelegt werden"); return; }
   droppedSamples = 0;
-  writeErrors = 0;
+  sdAussetzer = 0;
   lateTicks = 0;
   pinCount = 0;
   recStartMs = millis();
@@ -1185,9 +1298,10 @@ static bool sdMount() {
   delay(100);                                           // Karte nach dem Einschalten hochlaufen lassen
   const uint32_t sdSpeeds[] = {20000000, 8000000, 4000000, 1000000, 400000};
   hasSD = false;
+  SD.end();                                             // sonst meldet begin() eine früher eingebundene Karte als da
   for (uint32_t hz : sdSpeeds) {
     hasSD = SD.begin(anschluss.sdCs, SPI, hz) && SD.cardType() != CARD_NONE;
-    if (hasSD) { Serial.printf("SD-Karte: OK mit %.1f MHz\n", hz / 1e6); break; }
+    if (hasSD) { sdHz = hz; Serial.printf("SD-Karte: OK mit %.1f MHz\n", hz / 1e6); break; }
     SD.end();
     delay(50);
   }
@@ -1278,7 +1392,7 @@ static void sichereRichtung() {
   for (int i = 0; i < 2; i++) {
     if (recording || k[i]->erkannt == gesichert[i]) { seit[i] = 0; continue; }
     if (!seit[i]) seit[i] = millis() | 1;
-    if (millis() - seit[i] < 300 || (fabsf(k[i]->vel) > 0.5f && millis() - seit[i] < 5000)) continue;
+    if (millis() - seit[i] < 300 || (fabsf(k[i]->vel) > 2.0f && millis() - seit[i] < 5000)) continue;
     gesichert[i] = k[i]->erkannt;
     saveChannel(*k[i]);
     Serial.printf("%s: Drehrichtung erkannt (%s)\n", i ? "Gabel" : "Dämpfer", k[i]->dir > 0 ? "Winkel steigt beim Einfedern" : "Winkel fällt beim Einfedern");
@@ -1291,6 +1405,7 @@ void loop() {
 
   if (startWunsch) startRecording();
   if (storageFull && recording) {
+    hinweis = "Speicher voll. Die Aufnahme wurde beendet und ist gespeichert.";
     Serial.println("Speicher voll, Aufnahme beendet");
     ledFehlerBis = millis() + 10000;
     stopRecording();

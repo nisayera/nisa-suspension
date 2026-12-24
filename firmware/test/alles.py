@@ -88,6 +88,9 @@ def ausgehaengt():
             c, o = sim('live', 'halt=0', 'live', 'fahrt=40', LAST=last, DREH=dreh); n = start(o); sim('dl=/' + n); c2, j = js(n)
             lv = [round(l[k]['mm'], 2) for l in live(o)[1:2] for k in ('front', 'rear')]
             soll(f'Box V{dreh[0]}: Einschalten mit ausgehängter Schnur ({last} mm), dann einhängen: Anzeige {lv}', c == 0 and c2 == 0 and len(lv) == 2 and all(abs(v) < 1 for v in lv), o + j)
+        # Umdrehung falsch erwischt (beim Einschalten saß jemand auf dem Rad): entlastet stehen lassen stellt es richtig
+        c, o = sim('live', 'halt=0', 'warte=3', 'live', 'halt=50', 'live', LAST=70, DREH=dreh, RAUSCH=.7); l = live(o)
+        soll(f'Box V{dreh[0]}: mit 70 mm Last eingeschaltet (Anzeige {l[0]["front"]["mm"]:.0f} mm), entlastet 3 s stehen: {l[1]["front"]["mm"]:.1f} mm', c == 0 and abs(l[1]['front']['mm']) < .2 and abs(l[2]['front']['mm'] - 50) < .2, o)
 
 
 @teil
@@ -101,6 +104,8 @@ def richtung():
             and (e['rdir'], e['fdir']) == tuple(-1 if x == '1' else 1 for x in d) and e['rok'] == e['fok'] == 1
         soll(f'Drehrichtung von selbst erkannt und gespeichert: {wer}', c == 0 and ok, o + str(e))
         c, o = sim('fahrt=40', DREH=d, LAST=30); n = start(o); sim('dl=/' + n); c2, j = js(n); soll('  nach Neustart mit 30 mm Vorlast stimmt die Fahrt', c == 0 and c2 == 0 and 'Richtung' not in j, o + j)
+        neu(); c, o = sim('nullen', 'warte=20', 'live', 'vorn=60', 'hinten=25', 'live', 'halt=0', 'warte=1', DREH=d, RAUSCH=.7); c1, o1 = sim('halt=0', 'warte=1', 'halt=60', 'live', DREH=d, RAUSCH=.7); l = live(o) + live(o1)
+        soll('  auch mit Sensorrauschen', c == c1 == 0 and l[0]['front']['ri'] == l[0]['rear']['ri'] == 0 and l[1]['front']['ri'] == l[1]['rear']['ri'] == 1 and all(abs(x['front']['mm'] - 60) < .2 for x in l[1:]) and abs(l[1]['rear']['mm'] - 25) < .2, o + o1)
     # Einstellungen aus älterer Firmware haben den Eintrag "ok" nicht: Nullpunkt und Richtung bleiben gültig, nichts wird neu erkannt
     neu(); sim('nullen', 'halt=60', 'halt=0', 'warte=1'); alt = nvs(rok=None, fok=None); c, o = sim('live', 'halt=0', 'halt=70', 'live', 'halt=0', LAST=20); l = live(o); e = nvs()
     soll('alte Einstellungen ohne Richtungseintrag bleiben gültig', c == 0 and l[0]['front']['ri'] == 1 and abs(l[0]['front']['mm'] - 20) < .1 and abs(l[1]['front']['mm'] - 70) < .1 and l[1]['front']['rn'] == 0 and e['fdir'] == alt['fdir'] == -1, o)
@@ -253,6 +258,11 @@ def aussetzer():
     neu(); c, o = sim('nullen', 'stoer=10', 'fahrt=30', 'dl=/RUN_0001.BIN'); c2, j = js('RUN_0001.BIN'); print('    60 ms Wackelkontakt in der Fahrt:', j.strip())
 
 
+    # Sensor 0,8 s weg, während das Rad von 60 auf 0 mm ausfedert: Der Wert steht danach eine Umdrehung zu hoch
+    neu(); c, o = sim('nullen', 'halt=60', 'stoer=.05,.8', 'halt=0', 'warte=.4', 'live', 'warte=2.2', 'live', 'halt=50', 'live', RAUSCH=.7); l = [x['front']['mm'] for x in live(o)]
+    soll(f'Umdrehung verloren (Anzeige {l[0]:.0f} mm am entlasteten Rad): stellt sich in 2 s richtig', c == 0 and abs(l[0] - 76.2) < .3 and abs(l[1]) < .3 and abs(l[2] - 50) < .3, o)
+
+
 @teil
 def einrichten():
     neu(); c, o = sim('cal=front,100', 'nullen', 'halt=5', 'cal=front,100', 'halt=100', 'live', 'cal=front,98,5', 'live', 'cal=front,50', 'reset=front', 'live', 'cal=rear,abc')
@@ -264,6 +274,35 @@ def einrichten():
 @teil
 def sd_karte():
     neu(); c, o = sim('nullen', 'fahrt=40', 'files', MITSD=1); c2, j = js('RUN_0001.BIN'); soll('mit SD-Karte', c == 0 and c2 == 0 and '"store":"SD"' in o, o + j); print('   ', j.strip())
+    # Wackelkontakt an den Steckern: 0,3 s weg. Alte Firmware: der Rest der Fahrt war verloren
+    for was, env in (('', {}), (', Block halb geschrieben', dict(SDTEIL=1))):
+        neu(); c, o = sim('nullen', 'sdweg=10,.3', 'fahrt=40', 'live', MITSD=1, **env); c2, j = js('RUN_0001.BIN'); i = info('RUN_0001.BIN')[0]
+        soll(f'SD-Karte 0,3 s ohne Kontakt{was}: Aufnahme geht weiter, höchstens 1,2 s fehlen', c == 0 and c2 == 0 and i['bis'] > 39.9 and i['bad']['front'] < 1200 and live(o)[0]['auss'] == 1, o + j + str(i))
+    neu(); c, o = sim('nullen', *[f'sdweg={k * 7},.2' for k in (1,)], 'fahrt=30', 'sdweg=4,.1', 'fahrt=30', 'sdweg=11,.5', 'fahrt=30', MITSD=1, SDTEIL=1); c2, j = js('RUN_0001.BIN', 'RUN_0002.BIN', 'RUN_0003.BIN')
+    soll('drei Fahrten mit je einem Aussetzer', c == 0 and c2 == 0, o + j)
+    # Karte fällt ganz aus: weiter im internen Speicher
+    neu(); c, o = sim('nullen', 'sdweg=10,1000', 'fahrt=40', 'live', 'files', 'dl=/RUN_0002.BIN', MITSD=1); c2, j = js('RUN_0001.BIN', 'RUN_0002.BIN'); a, b = info('RUN_0001.BIN', 'RUN_0002.BIN')
+    soll(f'SD-Karte fällt aus: zweiter Teil liegt im internen Speicher, dazwischen fehlen {b["von"] - a["bis"]:.1f} s', c == 0 and c2 == 0 and b['bis'] > 39.9 and b['von'] - a['bis'] < 1.5 and a['epoch'] == b['epoch'] and 'SD-Karte ausgefallen' in live(o)[0]['hin'], o + j)
+    neu(); c, o = sim('nullen', 'sdraus', 'fahrt=20', 'live', 'dl=/RUN_0001.BIN', 'sdrein', 'post=/sd', 'fahrt=20', 'files', MITSD=1); l = live(o)
+    c1, j1 = js('RUN_0002.BIN'); soll('Karte im Leerlauf gezogen: Aufnahme geht in den internen Speicher, nach dem Einstecken wieder auf die Karte', c == 0 and c1 == 0 and 'Keine SD-Karte mehr da' in l[0]['hin'] and l[0]['store'] == 'Flash' and '200 SD-Karte gefunden' in o and '"files":[{"n":"/RUN_0002.BIN"' in o and '"store":"SD"' in o, o + j1)
+    # Karte voll
+    neu(); c, o = sim('nullen', 'fahrt=20', 'live', 'dl=/RUN_0001.BIN', MITSD=1, SDGROESSE=1000000); c2, j = js('RUN_0001.BIN'); soll('Karte schon beim Start voll: Aufnahme liegt im internen Speicher, Hinweis auf der Seite', c == 0 and c2 == 0 and 'voll' in live(o)[0]['hin'], o + j)
+    neu(); c, o = sim('nullen', 'fahrt=320', 'live', 'dl=/RUN_0002.BIN', MITSD=1, SDGROESSE=4500000); c2, j = js('RUN_0001.BIN', 'RUN_0002.BIN'); a, b = info('RUN_0001.BIN', 'RUN_0002.BIN')
+    soll(f'Karte wird unterwegs voll: weiter im internen Speicher ({a["bis"]:.0f} s Karte, dann bis {b["bis"]:.0f} s)', c == 0 and c2 == 0 and b['bis'] > 319 and b['von'] - a['bis'] < 1.5, o + j)
+    bad = ''
+    random.seed(7)
+    for k in range(12):
+        neu(); sim('nullen', MITSD=1); w = random.uniform(9, 40); c, o = sim('fahrt=60', WEG=f'{w:.3f}', MITSD=1, SAAT=k); c2, j = js('RUN_0001.BIN'); i = info('RUN_0001.BIN')[0]
+        if c2 or i.get('bis', 0) < w - 5.6 - 1.8: bad += f'w={w} {i}\n{o}{j}'
+    soll('12 x Strom weg während der Aufnahme auf Karte: höchstens die letzten 1,8 s fehlen', not bad, bad)
+
+
+@teil
+def sensor_haengt():
+    # Kabel gequetscht, Datenleitung liegt auf 0: jeder Zugriff läuft in die Zeitgrenze. Der andere Sensor muss weiter sauber messen
+    for wer, heil, x in (('Dämpfer', 'front', 'h'), ('Gabel', 'rear', 'v')):
+        neu(); c, o = sim('nullen', f'haengt={x},5,20', 'fahrt=40', 'dl=/RUN_0001.BIN', 'live'); i = info('RUN_0001.BIN')[0]; c2, j = js('RUN_0001.BIN'); f = [float(v) for v in re.findall(r'max ([\d.]+)', j)]
+        soll(f'{wer}-Kabel blockiert 20 s lang: der andere Sensor misst richtig weiter, danach kommt {"die" if x == "v" else "der"} {wer} zurück', c == 0 and i['bad'][heil] < 60 and f[0 if heil == 'front' else 1] < 12 and i['luecken'] <= 14 and abs(live(o)[0]['rear']['mm'] - 16) < .2 and abs(live(o)[0]['front']['mm'] - 35) < .2, o + j + str(i))
 
 
 if __name__ == '__main__':

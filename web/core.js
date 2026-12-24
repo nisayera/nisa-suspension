@@ -86,7 +86,7 @@ function fillGaps(p) {
   let q = 0;
   for (let j = 0; j < m; j++) {
     const x = T0 + j * dt; nt[j] = x;
-    while (q + 1 < n && Math.abs(t[q + 1] - x) <= Math.abs(t[q] - x)) q++;
+    while (q + 1 < n && t[q + 1] <= x + dt / 2) q++;    // nie am Abstand messen: Stücke können sich minimal überlappen, dann bliebe q stehen
     if (Math.abs(t[q] - x) <= 1.1 * dt) { rear[j] = p.raw.rear[q]; front[j] = p.raw.front[q]; }
     if (imu) { imu.ax[j] = p.imu.ax[q]; imu.ay[j] = p.imu.ay[q]; imu.az[j] = p.imu.az[q]; }
     if (wheel) wheel[j] = p.wheel[q];

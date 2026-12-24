@@ -7,7 +7,7 @@ struct TwoWire {
   double haengtAb = 1e18, haengtBis = 0;                        // Leitung liegt auf 0: jeder Zugriff läuft in die Zeitgrenze
   int agc = 64, status = 0x20, pinA = 0, ms = 50;
   TwoWire(int n) : nr(n) {}
-  bool begin(int a, int, uint32_t) { pinA = a; return true; } bool end() { return true; } void setTimeOut(uint16_t m) { ms = m; }
+  bool begin(int a, int, uint32_t) { pinA = a; return true; } bool end() { return true; } void setTimeOut(uint16_t m) { ms = m; } uint16_t getTimeOut() { return ms; }
   bool da(); bool still() { return NOW >= fehlerAb && NOW < fehlerBis; } bool haengt() { return NOW >= haengtAb && NOW < haengtBis; }
   void beginTransmission(int a) { adr = a; tx.clear(); } size_t write(uint8_t b) { tx.push_back(b); return 1; }
   // Wie im Core 4.0.0: endTransmission(false) merkt sich nur das Register und meldet immer Erfolg, übertragen wird erst bei requestFrom()
