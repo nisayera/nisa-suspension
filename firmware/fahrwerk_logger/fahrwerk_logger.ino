@@ -135,6 +135,9 @@ static bool hasRear = false, hasFront = false, hasSD = false, hasIMU = false;
 // ---------- Seilzug-Kanäle ----------
 static const int32_t  POS_OFFSET = 16384;               // Nullpunkt in der Datei
 static const float    MM_PER_TURN_DEFAULT = 76.2f;      // Rille 24 mm + Schnur 0,25 mm
+// Bewertung des Magnetfelds, siehe bewerteMagnet(). Steht hier oben, weil die Arduino-Werkzeuge die Prototypen aller Funktionen
+// vor die erste Funktion setzen: Alle Typen aus Funktionsköpfen müssen davor bekannt sein.
+enum Signal { SIG_KEINS, SIG_SCHWACH, SIG_KNAPP, SIG_GUT, SIG_NAH, SIG_STARK, SIG_SPRINGT };
 // Sensor-Boxen: nutzbarer Schnurweg und was davon an beiden Enden frei bleiben soll (mm). Die erste ist die Vorgabe
 struct BoxArt { const char* name; float schnur, freiEingefedert, freiAusgefedert; };
 static const BoxArt BOXEN[] = {
@@ -521,7 +524,6 @@ static void saveChannel(const Channel& c) {
 // Status: Bit5 MD = Magnet erkannt, Bit4 ML = zu schwach, Bit3 MH = zu stark. Dazu die Verstärkung (AGC): an 3,3 V läuft sie von
 // 0 (starkes Feld) bis 128 (schwaches Feld), am besten liegt sie in der Mitte (Datenblatt AS5600). Stahl-Kugellager neben dem
 // Magneten schwächen das Feld etwas, der Wert steigt dann.
-enum Signal { SIG_KEINS, SIG_SCHWACH, SIG_KNAPP, SIG_GUT, SIG_NAH, SIG_STARK, SIG_SPRINGT };
 static const int AGC_MAX = 128;
 static Signal bewerteMagnet(int st, int agc) {
   if (st < 0 || !(st & 0x20)) return SIG_KEINS;
@@ -562,7 +564,7 @@ static bool statusOk(int st, int agc) { Signal s = bewerteMagnet(st, agc); retur
 static uint8_t bewerteEinbau(const Channel& c, bool gabel, float auszug, String& text) {
   const BoxArt& b = BOXEN[c.box];
   float mind = c.hub + b.freiEingefedert, hoechst = b.schnur - b.freiAusgefedert;
-  auto mm = [](float x) { return String((int)lroundf(x)) + " mm"; };
+  auto mm = [](float x) -> String { return String((int)lroundf(x)) + " mm"; };
   if (mind > hoechst) { text = String("Die Box ") + b.name + " reicht nur für " + mm(hoechst - b.freiEingefedert) + " Weg, eingetragen sind " + mm(c.hub) + "."; return 0; }
   if (auszug < mind - 0.5f) {
     String d = mm(mind - auszug);
@@ -1474,7 +1476,7 @@ void setup() {
   for (size_t i = 0; i < NUM_BLOCKS; i++) { Block* b = &blocks[i]; b->n = 0; xQueueSend(freeQ, &b, 0); }
 
   xTaskCreatePinnedToCore(samplerLoop, "sampler", 4096, nullptr, configMAX_PRIORITIES - 2, &samplerTask, 1);
-  xTaskCreatePinnedToCore(writerLoop,  "writer",  6144, nullptr, 5, &writerTask, 0);
+  xTaskCreatePinnedToCore(writerLoop,  "writer",  8192, nullptr, 5, &writerTask, 0);   // öffnet nach einem SD-Aussetzer auch Dateien
 
   wifiStart();
 }
@@ -1498,6 +1500,12 @@ void loop() {
   gpsPoll();
   sichereRichtung();
 
+  static uint32_t platzAb = 0;
+  if (recording && millis() - platzAb > 1000) {         // Vorwarnung an der LED: keine 2 Minuten mehr
+    platzAb = millis();
+    uint64_t rest = storeIsFlash ? flashLog.frei() / 2100 : (sdFreiStart > dateiSoll ? (sdFreiStart - dateiSoll) / 16000 : 0);
+    knapp = rest < 120;
+  } else if (!recording) knapp = false;
   if (startWunsch) startRecording();
   if (storageFull && recording) {
     hinweis = "Speicher voll. Die Aufnahme wurde beendet und ist gespeichert.";

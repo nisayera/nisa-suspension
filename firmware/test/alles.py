@@ -183,6 +183,7 @@ def taster():
     # LED: bereit blitzt, Aufnahme leuchtet, Fehler blinkt schnell, Start ohne Platz blinkt schnell
     neu(); c, o = sim('led=9', 'taste=0,150', 'warte=.2', 'led=5', 'agc=64,64,0,0', SENSOR='11'); a = re.findall(r'led an (\d+)% wechsel (\d+)', o)
     neu(); c2, o2 = sim('led=5', SENSOR='00'); b = re.findall(r'led an (\d+)% wechsel (\d+)', o2)
+    neu(); c3, o3 = sim('post=/start', 'warte=1000', 'led=4', 'warte=120', 'led=4'); w = [int(x) for x in re.findall(r'wechsel (\d+)', o3)]; soll(f'LED warnt in den letzten 2 Minuten Speicher: Wechsel {w}', w[0] == 0 and w[1] >= 20, o3)
     soll(f'LED: bereit {a[0]}, Aufnahme {a[1]}, Fehler {b[0]}', 1 <= int(a[0][0]) <= 4 and int(a[0][1]) == 6 and a[1] == ('100', '0') and int(b[0][1]) >= 45, o + o2)
 
 
@@ -336,6 +337,27 @@ def sensor_haengt():
     for wer, heil, x in (('Dämpfer', 'front', 'h'), ('Gabel', 'rear', 'v')):
         neu(); c, o = sim('nullen', f'haengt={x},5,20', 'fahrt=40', 'dl=/RUN_0001.BIN', 'live'); i = info('RUN_0001.BIN')[0]; c2, j = js('RUN_0001.BIN'); f = [float(v) for v in re.findall(r'max ([\d.]+)', j)]
         soll(f'{wer}-Kabel blockiert 20 s lang: der andere Sensor misst richtig weiter, danach kommt {"die" if x == "v" else "der"} {wer} zurück', c == 0 and i['bad'][heil] < 60 and f[0 if heil == 'front' else 1] < 12 and i['luecken'] <= 14 and abs(live(o)[0]['rear']['mm'] - 16) < .2 and abs(live(o)[0]['front']['mm'] - 35) < .2, o + j + str(i))
+
+
+def wie_arduino(ziel):
+    """Sketch so umbauen wie arduino-cli: Prototypen aller Funktionen vor die erste Funktion setzen, Kommentare und Texte beachten"""
+    q = open(FW or '../fahrwerk_logger/fahrwerk_logger.ino').read()
+    leer = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', lambda m: re.sub(r'[^\n]', ' ', m[0]), q, flags=re.S)
+    f = [m for m in re.finditer(r'^(?!struct|enum|union|class|namespace|else|return|#)((?:[\w:]+(?:<[^>\n]*>)?[\s*&]+)+(\w+)\(([^;{}]*)\))\s*\{', leer, re.M) if '=' not in m[3]]
+    proto = '\n'.join(q[m.start(1):m.end(1)].replace('\n', ' ') + ';' for m in f)
+    open(ziel, 'w').write('#include <Arduino.h>\n' + q[:f[0].start()] + proto + '\n' + q[f[0].start():])
+    return len(f)
+
+
+@teil
+def uebersetzen():
+    # Reihenfolge der Typen: die Prototypen stehen vor der ersten Funktion, dort müssen alle Typen aus den Köpfen schon bekannt sein
+    d = os.path.dirname(os.path.abspath(FW)) if FW else os.path.abspath('../fahrwerk_logger'); z = '/tmp/fw/arduino.cpp'; n = wie_arduino(z)
+    r = subprocess.run(['g++', '-std=gnu++20', '-fsyntax-only', '-w', '-I.', '-I' + d, z], capture_output=True, text=True); soll(f'Sketch mit den {n} Prototypen der Arduino-Werkzeuge übersetzbar', n > 60 and r.returncode == 0, r.stderr[:1500])
+    # Auf dem ESP32 ist uint32_t "unsigned long", hier "unsigned int". Mit dem anderen Typ übersetzen findet mehrdeutige Aufrufe
+    os.makedirs('/tmp/fw/typ', exist_ok=True)
+    open('/tmp/fw/typ/stdint.h', 'w').write('#pragma once\n#include_next <stdint.h>\n')
+    r = subprocess.run(['g++', '-std=gnu++20', '-fsyntax-only', '-w', '-I.', '-I' + d, '-include', 'typprobe.h', z], capture_output=True, text=True); soll('auch mit uint32_t als unsigned long wie auf dem ESP32', r.returncode == 0, r.stderr[:1500])
 
 
 @teil

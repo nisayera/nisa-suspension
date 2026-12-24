@@ -51,9 +51,14 @@ struct String {
   void replace(const char* a, const char* b) { size_t p = 0; std::string A(a), B(b); while ((p = s.find(A, p)) != std::string::npos) { s.replace(p, A.size(), B); p += B.size(); } }
   float toFloat() const { return (float)atof(s.c_str()); } long toInt() const { return atol(s.c_str()); }
 };
-inline String operator+(const String& a, const String& b) { return String(a.s + b.s); }
-inline String operator+(const String& a, const char* b) { return String(a.s + b); }
-inline String operator+(const char* a, const String& b) { return String(a + b.s); }
+// Verketten wie im Core: Das Ergebnis ist ein Verweis auf den linken Teil, also auf etwas Vorübergehendes
+struct StringSumHelper : String {
+  StringSumHelper(const String& x) : String(x) {} StringSumHelper(const char* p) : String(p) {} StringSumHelper(char c) : String(c) {} StringSumHelper(int n) : String(n) {} StringSumHelper(unsigned int n) : String(n) {}
+  StringSumHelper(long n) : String(n) {} StringSumHelper(unsigned long n) : String(n) {} StringSumHelper(float n) : String(n) {} StringSumHelper(double n) : String(n) {}
+};
+inline StringSumHelper& operator+(const StringSumHelper& l, const String& r) { StringSumHelper& a = const_cast<StringSumHelper&>(l); a.s += r.s; return a; }
+inline StringSumHelper& operator+(const StringSumHelper& l, const char* r) { StringSumHelper& a = const_cast<StringSumHelper&>(l); a.s += r; return a; }
+inline StringSumHelper& operator+(const StringSumHelper& l, char r) { StringSumHelper& a = const_cast<StringSumHelper&>(l); a.s += r; return a; }
 inline bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
 // ---- Zeit und Tasks ----
