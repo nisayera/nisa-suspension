@@ -1,6 +1,6 @@
 # Teileliste
 
-Elektronik für Gabel und Dämpfer. Mechanik, Schrauben, Schnur und Gummis stehen mit Mengen in der [Bauanleitung](https://nisayera.github.io/nisa-suspension/bauen.html#teile).
+Elektronik für Gabel und Dämpfer. Mechanik, Schrauben und Schnur stehen mit Mengen in der [Bauanleitung](https://nisayera.github.io/nisa-suspension/bauen.html#teile).
 
 ## Elektronik
 
@@ -17,7 +17,7 @@ Eine SD-Karte, ein Taster und ein eigenes Gehäuse mit Akku sind nicht nötig.
 
 | Teil | Wofür | Hinweis |
 |---|---|---|
-| microSD-Modul (SPI) und Karte (FAT32, bis 128 GB erkannt) | Aufnahmen über 20 Minuten, 1000 Hz | Voraussetzung für die drei Sensoren darunter |
+| microSD-Modul (SPI) und Karte (FAT32, bis 128 GB erkannt) | Aufnahmen über 50 Minuten | Voraussetzung für die drei Sensoren darunter |
 | MPU-6050 Modul (GY-521) | Beschleunigung, Vibration, Schläge | MPU-6500 oder MPU-9250 funktionieren auch |
 | GPS-Modul NEO-6M oder NEO-M8N mit Keramikantenne | Strecke, Tempo, GPX-Export | Einfacher: die GPX-Datei einer Handy-App |
 | Hall-Schalter A3144 und kleiner Neodym-Magnet | Raddrehzahl, genaues Tempo, Bremsphasen | Alternativ ein Reedkontakt vom Fahrradtacho |

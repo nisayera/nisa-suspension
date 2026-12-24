@@ -112,6 +112,7 @@ static bool befehl(const std::string& z) {   // false = Strom weg
   else if (b == "stoer") { Wire1.fehlerAb = NOW + zahl(0) * 1e6; Wire1.fehlerBis = Wire1.fehlerAb + zahl(1, .06) * 1e6; }   // stoer=ab[,Dauer]: Gabelsensor antwortet nicht
   else if (b == "haengt") { TwoWire& t = w[0] == "h" ? Wire : Wire1; t.haengtAb = NOW + zahl(1) * 1e6; t.haengtBis = t.haengtAb + zahl(2) * 1e6; }      // haengt=v|h,ab,Dauer
   else if (b == "sdweg") { SDWEGAB = NOW + zahl(0) * 1e6; SDWEGBIS = SDWEGAB + zahl(1) * 1e6; } else if (b == "sdraus") SDDA = false; else if (b == "sdrein") SDDA = true;
+  else if (b == "nvs") printf("nvs %zu\n", NVSLOG.size());   // Zahl der Schreibzugriffe auf den Einstellungsspeicher
   else if (b == "netzweg") NETZWEG = (long)zahl(0);
   else if (b == "agc") { Wire1.agc = (int)zahl(0); Wire.agc = (int)zahl(1); Wire1.status = 0x20 | (int)zahl(2); Wire.status = 0x20 | (int)zahl(3); }     // agc=vorn,hinten[,Status vorn,hinten]
   else if (b == "dl" || b == "bereich") {   // bereich=/RUN_0001.BIN,bytes=100-199

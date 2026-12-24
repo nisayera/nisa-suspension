@@ -141,10 +141,12 @@ static const float    MM_PER_TURN_DEFAULT = 76.2f;      // Rille 24 mm + Schnur 
 // vor die erste Funktion setzen: Alle Typen aus Funktionsköpfen müssen davor bekannt sein.
 enum Signal { SIG_KEINS, SIG_SCHWACH, SIG_KNAPP, SIG_GUT, SIG_NAH, SIG_STARK, SIG_SPRINGT };
 // Sensor-Boxen: nutzbarer Schnurweg und was davon an beiden Enden frei bleiben soll (mm). Die erste ist die Vorgabe
-struct BoxArt { const char* name; float schnur, freiEingefedert, freiAusgefedert; };
+// und ab wie vielen Hüben die Seite ans Nachsehen der Feder erinnert (0 = nie, die V1 hat keine). 25.000 ist eine vorsichtige
+// Schätzung für die Feder aus Maßband, gemessen hat ihre Lebensdauer noch niemand.
+struct BoxArt { const char* name; float schnur, freiEingefedert, freiAusgefedert; uint32_t federAb; };
 static const BoxArt BOXEN[] = {
-  {"V2", 290, 10, 5},
-  {"V1", 200, 5, 5},
+  {"V2", 290, 10, 5, 25000},
+  {"V1", 200, 5, 5, 0},
 };
 static const uint8_t BOX_ANZAHL = sizeof(BOXEN) / sizeof(BOXEN[0]);
 struct Channel {
@@ -182,6 +184,14 @@ struct Channel {
   uint8_t  ruhe = 0;
   int32_t  plus = 0, minus = 0, h1 = 0, h2 = 0;
   volatile uint8_t erkannt = 0;                         // zählt Erkennungen, loop() speichert sie und die Seite meldet sie
+  // Hubzähler, siehe zaehleHub()
+  volatile uint32_t huebe = 0, wegM = 0;                // Hübe über 20 mm und Schnurweg in Metern, seit die Feder neu ist
+  uint32_t huebeFest = 0, wegFest = 0;                  // Stand im Einstellungsspeicher (nur loop)
+  uint32_t geprueft = 0;                                // Stand, bei dem jemand die Feder zuletzt angesehen hat
+  int8_t   zLauf = -2;                                  // -2 = neu beginnen, -1 / +1 = Laufrichtung der Schnur, 0 = noch unbekannt
+  bool     zHalb = false;                               // erst hin, noch nicht zurück
+  int32_t  zTief = 0, zHoch = 0, zWeg = 0;
+  uint32_t wegRest = 0;
 };
 static Channel chRear, chFront;
 static Preferences prefs;
@@ -189,6 +199,7 @@ static volatile uint8_t zeroRequest = 0;                // Bit0 hinten, Bit1 vor
 static volatile uint8_t retrack = 0;
 static volatile uint8_t flipRequest = 0;
 static volatile uint8_t markeRequest = 0;               // Einbau-Check: Schnur ist ganz eingezogen
+static volatile uint8_t zaehlerRequest = 0;             // Hubzähler auf 0
 
 // Speicher für Aufnahmen: SD-Karte, sonst der interne Flash (Partition "spiffs", siehe flashlog.h)
 static FlashLog flashLog;
@@ -475,6 +486,31 @@ static void pruefeRichtung(Channel& c, bool darfDrehen) {         // alle 10 ms
   } else if (!c.dirOk && c.plus > RICHTUNG_AB) { c.dirOk = true; c.erkannt = c.erkannt + 1; }
   if (c.dirOk && c.plus > RICHTUNG_FEST) c.pruefe = false;
 }
+// ---------- Hubzähler ----------
+// Die Feder der Box ist ein Verschleißteil. Gezählt wird jedes Mal, wenn die Schnur um mehr als 20 mm hin und wieder um mehr als
+// 20 mm zurück gelaufen ist, dazu ihr ganzer Weg. Grundlage ist der Drehwinkel ohne Nullpunkt und Drehrichtung, beides darf sich
+// also ändern. Bewegungen unter 1 mm zählen nicht zum Weg, sonst käme im Stand allein vom Messrauschen Weg zusammen.
+static const int32_t HUB_AB = 1075, WEG_AB = 54, METER = 53753;   // 20 mm, 1 mm und 1 m in Sensorschritten
+static void zaehleHub(Channel& c) {
+  int32_t x = c.roh;
+  if (c.zLauf == -2 || c.spruenge > 3) { c.zLauf = 0; c.zHalb = false; c.zTief = c.zHoch = c.zWeg = x; return; }   // springende Werte sind keine Bewegung
+  int32_t d = x > c.zWeg ? x - c.zWeg : c.zWeg - x;
+  if (d >= WEG_AB) {
+    c.zWeg = x;
+    c.wegRest += d;
+    if (c.wegRest >= (uint32_t)METER) { c.wegRest -= METER; c.wegM = c.wegM + 1; }
+  }
+  if (x < c.zTief) c.zTief = x;
+  if (x > c.zHoch) c.zHoch = x;
+  int8_t neu = c.zLauf != 1 && x - c.zTief >= HUB_AB ? 1 : c.zLauf != -1 && c.zHoch - x >= HUB_AB ? -1 : 0;
+  if (!neu) return;                                     // läuft weiter in dieselbe Richtung oder steht
+  c.zLauf = neu;
+  c.zTief = c.zHoch = x;
+  if (c.zHalb) c.huebe = c.huebe + 1;
+  c.zHalb = !c.zHalb;
+}
+static bool federFaellig(const Channel& c) { uint32_t ab = BOXEN[c.box].federAb; return ab && c.huebe >= (c.geprueft ? c.geprueft + 10000 : ab); }
+
 static float channelMm(const Channel& c) { return c.counts / 4096.0f * c.mmPerTurn; }
 // Wert für die Datei: mit Nullpunkt Position + Versatz, sonst der reine Winkel
 static uint16_t fileValue(const Channel& c, uint16_t raw) {
@@ -509,6 +545,16 @@ static void loadChannel(Channel& c, TwoWire& w, const char* key, float hubVorgab
   if (c.box >= BOX_ANZAHL) c.box = 0;
   c.auszug    = prefs.getFloat((k + "aus").c_str(), 0);
   if (!(c.auszug > 0 && c.auszug < 600)) c.auszug = 0;
+  c.huebe     = c.huebeFest = prefs.getUInt((k + "hz").c_str(), 0);
+  c.wegM      = c.wegFest   = prefs.getUInt((k + "wg").c_str(), 0);
+  c.geprueft  = prefs.getUInt((k + "gp").c_str(), 0);
+}
+static void saveZaehler(Channel& c) {
+  String k(c.key);
+  uint32_t h = c.huebe, w = c.wegM;
+  if (h != c.huebeFest) prefs.putUInt((k + "hz").c_str(), h);
+  if (w != c.wegFest) prefs.putUInt((k + "wg").c_str(), w);
+  c.huebeFest = h; c.wegFest = w;
 }
 static void saveChannel(const Channel& c) {
   String k(c.key);
@@ -723,6 +769,13 @@ static void samplerLoop(void*) {
     if (retrack) { if (retrack & 1) chRear.tracking = false; if (retrack & 2) chFront.tracking = false; retrack = 0; }
     trackPosition(chRear, r, nowUs);
     trackPosition(chFront, f, nowUs);
+    if (r != 0xFFFF) zaehleHub(chRear);
+    if (f != 0xFFFF) zaehleHub(chFront);
+    if (zaehlerRequest) {
+      if (zaehlerRequest & 1) { chRear.huebe = chRear.wegM = chRear.wegRest = 0;    chRear.zHalb = false; }
+      if (zaehlerRequest & 2) { chFront.huebe = chFront.wegM = chFront.wegRest = 0; chFront.zHalb = false; }
+      zaehlerRequest = 0;
+    }
     if (!recording) { fixUnhooked(chRear); fixUnhooked(chFront); }
     if (flipRequest) {
       if (flipRequest & 1) dreheUm(chRear);
@@ -1078,7 +1131,7 @@ static void handleLive() {
   else if (!freeAt || millis() - freeAt > 3000) { freeCached = storeFree(); freeAt = millis() | 1; }
   portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
   String j;
-  j.reserve(1600);                                      // sonst wächst der Text in vielen kleinen Schritten
+  j.reserve(1700);                                      // sonst wächst der Text in vielen kleinen Schritten
   j = "{";
   j += "\"rec\":"; j += recording ? "true" : "false";
   j += ",\"dur\":"; j += recording ? String((millis() - recStartMs) / 1000.0f, 1) : "0";
@@ -1104,6 +1157,9 @@ static void handleLive() {
     j += ",\"per\":"; j += String(c.mmPerTurn, 2);
     j += ",\"hub\":"; j += String(c.hub, 1);
     j += ",\"box\":"; j += String((unsigned)c.box);
+    j += ",\"n\":"; j += String((unsigned)c.huebe);       // Hubzähler
+    j += ",\"weg\":"; j += String((unsigned)c.wegM);
+    j += ",\"fp\":"; j += federFaellig(c) ? "1" : "0";
     j += ",\"ri\":"; j += c.dirOk ? "1" : "0";            // Drehrichtung steht fest
     j += ",\"rn\":"; j += String((unsigned)c.erkannt);
     j += ",\"err\":"; j += String((unsigned)c.errors);
@@ -1293,6 +1349,25 @@ static void handleMarke() {
   if (markeRequest & bit) { markeRequest = markeRequest & ~bit; server.send(503, "text/plain", "Sensor antwortet nicht"); return; }
   server.send(200, "text/plain", "ok");
 }
+static void zaehlerNull(Channel& c, uint8_t bit) {
+  zaehlerRequest = zaehlerRequest | bit;
+  uint32_t t = millis();
+  while ((zaehlerRequest & bit) && millis() - t < 500) delay(2);
+  c.geprueft = 0;
+  prefs.putUInt((String(c.key) + "gp").c_str(), 0);
+  saveZaehler(c);
+}
+// Hubzähler: neue Feder eingebaut (auf 0), oder mit ok=1 nur nachgesehen (erinnert nach 10.000 Hüben wieder)
+static void handleZaehler() {
+  uint8_t bit; Channel* c = argChannel(bit);
+  if (!c || recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (server.arg("ok") == "1") {
+    c->geprueft = c->huebe;
+    prefs.putUInt((String(c->key) + "gp").c_str(), c->geprueft);
+    saveZaehler(*c);
+  } else zaehlerNull(*c, bit);
+  server.send(200, "text/plain", "ok");
+}
 // Federweg und Box eintragen
 static void handleHub() {
   uint8_t bit; Channel* c = argChannel(bit);
@@ -1307,7 +1382,7 @@ static void handleHub() {
   if (b.length()) {
     long i = b.toInt();
     if (i < 0 || i >= BOX_ANZAHL) { server.send(400, "text/plain", "Unbekannte Box"); return; }
-    if ((uint8_t)i != c->box) { c->box = (uint8_t)i; c->auszug = 0; }   // andere Box: Einbau neu messen
+    if ((uint8_t)i != c->box) { c->box = (uint8_t)i; c->auszug = 0; zaehlerNull(*c, bit); }   // andere Box: Einbau neu messen, neu zählen
   }
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
@@ -1392,6 +1467,7 @@ static void wifiStart() {
   server.on("/reset", HTTP_POST, handleReset);
   server.on("/sd", HTTP_POST, handleSd);
   server.on("/rate", HTTP_POST, handleRate);
+  server.on("/zaehler", HTTP_POST, handleZaehler);
   server.on("/stop", HTTP_POST, []() { stopRecording(); server.send(200, "text/plain", "ok"); });
   server.on("/pin", HTTP_POST, []() {
     if (recording) setzePin();
@@ -1542,9 +1618,28 @@ static void sichereRichtung() {
   }
 }
 
+// Hubzähler sichern, aber selten: höchstens jede Minute, in der Aufnahme höchstens alle 3 Minuten, und nur wenn beide Schnüre
+// stehen. Muss der Einstellungsspeicher dabei aufräumen, stockt der Messtakt kurz, das soll nie in der Fahrt passieren.
+static void sichereZaehler() {
+  static uint32_t ruhigAb = 0, zuletzt = 0;
+  static int32_t h = 0, v = 0;
+  static bool lief = false;
+  uint32_t t = millis();
+  int32_t dh = chRear.roh - h, dv = chFront.roh - v;
+  if (dh > WEG_AB || dh < -WEG_AB || dv > WEG_AB || dv < -WEG_AB) { h += dh; v += dv; ruhigAb = t; }
+  if (recording) lief = true;
+  if (t - ruhigAb < (recording ? 3000 : 1000) || (t - zuletzt < (recording ? 180000 : 60000) && (recording || !lief))) return;
+  if (!recording) lief = false;                         // direkt nach der Aufnahme nicht warten, gleich wird vielleicht ausgeschaltet
+  if (chRear.huebe == chRear.huebeFest && chFront.huebe == chFront.huebeFest && chRear.wegM == chRear.wegFest && chFront.wegM == chFront.wegFest) return;
+  zuletzt = t;
+  saveZaehler(chRear);
+  saveZaehler(chFront);
+}
+
 void loop() {
   gpsPoll();
   sichereRichtung();
+  sichereZaehler();
 
   static uint32_t platzAb = 0;
   if (recording && millis() - platzAb > 1000) {         // Vorwarnung an der LED: keine 2 Minuten mehr

@@ -76,7 +76,7 @@ Auf der Webseite unter *Einstellungen* den Radumfang und die Anzahl der Magnete 
 
 ## microSD-Modul (SPI), optional
 
-Ohne Karte nimmt der Logger kompakt in den internen Speicher auf (500 Hz, nur Federwege, knapp 20 Minuten). Das reicht, du brauchst kein Modul. Mit Karte: 1000 Hz, dazu Beschleunigung, GPS und Radsensor.
+Ohne Karte nimmt der Logger verlustfrei gepackt in den internen Speicher auf: 1000 Hz, nur Federwege, rund 50 Minuten (mit 500 Hz rund 80, umstellbar auf der Logger-Seite). Das reicht, du brauchst kein Modul. Eine Karte ist nur für Beschleunigung, GPS und Radsensor nötig.
 
 | Modul | ESP32 |
 |---|---|
@@ -121,15 +121,18 @@ LED-Zustände:
 ## Magnet und Abstand
 
 Der Magnet sitzt in der Rolle der Seilzug-Box, der Sensor außen am Gehäuse genau darüber, mit **0,5 bis 3 mm Luftspalt**. Der gedruckte Abstandsrahmen ergibt rund 1,3 mm.
-Die Live-Seite zeigt den Magnetstatus: „kein Magnet“, „zu schwach (zu weit weg)“ oder „zu stark (zu nah)“. Erst bei „OK“ aufnehmen.
+Die Logger-Seite bewertet das Signal mit „gut“, „grenzwertig“ oder „zu schwach / zu stark“ und sagt, was zu tun ist. „Grenzwertig“ misst noch richtig, hat aber wenig Reserve. Stahl-Kugellager direkt neben dem Magneten schwächen das Feld etwas, dafür ist die Bewertung mit Absicht nicht zu streng.
 
 ## Bedienung übers Handy
 
 Der ESP32 spannt ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern). Unter <http://192.168.4.1> kannst du:
 
 - die Aufnahme **starten, Pins setzen und beenden**
-- den Federweg live sehen und beide Seilzug-Boxen **einrichten** (Nullpunkt setzen, fertig)
+- den Federweg live sehen und beide Seilzug-Boxen **einrichten** (Einbau-Check und Nullpunkt)
+- Sag messen: aufsitzen, stillhalten, Ergebnis ablesen
 - Magnet und Lesefehler prüfen
+- den **Hubzähler** je Achse sehen (Hübe über 20 mm und Schnurweg). Bei der Box V2 erinnert er ab 25.000 Hüben daran, nach der Feder zu sehen
+- eine Aufnahme direkt **auswerten**, ohne Internet
 - die Aufnahmen **herunterladen oder löschen**
 
 Das WLAN bleibt während der Aufnahme an. Der Messtakt läuft auf dem zweiten Prozessorkern mit hoher Priorität und wird davon nicht gebremst. Ob trotzdem Messwerte fehlen, zeigt die Seite während der Aufnahme als „verlorene Messwerte“.

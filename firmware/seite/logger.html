@@ -74,6 +74,7 @@ $('chs').innerHTML=Object.keys(KAN).map(c=>{const k=KAN[c];return `<section clas
 <div id="${c}m" hidden><p>2. Schnur einhängen und das Rad anheben, bis ${c=='front'?'die Gabel':'der Dämpfer'} ganz ausgefedert ist.</p><div class="s">Ausgezogen, Ziel <span id="${c}lz"></span></div><div class="gross" id="${c}l">0 mm</div><p id="${c}lt" class="fett" style="min-height:3em;margin-top:6px"></p><div class="g2"><button data-t="ab" data-c="${c}">Abbrechen</button><button class="p" data-t="null" data-c="${c}">Nullpunkt setzen</button></div></div>
 <p id="${c}e" class="fett" style="margin:12px 0 0" hidden></p></div>
 <div class="st" id="${c}n"><h3>Nur Nullpunkt</h3><p>Rad anheben, ganz ausgefedert. Danach einmal kräftig einfedern, daran erkennt der Logger die Drehrichtung.</p><button class="voll" data-t="null" data-c="${c}">Nullpunkt setzen</button><p id="${c}r" class="fett" style="margin:10px 0 0" hidden></p></div>
+<div class="st"><h3>Hubzähler</h3><p id="${c}z" class="fett"></p><p class="s" id="${c}zt"></p><div class="g2"><button data-t="zok" data-c="${c}" id="${c}zo">Nachgesehen, passt</button><button data-t="zneu" data-c="${c}" id="${c}zn">Auf 0 setzen</button></div></div>
 <details><summary>Weg stimmt nicht genau</summary><p class="s">Nur bei mehr als 3 mm Abweichung: weit einfedern, halten, ${k.mess} den Weg messen und eintragen, solange es eingefedert ist.</p><div class="g2"><label>Gemessener Weg (mm)<input id="${c}k" inputmode="decimal"></label><button data-t="cal" data-c="${c}">Übernehmen</button></div>
 <p class="s" id="${c}i" style="margin-top:12px"></p><button class="voll" data-t="reset" data-c="${c}">Einrichtung löschen</button></details>
 </details></section>`}).join('');
@@ -83,6 +84,8 @@ if(t=='ab')await post('marke?ch='+c+'&aus=1');
 if(t=='null'){pk[c]=0;await post('zero?ch='+c,k+': Nullpunkt gesetzt')}
 if(t=='cal')await post('cal?ch='+c+'&mm='+encodeURIComponent($(c+'k').value),'Gespeichert');
 if(t=='reset'&&confirm('Nullpunkt und Einbau-Check für '+k+' löschen?'))await post('reset?ch='+c,'Gelöscht');
+if(t=='zok')await post('zaehler?ch='+c+'&ok=1','Gut, nächste Erinnerung in 10.000 Hüben');
+if(t=='zneu'&&confirm('Zähler '+k+' auf 0 setzen? Richtig nach dem Einbau einer neuen Feder.'))await post('zaehler?ch='+c,'Zähler steht auf 0');
 b.disabled=false});
 for(const c in KAN){$(c+'h').addEventListener('change',e=>post('hub?ch='+c+'&mm='+encodeURIComponent(e.target.value),'Gespeichert'));$(c+'x').addEventListener('change',e=>post('hub?ch='+c+'&box='+e.target.value,'Gespeichert'))}
 const zu=(id,x)=>{$(id).hidden=!x},txt=(id,t,cl)=>{const e=$(id);if(e.textContent!==t)e.textContent=t;if(cl!=null)e.className=cl};
@@ -94,7 +97,8 @@ $(c+'v').innerHTML=!q.on?'–':q.zero?z(q.mm)+' <small>mm</small>':z(q.deg)+' <s
 zu(c+'bar',an);
 if(an){pk[c]=Math.max(pk[c],q.mm);const p=x=>Math.max(0,Math.min(100,x/q.hub*100));$(c+'b').style.width=p(q.mm)+'%';$(c+'p').style.left='calc('+p(pk[c])+'% - 3px)'}
 txt(c+'s',!q.da?'Kein Sensor angeschlossen':!q.on?'Sensor antwortet nicht':!q.zero?'Noch nicht eingerichtet':Math.round(q.mm/q.hub*100)+' % · größter Wert '+z(pk[c],0)+' mm · '+(q.sig==3?'Magnet gut':q.sig==2||q.sig==4?'Magnet grenzwertig':'Magnet '+q.st));
-const w=q.da&&![2,3,4].includes(q.sig)?'Magnet '+q.st+'. '+q.rat:q.zero&&q.aus>0&&!q.ein&&!q.mark?q.eint:'';
+const hz=q.n.toLocaleString('de-DE')+(q.n==1?' Hub':' Hübe'),w=q.da&&![2,3,4].includes(q.sig)?'Magnet '+q.st+'. '+q.rat:q.zero&&q.aus>0&&!q.ein&&!q.mark?q.eint:q.fp?'Feder prüfen: schon '+hz+'. Box öffnen, auf Risse und Knicke achten. Danach unter Einrichten bestätigen.':'';
+txt(c+'z',hz+' über 20 mm, '+(q.weg<1000?q.weg+'\u00a0m':z(q.weg/1000)+'\u00a0km')+' Schnurweg','fett'+(q.fp?' warn':''));txt(c+'zt',q.box==0?'Zählt, solange der Logger an ist. Die Feder ist ein Verschleißteil: ab 25.000 Hüben kommt hier eine Erinnerung zum Nachsehen. Wie lange sie wirklich hält, muss sich zeigen.':'Zählt, solange der Logger an ist.');zu(c+'zo',q.fp);
 zu(c+'w',w);txt(c+'w',w);
 zu(c+'a',!q.mark);zu(c+'m',q.mark);zu(c+'n',!q.mark);
 if(q.mark){const g=zug[c]||(zug[c]={a:q.aus,t:Date.now()});if(Math.abs(g.a-q.aus)>1.5){g.a=q.aus;g.t=Date.now()}const steht=q.aus>=20&&Date.now()-g.t>900;

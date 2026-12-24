@@ -378,6 +378,35 @@ def wie_arduino(ziel):
 
 
 @teil
+def hubzaehler():
+    def wahr(n):   # Hübe über 20 mm und Weg aus der wahren Bewegung, 5000 Werte je Sekunde, nur solange der Logger lief
+        import array
+        a = array.array('f'); a.frombytes(open('/tmp/fw/' + n, 'rb').read()); weg = sum(abs(a[i] - a[i - 1]) for i in range(1, len(a))); h = 0; auf = False; e = a[0]
+        for x in a:
+            if (x > e) if auf else (x < e): e = x
+            elif abs(x - e) >= 20: h += auf; auf = not auf; e = x
+        return h, weg / 1000
+    for dreh in ('11', '22'):
+        neu(); c, o = sim('fahrt=300', 'warte=5', 'live', RAUSCH=.7, DREH=dreh); l = live(o)[0]; w = {'front': wahr('mvRUN_0001.BIN.f32'), 'rear': wahr('mhRUN_0001.BIN.f32')}; t = {k: (l[k]['n'], l[k]['weg']) for k in w}
+        soll(f'zählt Hübe und Weg, Drehrichtung {dreh}, ohne Nullpunkt: {t}, wahr {({k: (a, round(b, 1)) for k, (a, b) in w.items()})}', c == 0 and all(w[k][0] > 20 and abs(t[k][0] - w[k][0]) <= 2 and -.06 * w[k][1] - 1 <= t[k][1] - w[k][1] <= .5 for k in w), o)
+        c, o = sim('live', 'nullen', 'warte=1', 'live', DREH=dreh); a = live(o); soll('  nach dem Ausschalten noch da, Nullpunkt setzen ändert nichts', all((x[k]['n'], x[k]['weg']) == t[k] for x in a for k in w), o)
+        c, o = sim('post=/zaehler?ch=front', 'live', DREH=dreh); c, o2 = sim('live', DREH=dreh); a = live(o)[0], live(o2)[0]; soll('  zurücksetzen gilt nur für die eine Achse und bleibt', all(x['front']['n'] == 0 and x['front']['weg'] == 0 and x['rear']['n'] == t['rear'][0] for x in a), o + o2)
+    neu(); c, o = sim('halt=30', 'warte=3600', 'live', 'nvs', RAUSCH=2); l = live(o)[0]; n = int(re.search(r'nvs (\d+)', o)[1]); soll('eine Stunde Stillstand mit starkem Rauschen: kein Hub, kein Weg, nichts geschrieben', all(l[k]['n'] == 0 and l[k]['weg'] == 0 for k in ('front', 'rear')) and n == 0, o)
+    # Schreibzugriffe: in der Fahrt keiner, danach höchstens einer je Wert. 60 Minuten Dauerbewegung im Leerlauf
+    neu(); c, o = sim('schuettel=900', 'post=/start', 'warte=890', 'nvs', 'warte=20', 'nvs', 'post=/stop', 'warte=2', 'nvs'); n = [int(x) for x in re.findall(r'nvs (\d+)', o)]; soll(f'15 Minuten Fahrt: Schreibzugriffe während der Fahrt {n[0]}, im Stand danach {n[1]}, nach dem Ende {n[2]}', n[0] <= 1 and n[2] <= 12, o)
+    # Strom weg, ohne die Aufnahme zu beenden, 10 s nach dem Anhalten
+    neu(); c, o = sim('schuettel=300', 'post=/start', 'warte=310', 'live'); a = live(o)[0]; c, o2 = sim('live'); b = live(o2)[0]; soll(f'einfach ausgeschaltet statt beendet: {b["front"]["n"]} von {a["front"]["n"]} Hüben gezählt', a['front']['n'] > 100 and a['front']['n'] == b['front']['n'], o + o2)
+    # Hinweis ab 25.000, nur bei Box V2; nachgesehen = 10.000 Hübe Ruhe; neue Feder = wieder ganz
+    sim('live'); nvs(rhz=24999, rwg=2500, fhz=24999, fwg=2500, fbox=1)
+    c, o = sim('live', 'hinten=30', 'hinten=0', 'vorn=30', 'vorn=0', 'live', 'post=/zaehler?ch=rear&ok=1', 'live'); a = live(o)
+    soll('Hinweis "Feder prüfen" ab 25.000 Hüben, nur bei Box V2, verschwindet nach dem Nachsehen', [(x['rear']['fp'], x['front']['fp']) for x in a] == [(0, 0), (1, 0), (0, 0)] and a[1]['rear']['n'] == a[2]['rear']['n'] == 25000, o)
+    nvs(rhz=34999); c, o = sim('live', 'hinten=30', 'hinten=0', 'live', 'post=/zaehler?ch=rear', 'live'); a = live(o); soll('  kommt nach weiteren 10.000 wieder, neue Feder zählt ab 0', [x['rear']['fp'] for x in a] == [0, 1, 0] and a[2]['rear']['n'] == 0, o)
+    c, o = sim('post=/start', 'warte=1', 'post=/zaehler?ch=rear', 'post=/stop', 'post=/zaehler?ch=quatsch'); soll('  während der Aufnahme und mit falschem Namen abgelehnt', len(re.findall(r'zaehler\S+ -> 409', o)) == 2, o)
+    # springende Werte (DIR offen) sind keine Hübe
+    neu(); c, o = sim('halt=30', 'warte=600', 'live', DIRLOSE=1); l = live(o)[0]; soll(f'springender Sensor zählt keine Hübe: {l["front"]["n"]}', l['front']['n'] <= 5, o)
+
+
+@teil
 def uebersetzen():
     # Reihenfolge der Typen: die Prototypen stehen vor der ersten Funktion, dort müssen alle Typen aus den Köpfen schon bekannt sein
     d = os.path.dirname(os.path.abspath(FW)) if FW else os.path.abspath('../fahrwerk_logger'); z = '/tmp/fw/arduino.cpp'; n = wie_arduino(z)

@@ -1,6 +1,6 @@
 # Kalibrierung
 
-**Seilzug-Box:** Keine Tabelle nötig. Einmal auf der Logger-Seite „Einrichten“: ausgefedert den Nullpunkt setzen, einfedern, der Wert muss steigen. 76,2 mm je Umdrehung sind schon eingetragen. Weicht der angezeigte Weg mehr als 3 mm vom gemessenen ab, trägst du dort den gemessenen Weg ein. Der Rest dieser Seite gilt nur für einen **Winkelsensor direkt am Lager**.
+**Seilzug-Box:** Keine Tabelle nötig. Auf der Logger-Seite unter „Einrichten“ den Einbau-Check machen: Schnur einziehen lassen, „Perle liegt an“, einhängen, ausgefedert „Nullpunkt setzen“. Die Seite sagt, ob die Box in der richtigen Höhe sitzt. Die Drehrichtung erkennt der Logger selbst, 76,2 mm je Umdrehung sind für Box V1 und V2 schon eingetragen. Nur wenn der angezeigte Weg mehr als 3 mm vom gemessenen abweicht, trägst du dort den gemessenen Weg ein. Der Rest dieser Seite gilt nur für einen **Winkelsensor direkt am Lager**.
 
 Die Sensoren messen einen **Winkel**. Die Webseite rechnet ihn über eine Tabelle in **Millimeter Radweg** um. Diese Tabelle misst du einmal pro Bike (und neu, wenn du etwas am Hinterbau oder Sensor änderst).
 
