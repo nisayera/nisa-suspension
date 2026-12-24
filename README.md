@@ -10,6 +10,25 @@ Zwei gedruckte Boxen messen über eine Schnur den Federweg von Gabel und Dämpfe
 
 **So misst die Box:** Federt die Gabel ein, zieht ein Gummi die rote Schnur ein und die Rolle dreht sich. Auf der Rolle sitzt ein Magnet, darüber ein Winkelsensor (AS5600). Eine Umdrehung sind 76,2 mm Federweg, die Firmware zählt die Umdrehungen mit. Im Inneren braucht das nur 34 mm Platz für 200 mm Schnur, deshalb bleibt die Box kurz.
 
+## Neu: Box V2
+
+![Links die alte und die neue Box im gleichen Maßstab, in der Mitte die neue Box, rechts am Dämpfer](docs/img/v2-titel.webp)
+
+Gleiche Messung, gut ein Drittel vom Platz. Eine Feder aus einem Rollmaßband ersetzt Gummi, Schlitten und Umlenkrolle, zwei Kugellager MR128ZZ tragen den Rotor, drei Schrauben halten alles.
+
+**[Aufbau in 3D, Schritt für Schritt](https://nisayera.github.io/nisa-suspension/v2/)** · [Einkaufsliste und Druckplatten](https://nisayera.github.io/nisa-suspension/v2/#liste) · [Konstruktion](hardware/box-v2/)
+
+| Gabel | V1 | V2 |
+|---|---|---|
+| Höhe am Tauchrohr | 138 mm | 55 mm |
+| Platz (kleinster Quader) | 194 cm³ | 68 cm³ |
+| Gedruckte Teile | 14 | 6 |
+| Schrauben und Gewindeeinsätze pro Box | 15 und 13 | 3 und 3 |
+
+**Noch nicht gedruckt und nicht gefahren.** Maße, Druckbarkeit und Festigkeit sind am Rechner geprüft, die Federkraft ist geschätzt. Firmware, Logger und Webseite sind für beide Boxen gleich, die Drehrichtung erkennt der Logger selbst. Die Anleitung ab hier beschreibt V1, die schon läuft.
+
+![Die Box V2 zerlegt: Schrauben, Deckel, Feder, Lager, Rotor, Gehäuse, Platine und Sattel](docs/img/v2-explosion.webp)
+
 | Auf einen Blick | |
 |---|---|
 | Messung | 1000 Hz, Gabel und Dämpfer gleichzeitig |
@@ -301,7 +320,7 @@ Das Projekt ist im Aufbau. Ehrlich, was geprüft ist und was nicht:
 ```
 firmware/   ESP32-Firmware (Arduino) und ein Test, der sie am Rechner laufen lässt
 web/        Auswertung, Flash-Seite, Monitor, Bauanleitung und Druckplatten (ohne Build-Schritt)
-hardware/   Seilzug-Box: parametrisches Modell, STEP, STL
+hardware/   Seilzug-Box V1 (seilzug) und V2 (box-v2): parametrisches Modell, STEP, STL
 docs/       Verkabelung, Kalibrierung, Dateiformat, Setup-Hinweise
 tools/      auswertung.py für die Kommandozeile
 beispiel/   Beispielaufnahme
