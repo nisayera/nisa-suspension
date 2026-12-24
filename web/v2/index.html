@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Seilzug-Sensor V2 in 3D</title>
+<meta name="description" content="Drehbares 3D-Modell der zweiten Version eines selbst gedruckten Federwegsensors für Mountainbikes, mit Aufbau Schritt für Schritt, Gabel, Dämpfer und Druckteilen.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(../fonts/barlow-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(../fonts/barlow-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(../fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14181c);--ink:light-dark(#14181c,#eef1f4);--mut:light-dark(#5a636d,#9aa5b0);--panel:light-dark(#f1f2f3,#1f252b);--line:light-dark(#d5d9dd,#343d46);--or:#ff6a2c;--on:#1c0d05}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+button{font:600 16px Barlow,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
+button[aria-pressed=true]{background:var(--or);border-color:var(--or);color:var(--on)}
+:focus-visible{outline:3px solid #35a9c7;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:10px 14px 8px;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;background:var(--or);color:var(--on)}
+h1{font:700 26px/1 "Barlow Condensed",sans-serif;margin:0;flex:1 0 auto}.zur{color:var(--on);font-weight:600;padding:6px 0}
+nav{display:grid;grid-template-columns:repeat(6,auto);gap:2px;flex:1 1 340px;max-width:560px}
+nav button{background:transparent;border-color:transparent;color:var(--on);padding:0 3px}
+nav button[aria-pressed=true]{background:var(--on);color:#fff;border-color:var(--on)}
+</style>
+<header>
+  <h1>Seilzug-Sensor V2</h1><a class="zur" href="../bauen.html">V1</a><a class="zur" href="../">Auswertung</a>
+  <nav id="tabs" aria-label="Ansicht">
+    <button id="t-aufbau" data-s="aufbau">Aufbau</button><button id="t-box" data-s="box">Box</button><button id="t-gabel" data-s="gabel">Gabel</button><button id="t-daempfer" data-s="daempfer">Dämpfer</button><button id="t-teile" data-s="teile">Teile</button><button id="t-liste" data-s="liste">Liste</button>
+  </nav>
+</header>
+<style>
+main{position:relative;flex:1;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#lade{position:absolute;inset:0;display:grid;place-content:center;gap:10px;text-align:center;padding:20px}
+progress{width:min(260px,70vw);accent-color:var(--or)}
+#info{position:absolute;left:10px;right:10px;top:10px;max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+#info h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:0 44px 4px 0}
+#info p{margin:0 0 8px}#info .m{color:var(--mut);font-size:15px}
+#zu{position:absolute;right:6px;top:6px;border:0;background:none;font-size:22px;width:44px;padding:0}
+#info .r{display:flex;gap:8px;flex-wrap:wrap}
+#zettel{position:absolute;inset:0;overflow-y:auto;background:var(--bg);padding:18px 16px 28px}
+#zettel>div{max-width:720px;margin:0 auto}#zettel h2{font:700 27px/1.1 "Barlow Condensed",sans-serif;margin:0 0 6px}#zettel h2:not(:first-child){margin-top:28px}#zettel p{margin:0 0 8px;color:var(--mut)}
+#zettel ul{list-style:none;margin:0;padding:0}#zettel li{border-top:1px solid var(--line)}#zettel label{display:grid;grid-template-columns:24px 58px 1fr;gap:10px;align-items:start;padding:11px 0;cursor:pointer}#zettel input{width:22px;height:22px;margin:0;accent-color:var(--or)}
+#zettel .ohne{grid-template-columns:24px 1fr}#zettel b{font-weight:600;font-variant-numeric:tabular-nums}#zettel small{display:block;font-size:15px;color:var(--mut)}#zettel input:checked~*{opacity:.5}
+#zettel .pl{display:block;padding:11px 0;color:inherit}#zettel a.pl{font-weight:600;text-decoration:none}#zettel a.pl span{text-decoration:underline;text-underline-offset:3px}
+#tipp{position:absolute;left:14px;top:10px;right:14px;margin:0;color:var(--mut);font-size:15px;pointer-events:none}
+</style>
+<main>
+  <canvas id="c" aria-label="3D-Modell, mit dem Finger drehen, mit zwei Fingern zoomen"></canvas>
+  <div id="lade" role="status"><b id="ltxt">Modell wird geladen</b><progress id="lp" max="1" value="0"></progress></div>
+  <section id="info" hidden aria-live="polite"><button id="zu" aria-label="Schließen">×</button><h2 id="in"></h2><p id="it"></p><p class="m" id="im"></p><div class="r"><button id="weg">Ausblenden</button><button id="nur">Nur dieses zeigen</button></div></section>
+  <p id="tipp"></p>
+  <section id="zettel" hidden aria-label="Einkaufsliste und Druckplatten"></section>
+</main>
+<style>
+footer{padding:10px 14px max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--line);display:grid;gap:8px}
+.s{display:grid;grid-template-columns:96px minmax(0,1fr) 82px;gap:10px;align-items:center;min-height:44px}
+.s output{font:700 22px/1 "Barlow Condensed",sans-serif;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--or)}
+.k{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}.k button{padding:0 4px;font-size:15px}
+#liste{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}#liste button{flex:none}
+#schritt{display:grid;gap:8px}#schritt h2{font:700 25px/1.05 "Barlow Condensed",sans-serif;margin:0}
+#schritt .z{color:var(--mut);font-size:15px;margin:0}#schritt .z+h2{margin-top:-4px}#sx{margin:0;max-width:68ch}
+#sb{height:5px;border-radius:3px;background:var(--panel);overflow:hidden}#sb i{display:block;height:100%;background:var(--or);width:0}
+#sh{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0;padding:0;list-style:none}#sh li{display:flex;align-items:center;gap:8px;font-weight:600;min-height:30px}#sh svg{flex:none;display:block;color:light-dark(#0b8a4b,#35d07f)}
+#schritt .k{grid-auto-columns:auto;grid-template-columns:1fr 1fr 1.5fr}#schritt .k button{font-size:16px}#s-vor{background:var(--or);border-color:var(--or);color:var(--on)}#schritt button:disabled{opacity:.4;cursor:default}
+[hidden]{display:none!important}
+@media(min-width:900px){#schritt{grid-column:1/-1;grid-template-columns:minmax(0,1fr) 340px;gap:4px 28px;align-items:center}#sb{grid-column:1/-1}#schritt .k{grid-column:2;grid-row:2/5}#schritt>:not(.k):not(#sb){grid-column:1}footer{grid-template-columns:1fr 1fr auto;align-items:center;gap:20px}#liste{grid-column:1/3}}
+</style>
+<footer>
+  <section id="schritt" hidden aria-label="Aufbauanleitung">
+    <div id="sb"><i></i></div>
+    <p class="z" id="sz"></p><h2 id="st"></h2><ul id="sh" aria-label="Schrauben und Einsätze für diesen Schritt"></ul><p id="sx" aria-live="polite"></p>
+    <div class="k"><button id="s-rueck">Zurück</button><button id="s-noch">Nochmal</button><button id="s-vor">Weiter</button></div>
+  </section>
+  <label class="s" id="z-weg"><span id="wl">Einfedern</span><input id="r-weg" type="range" min="0" max="180" step="1" value="0"><output id="o-weg">0 mm</output></label>
+  <label class="s" id="z-ex"><span>Zerlegen</span><input id="r-ex" type="range" min="0" max="100" step="1" value="0"><output id="o-ex">0 %</output></label>
+  <div id="liste" hidden></div>
+  <div class="k" id="z-k"><button id="b-play" aria-pressed="false">Abspielen</button><button id="b-deckel" aria-pressed="false">Deckel durchsichtig</button><button id="b-alle">Zurücksetzen</button></div>
+</footer>
+
+<script type="importmap">{"imports":{"three":"../vendor/three/three.module.min.js","three/addons/":"../vendor/three/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+const $ = id => document.getElementById(id), V3 = THREE.Vector3, PI2 = Math.PI * 2;
+
+// ---------- Texte: Netz -> [Name, Aufgabe, Druckteil, Farbe] ----------
+const OR = '#ff6a1f', DK = '#39424d', HK = '#4b5663', WE = '#ebe8de', ME = '#b9bfc6', CY = '#36c2dc', SW = '#1d2126', PCB = '#1f6fb2', GO = '#c9912f';
+const TXT = {
+  'b:Sattel': ['Sattel', 'Liegt mit zwei Leisten am Rohr und trägt innen die Sensorplatine. Über die beiden Laschen laufen die Kabelbinder.', 'Sattel', DK],
+  'b:Gehaeuse': ['Gehäuse', 'Der geschlossene Boden trennt Platine und Rolle, so kommt kein Wasser an den Sensor. Oben rechts geht die Schnur heraus.', 'Gehaeuse', HK],
+  'b:Rolle': ['Rotor', 'Schnurrolle und Federkern in einem Teil. Eine Umdrehung sind 76,2 mm Schnur.', 'Rotor-13', WE],
+  'b:Deckel': ['Federdeckel', 'Hält die Feder und trägt mit dem Zapfen die Kugellager. Drehen spannt die Feder.', 'Federdeckel-13', OR],
+  'b:Lager A': ['Kugellager MR128ZZ', '8 × 12 × 3,5 mm. Beide Lager sitzen hinter dem Magneten, so stört der Stahl das Feld kaum.', 0, ME],
+  'b:Lager B': ['Kugellager MR128ZZ', '8 × 12 × 3,5 mm. Beide Lager sitzen hinter dem Magneten, so stört der Stahl das Feld kaum.', 0, ME],
+  'b:Magnet': ['Magnet', 'Diametral magnetisiert, liegt dem AS5600 bei. Steht 0,4 mm vor.', 0, '#8f969e'],
+  'b:Platine': ['AS5600-Platine', 'Misst den Winkel durch den Gehäuseboden hindurch.', 0, PCB],
+  'b:Chip': ['AS5600', 'Der Sensorchip zeigt zum Magneten.', 0, SW],
+  'b:Zughuelle': ['Stück Bremszughülle', '7 mm lang, führt die Schnur, damit sie nicht ins Gehäuse schneidet.', 0, SW],
+  'b:Lehre': ['Federlehre', 'Hilfsteil: zeigt, welche Ecke der Feder weg muss, und biegt beide Haken im richtigen Winkel.', 'Federlehre-13', WE],
+  'b:Perle': ['Schnurperle', 'Ende der Schnur und Griff in einem. Der Zapfen passt in alle Halter, auch in die von V1.', 'Perle', OR],
+  'b:Kabel': ['Sensorkabel', 'Vier Adern, durch die Rinne geklemmt.', 0, SW],
+  'f:Tauchrohr': ['Tauchrohr', 'Bewegt sich mit dem Rad. Schematisch gezeichnet.', 0, '#24282d'], 'f:Standrohr': ['Standrohr', 'Schematisch gezeichnet.', 0, '#c08a2e'], 'f:Krone': ['Gabelkrone', 'Schematisch gezeichnet.', 0, '#30353b'],
+  'f:Sechskant': ['Topcap der Gabel', '32er-Sechskant, bleibt wie er ist.', 0, '#23262a'], 'f:Ventil': ['Luftventil', '', 0, ME], 'f:Luftkappe': ['Originale Luftkappe', 'Klemmt den Kronenhalter fest.', 0, '#2f6fd8'],
+  'f:Topcap-Halter': ['Kronenhalter', 'Sitzt auf dem Sechskant und unter der Luftkappe. Hier hängt die Schnur.', 'Kronenhalter', HK], 'f:Perle': ['Schnurperle', 'Zum Aushängen 3 mm anheben und seitlich herausziehen.', 'Perle', OR],
+  'f:Kabelbinder 1': ['Kabelbinder', 'Bis 5,5 mm breit. Ein Stück alter Schlauch darunter schützt den Lack.', 0, SW], 'f:Kabelbinder 2': ['Kabelbinder', 'Bis 5,5 mm breit. Ein Stück alter Schlauch darunter schützt den Lack.', 0, SW],
+  'd:Sattel': ['Dämpfersattel', 'Ersetzt den Sattel. Wird mit zwei M3-Schrauben an die obere Reverse-Platte geschraubt, das Kabel geht durch das große Loch.', 'Daempfersattel', DK],
+  'd:Platte oben': ['Obere Reverse-Platte', 'Original, klemmt unter der Feder.', 0, ME], 'd:Platte unten': ['Untere Reverse-Platte', 'Original, klemmt unter der Feder.', 0, ME],
+  'd:Schnurhalter': ['Schnurhalter', 'Sitzt mit der originalen M5-Schraube auf der unteren Platte.', 'Schnurhalter', HK], 'd:Schraube M5': ['Schraube M5', 'Original vom Reverse-Indikator.', 0, ME],
+  'd:Schraube M3 -1': ['Schraube M3', 'Original vom Reverse-Indikator.', 0, ME], 'd:Schraube M3 1': ['Schraube M3', 'Original vom Reverse-Indikator.', 0, ME], 'd:Perle': ['Schnurperle', 'Zum Aushängen 3 mm ziehen und nach außen schwenken.', 'Perle', OR],
+  'd:Daempferkoerper': ['Dämpfer', 'Schematisch gezeichnet.', 0, '#22262b'], 'd:Kolbenstange': ['Kolbenstange', 'Schematisch gezeichnet.', 0, '#d3d7db'], 'd:Daempferteller': ['Unterer Federteller', 'Schematisch gezeichnet.', 0, '#22262b'],
+};
+for (const i of [1, 2, 3]) { TXT['b:Schraube ' + i] = ['M3 × 12', 'Der Kopf greift nur über den Deckelrand. Etwas lösen, dann lässt sich der Deckel drehen.', 0, ME]; TXT['b:Einsatz ' + i] = ['Gewindeeinsatz M3', 'Mit dem Lötkolben bündig in den Sattel drücken.', 0, GO]; }
+const TEIL = { 'Gehaeuse': 'Gehäuse', 'Rotor-13': 'Rotor', 'Federdeckel-13': 'Federdeckel', 'Sattel': 'Sattel (Gabel, Rohr)', 'Daempfersattel': 'Dämpfersattel', 'Perle': 'Perle', 'Kronenhalter': 'Kronenhalter', 'Schnurhalter': 'Schnurhalter', 'Federlehre-13': 'Federlehre' };
+const TF = { 'Gehaeuse': HK, 'Rotor-13': WE, 'Federdeckel-13': OR, 'Sattel': DK, 'Daempfersattel': DK, 'Perle': OR, 'Kronenhalter': HK, 'Schnurhalter': HK, 'Federlehre-13': WE };
+
+// ---------- Bühne ----------
+const cv = $('c'), ren = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+ren.setPixelRatio(Math.min(devicePixelRatio, 2));
+const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 1, 6000), ctl = new OrbitControls(cam, cv);
+ctl.enableDamping = true; ctl.dampingFactor = .12; ctl.addEventListener('change', () => { neu = true; });
+sc.add(new THREE.HemisphereLight('#ffffff', '#8b8f94', 2.3)); const sun = new THREE.DirectionalLight('#ffffff', 2.3), sun2 = new THREE.DirectionalLight('#cfe0ff', .7); cam.add(sun, sun2); sun.position.set(.6, 1, .4); sun2.position.set(-1, -.2, .2); sc.add(cam);
+let D, C, neu = true, akt = null, wahl = null, play = false, richt = 1;
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer, geoC = {};
+function geo(id) {
+  if (geoC[id]) return geoC[id];
+  const m = D.meshes[id]; if (!m) throw new Error('Netz fehlt: ' + id);
+  const q = new Int16Array(bytes(m.v)), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(q, v => v / 100), 3)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(bytes(m.i)), 1));
+  return geoC[id] = { f: toCreasedNormals(g, .6), k: new THREE.EdgesGeometry(g, 32) };
+}
+const linie = new THREE.LineBasicMaterial({ color: '#0c0e11', transparent: true, opacity: .4 });
+const mat = f => new THREE.MeshStandardMaterial({ color: f, roughness: f === ME ? .38 : .6, metalness: f === ME || f === GO ? .45 : 0, side: THREE.DoubleSide });
+function netz(id, farbe) {
+  const t = TXT[id] || [id.slice(2), '', 0, HK], G = geo(id), m = new THREE.Mesh(G.f, mat(farbe || t[3])), g = new THREE.Group(); m.add(new THREE.LineSegments(G.k, linie)); g.add(m);
+  Object.assign(g.userData, { id, name: t[0], text: t[1], teil: t[2], mesh: m, ex: new V3(), base: new V3() }); return g;
+}
+function form(g, f, name, text) { const m = new THREE.Mesh(g, mat(f)), o = new THREE.Group(); o.add(m); Object.assign(o.userData, { id: name, name, text, ex: new V3(), base: new V3(), mesh: m }); return o; }
+function setzGeo(o, g) { const m = o.userData.mesh; m.geometry.dispose(); m.geometry = g; }
+
+// ---------- Schnur: liegt in der Rille und geht zum Punkt e ----------
+class Schnur {
+  constructor() { this.o = form(new THREE.BufferGeometry(), '#e0252f', 'Schnur', 'Geflochten, 0,25 mm, hier dicker gezeichnet.'); }
+  set(s, e, ausRolle = true) {             // s = Umdrehungen auf der Rolle, Weltkoordinaten der Box
+    const p = [], r = C.XS + .12;
+    if (ausRolle) for (let i = 0, n = Math.max(2, Math.ceil(s * 30)); i <= n; i++) { const a = -PI2 * s * (1 - i / n), z = C.N0 + C.ST * s * i / n; p.push(new V3(r * Math.cos(a), r * Math.sin(a), z)); }
+    p.push(new V3(C.XS, 15.5, C.ZS), new V3(C.XS, C.BU, C.ZS), e);
+    const k = new THREE.CurvePath(); for (let i = 1; i < p.length; i++) if (p[i].distanceTo(p[i - 1]) > .01) k.add(new THREE.LineCurve3(p[i - 1], p[i]));
+    const pts = []; k.curves.forEach((c, i) => { if (!i) pts.push(c.v1); pts.push(c.v2); }); setzGeo(this.o, rohr(pts, .22, 6));
+  }
+}
+function rohr(p, r, n) {                   // einfacher Schlauch entlang einer Punktfolge
+  const v = [], ix = []; let N = null;
+  p.forEach((q, i) => { const t = (p[i + 1] || q).clone().sub(p[i - 1] || q).normalize(); N = N ? N.sub(t.clone().multiplyScalar(N.dot(t))).normalize() : new V3(0, 0, 1).cross(t).normalize(); if (!N.lengthSq()) N = new V3(1, 0, 0); const B = t.clone().cross(N);
+    for (let k = 0; k < n; k++) { const a = PI2 * k / n; const w = q.clone().addScaledVector(N, r * Math.cos(a)).addScaledVector(B, r * Math.sin(a)); v.push(w.x, w.y, w.z); }
+    if (i) for (let k = 0; k < n; k++) { const a = (i - 1) * n + k, b = (i - 1) * n + (k + 1) % n; ix.push(a, a + n, b, b, a + n, b + n); } });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex(ix); g.computeVertexNormals(); return g;
+}
+// ---------- Aufrollfeder: Windungen liegen am Topf (aussen) oder auf dem Kern (innen) ----------
+const PI_ = .27;                           // gezeichneter Windungsabstand
+function band(p, z0, z1, d = .1) {          // Band aus Mittellinie [x, y]
+  const v = [], ix = []; p.forEach((q, i) => { const a = p[i + 1] || q, b = p[i - 1] || q; let nx = -(a[1] - b[1]), ny = a[0] - b[0]; const l = Math.hypot(nx, ny) || 1; nx *= d / l; ny *= d / l;
+    v.push(q[0] + nx, q[1] + ny, z0, q[0] - nx, q[1] - ny, z0, q[0] + nx, q[1] + ny, z1, q[0] - nx, q[1] - ny, z1);
+    if (i) { const o = (i - 1) * 4, u = i * 4; for (const [a, b] of [[0, 2], [3, 1], [2, 3], [1, 0]]) ix.push(o + a, u + a, o + b, o + b, u + a, u + b); } });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex(ix); const h = g.toNonIndexed(); h.computeVertexNormals(); return h;
+}
+class Feder {
+  constructor() { this.o = form(new THREE.BufferGeometry(), ME, 'Aufrollfeder', 'Aus einem Stahl-Maßband mit 13 mm Bandbreite, auf 1 m gekürzt. Außen am Deckel, innen am Rotor eingehängt.'); this.L = this.len(9, .15, C.RT); }
+  len(nw, na, R) { return PI2 * (nw * (R - PI_ * nw / 2) + .8 * 12.2 + na * (C.RK + .15 + PI_ * na / 2)); }
+  punkte(aussen, N, R = C.RT, nurKern = 0) {        // aussen = Winkel des Topfendes, N = Windungen zwischen aussen und innen
+    let lo = 0, hi = 30; for (let i = 0; i < 40; i++) { const na = (lo + hi) / 2, nw = Math.max(0, N - .8 - na); if (this.len(nw, na, R) > this.L) lo = na; else hi = na; }
+    const na = Math.min(lo, N - .8), nw = Math.max(0, N - .8 - na), p = [], T = nw + .8 + na, n = Math.ceil(T * 44), ri = C.RK + .15 + PI_ * na, ra = R - .15 - PI_ * nw;
+    for (let i = 0; i <= n; i++) { const u = T * i / n; let r; if (u < nw) r = R - .15 - PI_ * u; else if (u < nw + .8) { const q = (u - nw) / .8; r = ra + (ri - ra) * q * q * (3 - 2 * q); } else r = ri - PI_ * (u - nw - .8); const a = aussen + PI2 * u; p.push([r * Math.cos(a), r * Math.sin(a)]); }
+    const e = aussen + PI2 * T, S0 = [[17.75, -.155], [17.6, -.08], [16.0, .0]].map(([r, a]) => [r * Math.cos(aussen + a), r * Math.sin(aussen + a)]); p.unshift(...S0); p.push([7.3 * Math.cos(e - .12), 7.3 * Math.sin(e - .12)], [6.0 * Math.cos(e - .3), 6.0 * Math.sin(e - .3)]); return p;
+  }
+  set(rotor, deckel, N0, R) { const N = N0 + (rotor - deckel) / PI2 - .13; deckel += WS(); setzGeo(this.o, band(this.punkte(deckel, N, R), C.ZR + .35, C.ZR + .35 + 11.5)); }
+}
+const WS = () => (C.WS + 3) * Math.PI / 180;
+
+// ---------- Ansichten ----------
+const BT = ['Sattel', 'Platine', 'Chip', 'Gehaeuse', 'Zughuelle', 'Rolle', 'Magnet', 'Lager A', 'Lager B', 'Deckel', 'Schraube 1', 'Schraube 2', 'Schraube 3', 'Einsatz 1', 'Einsatz 2', 'Einsatz 3'];
+const EXZ = { Sattel: -46, 'Einsatz 1': -46, 'Einsatz 2': -46, 'Einsatz 3': -46, Platine: -26, Chip: -26, Gehaeuse: 0, Zughuelle: 0, Magnet: 14, Rolle: 26, 'Lager A': 46, 'Lager B': 54, Feder: 70, Deckel: 96, 'Schraube 1': 118, 'Schraube 2': 118, 'Schraube 3': 118 };
+function box(ohne = []) {
+  const G = new THREE.Group(), P = {}; for (const k of BT) if (!ohne.includes(k)) { const o = netz('b:' + k); o.userData.ex.z = EXZ[k]; P[k] = o; G.add(o); }
+  const F = new Feder(); P.Feder = F.o; F.o.userData.ex.z = EXZ.Feder; G.add(F.o); const S = new Schnur(); P.Schnur = S.o; S.o.userData.ex.z = 26; G.add(S.o);
+  const st = { G, P, F, S, l: Object.values(P), dreh(aus, ende, deckel = 0) {     // aus = ausgezogene Schnur in mm
+    const s = Math.max(.02, 4 - aus / 76.2), a = -PI2 * s; for (const k of ['Rolle', 'Magnet']) if (P[k]) P[k].rotation.z = a; F.set(a + PI2 * 4, deckel, 10.4 + 1.4 - 4 + 4 * 0, C.RT); P.Deckel.rotation.z = deckel; S.set(s, ende); } };
+  return st;
+}
+const durch = (o, an) => { const m = o.userData.mesh.material; m.transparent = an; m.opacity = an ? .16 : 1; m.depthWrite = !an; o.userData.mesh.children[0].visible = true; };
+const DEHN = 233;                         // Gabel voll ausgefedert: so viel Schnur ist draussen (mm)
+const BAU = {
+  box() { const b = box(), pe = netz('b:Perle'); pe.userData.ex.z = 26; b.G.add(pe); b.l.push(pe);
+    return { G: b.G, l: b.l, max: 200, start: 0, einheit: 'Ausziehen', blick: new V3(.55, .35, 1), exBlick: new V3(1, .35, .35), deckel: b.P.Deckel, lauf(w) { b.dreh(w + 4, new V3(C.XS, C.BU + 2 + w, C.ZS)); pe.userData.dy = w; } }; },
+  gabel() { const b = box(), G = new THREE.Group(), oben = []; G.add(b.G); const l = [...b.l];
+    for (const k of ['Tauchrohr', 'Standrohr', 'Krone', 'Sechskant', 'Ventil', 'Luftkappe', 'Topcap-Halter', 'Perle', 'Kabelbinder 1', 'Kabelbinder 2']) { const o = netz('f:' + k); G.add(o); l.push(o); if (!/Tauch|Kabelb/.test(k)) oben.push(o); }
+    return { G, l, max: 180, blick: new V3(.75, .22, 1), deckel: b.P.Deckel, lauf(w) { oben.forEach(o => { o.userData.dy = -w; }); b.dreh(DEHN - w, new V3(C.pf[0], C.pf[1] - w, C.pf[2])); } }; },
+  daempfer() { const b = box(['Sattel']), G = new THREE.Group(), W = new THREE.Group(), unten = []; W.add(b.G); G.add(W); const l = [...b.l];
+    for (const k of ['Sattel', 'Platte oben', 'Platte unten', 'Schnurhalter', 'Schraube M5', 'Schraube M3 -1', 'Schraube M3 1', 'Perle', 'Daempferkoerper', 'Kolbenstange', 'Daempferteller']) { const o = netz('d:' + k); W.add(o); l.push(o); if (/unten|Schnurh|M5|Perle|Kolben|teller/.test(k)) unten.push(o); }
+    const fe = form(new THREE.BufferGeometry(), OR, 'Stahlfeder', 'Schematisch gezeichnet.'); W.add(fe); l.push(fe); W.rotation.z = -2.18; W.rotation.y = 0;
+    return { G, l, max: 65, wl: 'Dämpferhub', blick: new V3(.25, .45, 1), deckel: b.P.Deckel, lauf(w) { unten.forEach(o => { o.userData.dy = -w; }); const H = C.LF - w - 11.5, p = []; for (let i = 0; i <= 336; i++) { const a = PI2 * 7 * i / 336; p.push(new V3(24.7 * Math.cos(a), C.DSY + 5.8 + H * i / 336, C.ZDA + 24.7 * Math.sin(a))); } setzGeo(fe, rohr(p, 5.5, 12)); b.dreh(140 - w, new V3(C.pd[0], C.pd[1] - w, C.pd[2])); } }; },
+  teile() { const l = [], G = new THREE.Group(), T = D.parts.slice().sort((a, b) => b.m[1] - a.m[1]); let x = 0, y = 0, h = 0; const B = innerWidth / innerHeight > 1 ? 210 : 115;
+    for (const p of T) { if (x && x + p.m[0] > B) { x = 0; y -= h + 9; h = 0; } const o = netz('t:' + p.n, TF[p.n]); Object.assign(o.userData, { name: TEIL[p.n], text: p.k > 1 ? 'Wird für jede Box einmal gebraucht, zusammen also zweimal.' : 'Einmal drucken.', teil: p.n }); o.userData.base.set(x + p.m[0] / 2, y - p.m[1] / 2, 0); h = Math.max(h, p.m[1]); x += p.m[0] + 9; G.add(o); l.push(o); }
+    const R = new THREE.Group(); R.add(G); G.rotation.x = -Math.PI / 2; return { G: R, l, blick: new V3(0, 1, .62), lauf() {} }; },
+  aufbau
+};
+
+// ---------- Aufbau Schritt für Schritt ----------
+const STR = ['BandI', 'ZungeI', 'RestI', 'StrichI', 'BandA', 'ZungeA', 'RestA', 'StrichA'];
+const SCHRITTE = [
+  { t: 'Magnet in den Rotor kleben', x: 'Ein kleiner Tropfen Sekundenkleber in die Tasche, Magnet hinein, bis er aufsitzt. Er steht 0,4 mm vor, das soll so sein.', da: ['Rolle'], neu: { Magnet: [0, 0, -14] }, b: [.55, -.5, -1] },
+  { t: 'Zwei Kugellager hinein', hw: [['2 × MR128ZZ', -1]], x: 'Nacheinander bis zum Anschlag schieben, am besten mit einer 11er-Nuss. Geht es schwer, die Bohrung leicht ausschleifen.', da: ['Rolle', 'Magnet'], neu: { 'Lager A': [0, 0, 26], 'Lager B': [0, 0, 40] }, b: [.7, .5, 1] },
+  { t: 'Maßband öffnen', x: 'Lederhandschuhe und Schutzbrille an, in einem Karton arbeiten. Band eingezogen lassen, Gehäuse aufschrauben, Daumen auf der Spule. Band herausheben und die Spule Umdrehung für Umdrehung ablaufen lassen, bis sie kraftlos steht. Nie bei ausgezogenem Band abschneiden: Dann ist die Feder voll gespannt.', da: ['MBUnten', 'MBSpule', 'MBFeder', 'MBOben'], f: ['MBUnten', 'MBSpule'], neu: {}, oeffnen: 1, b: [.3, -.5, 1], weit: 12, dauer: 5 },
+  { t: 'Feder markieren und abschneiden', x: 'Einen langen Filzstiftstrich auf die Seite malen, die in der Spule außen lag. So herum muss sie wieder hinein. Von außen 1 m abmessen und mit der Blechschere abschneiden. Breite messen: über 10 mm ist Platte B 13 richtig, sonst B 10.', da: ['Rohband', 'Rohstrich', 'Rohrest'], neu: {}, markieren: 1, b: [.12, -.6, 1], dauer: 4 },
+  { t: 'Federenden zuschneiden', x: 'Band bis zum rechten Rand in die Federlehre legen, an die Leiste. Bei INNEN zeigt der Strich nach oben, bei AUSSEN nach unten. Die rote Ecke abschneiden. An jedem Ende einmal.', da: ['Lehre', ...STR], f: ['Lehre'], neu: {}, schneiden: 1, b: [.1, 1, .8], dauer: 4.5 },
+  { t: 'Federenden biegen', x: 'Fett abwischen. Beide Enden mit der Zange halten, dunkelrot glühen und langsam abkühlen lassen, bis sie handkalt sind. In den schrägen Schlitz stecken, nach links auf die Schrift klappen und festdrücken.', da: ['Lehre', ...STR], f: ['Lehre'], neu: {}, biegen: 1, b: [.1, .75, 1], weit: 14, dauer: 5 },
+  { t: 'Feder in den Deckel ziehen', x: 'Handschuhe an, Feder dünn fetten. Das Ende INNEN von außen durch den Schlitz im Deckel stecken und in den Schlitz am Rotor haken. Rotor auf den Zapfen schieben. Jetzt an der Rolle drehen, das Band läuft von allein hinein.', da: ['Deckel', 'Rolle', 'Magnet', 'Lager A', 'Lager B', 'Feder'], neu: {}, wickeln: 1, glas: 1, b: [.55, .5, 1], dauer: 7 },
+  { t: 'Loslassen und sichern', x: 'Ist nur noch das umgelegte Ende draußen, langsam loslassen: Die Feder legt sich innen an die Wand. Das Ende in die Mulde drücken und mit etwas Heißkleber zudecken.', da: ['Deckel', 'Rolle', 'Magnet', 'Lager A', 'Lager B', 'Feder'], neu: {}, ruhe: 1, glas: 1, b: [.9, .5, 1], dauer: 4 },
+  { t: 'Einsätze in den Sattel', hw: [['3 Gewindeeinsätze M3', 0]], x: 'Mit dem Lötkolben (etwa 230 °C) bündig eindrücken. Mehr Einsätze hat die Box nicht.', da: ['Sattel'], neu: { 'Einsatz 1': [0, 0, 18], 'Einsatz 2': [0, 0, 18], 'Einsatz 3': [0, 0, 18] }, b: [.6, -.55, 1] },
+  { t: 'Platine einklicken', x: 'Der Chip zeigt zu dir. Auf die vier Zapfen drücken, bis beide Zungen einrasten. Kabel in die Rinne legen.', da: ['Sattel', 'Einsatz 1', 'Einsatz 2', 'Einsatz 3'], neu: { Platine: [0, 0, 22], Chip: [0, 0, 22], Kabel: [0, 0, 22] }, f: ['Sattel', 'Platine'], b: [.5, -.55, 1] },
+  { t: 'Schnur in den Rotor hängen', x: 'Ein Stück Filament, 4 mm lang, quer an 45 cm Schnur knoten. Schnur durch das kleine Loch im Rollenrand nach außen fädeln und ziehen, bis das Querstück in der Tasche liegt.', da: ['Rolle', 'Magnet', 'Lager A', 'Lager B', 'Feder', 'Deckel', 'SchnurLose', 'Quer'], neu: {}, f: ['Rolle', 'Deckel'], b: [.8, -.55, -1] },
+  { t: 'Gehäuse auffädeln, Perle dran', x: 'Freies Ende durch die Buchse im Gehäuse und durch 7 mm Bremszughülle ziehen. Eine Scheibe Fahrradschlauch als Puffer auf die Schnur, dann die Perle mit einem zweiten Querstück anknoten: 32 cm zwischen beiden Querstücken.', da: ['Rolle', 'Magnet', 'Lager A', 'Lager B', 'Feder', 'Deckel', 'SchnurLose'], neu: { Gehaeuse: [0, 0, -34], Zughuelle: [0, 24, -34], Perle: [0, 40, -34] }, f: ['Rolle', 'Deckel', 'Gehaeuse', 'Perle'], b: [1, .3, -.55] },
+  { t: 'Alles aufeinandersetzen', hw: [['3 × M3 × 12', 12]], x: 'Gehäuse mit Rotor und Deckel auf den Sattel. Schrauben nur locker eindrehen: Die Köpfe greifen über den Rand, der Deckel muss sich noch drehen lassen.', da: ['Sattel', 'Einsatz 1', 'Einsatz 2', 'Einsatz 3', 'Platine', 'Chip', 'Kabel', 'SchnurLose'], neu: { Gehaeuse: [0, 0, 30], Zughuelle: [0, 0, 30], Rolle: [0, 0, 30], Magnet: [0, 0, 30], 'Lager A': [0, 0, 30], 'Lager B': [0, 0, 30], Feder: [0, 0, 30], Deckel: [0, 0, 30], 'Schraube 1': [0, 0, 52], 'Schraube 2': [0, 0, 52], 'Schraube 3': [0, 0, 52] }, f: ['Sattel', 'Deckel'], b: [.7, .35, 1] },
+  { t: 'Deckel aufziehen', x: 'Im Uhrzeigersinn drehen. Die Feder zieht die Schnur ein, bis die Perle am Rand sitzt. Dann noch 1 Umdrehung und die drei Schrauben fest.', da: ['Sattel', 'Platine', 'Chip', 'Kabel', 'Gehaeuse', 'Zughuelle', 'Rolle', 'Magnet', 'Lager A', 'Lager B', 'Feder', 'Deckel', 'Schraube 1', 'Schraube 2', 'Schraube 3', 'Schnur', 'Perle'], neu: {}, aufziehen: 1, f: ['Sattel', 'Deckel'], b: [.35, .3, 1], dauer: 8 },
+  { t: 'Kurzer Test', x: '250 g anhängen, die Feder muss das Gewicht hochziehen. Zu schwach? Schrauben etwas lösen, Deckel weiterdrehen. Wichtig: Die Perle immer von Hand zurückführen, nie schnappen lassen, sonst reißt der Knoten.', da: ['Sattel', 'Platine', 'Chip', 'Kabel', 'Gehaeuse', 'Zughuelle', 'Rolle', 'Magnet', 'Lager A', 'Lager B', 'Feder', 'Deckel', 'Schraube 1', 'Schraube 2', 'Schraube 3', 'Schnur', 'Perle'], neu: {}, ziehen: 1, f: ['Sattel', 'Deckel'], b: [.6, .3, 1], dauer: 5, weit: 60 },
+  { t: 'Gabel: Halter unter die Luftkappe', x: 'Blaue Luftkappe abschrauben, Halter auf den Sechskant setzen, Arm nach außen. Kappe wieder drauf, handfest. Der Halter von V1 passt auch weiter.', gabel: 1, neu: { 'f:Topcap-Halter': [0, 30, 0], 'f:Luftkappe': [0, 52, 0] }, ohne: ['BOX', 'f:Perle', 'Schnur', 'f:Kabelbinder 1', 'f:Kabelbinder 2'], f: ['f:Krone', 'f:Luftkappe', 'f:Topcap-Halter'], b: [.9, .55, 1] },
+  { t: 'Gabel: Box ans Tauchrohr', x: 'Wie V1 an den linken Holm, alten Schlauch darunter. Zwei Kabelbinder über die Laschen, nie über die Bremsleitung. Köpfe nach außen, Reste bündig ab. Die Schnur zeigt gerade zum Halter. Nach jedem Sturz neue Binder.', gabel: 1, neu: { BOX: [0, 0, 40] }, ohne: ['f:Perle', 'Schnur'], f: ['BOX', 'f:Kabelbinder 1', 'f:Kabelbinder 2'], b: [.8, .25, 1] },
+  { t: 'Gabel: Einhängen', x: 'Perle hochziehen, Schnur seitlich in die Kerbe, Zapfen in den Sitz. Zum Aushängen 3 mm anheben und seitlich heraus. Vorderrad anheben: Die Perle muss sich noch 2 cm weiter ziehen lassen. Dann Nullpunkt setzen.', gabel: 1, neu: {}, ohne: [], f: ['BOX', 'f:Krone', 'f:Luftkappe'], b: [.75, .2, 1], fahrt: 1, dauer: 5 },
+  { t: 'Gabel: Kabel sicher verlegen', x: 'Wichtig, damit nichts ins Vorderrad kommt: Kabel gleich an der Box abfangen und bis zum Lenker alle 8 bis 10 cm locker an die Bremsleitung binden, ohne freie Schlaufe. Danach voll einlenken, voll einfedern, bremsen. Vor jeder Fahrt kurz ansehen.', gabel: 1, neu: {}, ohne: [], f: ['BOX', 'f:Krone', 'k:Leitung'], b: [-.35, .2, 1], kabel: 1, dauer: 3 },
+  { t: 'Dämpfer: Box an die Reverse-Platte', hw: [['2 × M3 vom Reverse-Set', 10]], x: 'Diese Box bekommt den Dämpfersattel. Die beiden originalen M3 gehen durch die obere Platte in die Muttern im Sattel. Das Kabel läuft durch das große Loch. Vorher prüfen: Neben der Feder müssen 35 mm frei sein.', daempfer: 1, neu: { DBOX: [0, 0, 45] }, ohne: ['Schnur', 'd:Perle'], f: ['DBOX', 'd:Platte oben'], b: [.25, .5, 1] },
+  { t: 'Dämpfer: Unten einhängen', x: 'Schnurhalter mit der originalen M5 auf die untere Platte. Platte so drehen, dass die Schnur parallel zum Dämpfer läuft. Perle einhängen, Nullpunkt setzen. Kabel weg von Kurbel und Hinterrad führen, dann einmal langsam voll einfedern.', daempfer: 1, neu: {}, ohne: [], f: ['DBOX', 'd:Schnurhalter', 'd:Platte unten'], b: [.25, .5, 1], fahrt: 1, dauer: 4 },
+];
+function aufbau() {
+  const G = new THREE.Group(), O = {}, l = [], add = (n, o, p = G) => { O[n] = o; p.add(o); l.push(o); return o; };
+  const B = new THREE.Group(); G.add(B); for (const k of [...BT, 'Perle', 'Kabel']) add(k, netz('b:' + k), B);
+  const F = new Feder(); add('Feder', F.o, B); const S = new Schnur(); add('Schnur', S.o, B);
+  const lose = []; for (let i = 0; i <= 40; i++) { const q = i / 40; lose.push(new V3(12.1 + 1.5 * Math.sin(q * 5), -3.4 + 62 * q, 1.7 + 1.3 * q)); } add('SchnurLose', form(rohr(lose, .22, 6), '#e0252f', 'Schnur', 'Geflochten, 10 kg, etwa 45 cm.'), B);
+  const qs = new THREE.CylinderGeometry(.87, .87, 4, 16); qs.rotateZ(.0); add('Quer', form(qs, '#35c26a', 'Querstück', 'Filament, 1,75 × 4 mm.'), B); O.Quer.userData.base.set(9.75, -2.8, 1.6); O.Quer.userData.mesh.rotation.z = C.WK * Math.PI / 180;
+  // Federlehre mit den zwei Bandenden: Bahn I (innen) hinten, Bahn A (aussen) vorn. Oberseite y = 5, rechter Rand x = 22, Schlitz x = 5
+  add('Lehre', netz('b:Lehre'), B); const leer = () => new THREE.BufferGeometry(); for (const n of STR) add(n, n[0] === 'S' ? form(leer(), '#15181c', 'Filzstiftstrich', 'Auf der Seite, die in der Spule außen lag.') : form(leer(), n[0] === 'R' ? '#e0252f' : ME, n[0] === 'R' ? 'Ecke, die weg muss' : 'Federband', n[0] === 'R' ? 'Nur diese Ecke abschneiden.' : 'Rund 11 × 0,12 mm, in echt 1 m lang.'), B);
+  const BAHN = [['I', -15, 7, 3, 4.5], ['A', 3, 7, 4, 5]], BB = 11.4, OB = 5.1;
+  const lehre = { schneiden(q, G_) { for (const [n, z, zb, hk, au] of BAHN) { const x = 22 - 60 * (1 - G_(q * 2.2)), w = G_((q - .62) * 3), k = x - au; setzGeo(O['Band' + n], band([[k - 46, OB], [k, OB]], z, z + BB, .12)); setzGeo(O['Zunge' + n], band([[k, OB], [x, OB]], z, z + zb, .12)); { const s = n === 'I' ? .2 : -.2; setzGeo(O['Strich' + n], band([[k - 46, OB + s], [k - 1, OB + s]], z + 5, z + 6.4, .06)); } setzGeo(O['Rest' + n], band([[k + .15 + 5 * w, OB - 5 * w * w], [x + 5 * w, OB - 9 * w * w]], z + zb + .15 + 4 * w, z + BB + 4 * w, .12)); } },
+    biegen(q, G_) { for (const [n, z, zb, hk, au] of BAHN) { const o = n === 'A' ? .12 : 0, ein = 22 * (1 - G_((q - o) * 3.2)), th = (55 + 125 * G_((q - .36 - o) * 2.4)) * Math.PI / 180, a = 55 * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a), P0 = [5 + dx * ein, 5 + dy * ein], g = th > a + .001, ex = Math.cos(th), ey = Math.sin(th), m = au - hk;
+        const A0 = [P0[0] - dx * hk, P0[1] - dy * hk], M = g ? [P0[0] + ex * m, P0[1] + ey * m + .1] : [P0[0] + dx * m, P0[1] + dy * m], E = [M[0] + ex * 40, M[1] + ey * 40]; setzGeo(O['Zunge' + n], band([A0, P0, M], z, z + zb, .12)); setzGeo(O['Band' + n], band([M, E], z, z + BB, .12)); O['Rest' + n].visible = false; const s = n === 'I' ? .2 : -.2, nx = ey * s, ny = -ex * s; setzGeo(O['Strich' + n], band([[M[0] + nx, M[1] + ny], [E[0] + nx, E[1] + ny]], z + 5, z + 6.4, .06)); } } };
+  // Rollmaßband, vereinfacht: Gehäuse, Spule mit Band, Feder innen
+  const eck = (w, k) => { const s = new THREE.Shape(), a = w - k; s.moveTo(-a, -w); s.lineTo(a, -w); s.absarc(a, -a, k, -Math.PI / 2, 0); s.lineTo(w, a); s.absarc(a, a, k, 0, Math.PI / 2); s.lineTo(-a, w); s.absarc(-a, a, k, Math.PI / 2, Math.PI); s.lineTo(-w, -a); s.absarc(-a, -a, k, Math.PI, 1.5 * Math.PI); return s; }, zug = (s, h, z) => { const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 20 }); g.translate(0, 0, z); return g; }, loch = (s, r) => { const p = new THREE.Path(); p.absarc(0, 0, r, 0, PI2, true); s.holes.push(p); return s; }, kreis = r => { const s = new THREE.Shape(); s.absarc(0, 0, r, 0, PI2); return s; };
+  add('MBUnten', form(zug(eck(30, 11), 3, -13), '#f0b429', 'Maßband, Gehäuse', 'Mit Schrauben zusammengehalten, oft unter dem Aufkleber.'), B); { const rand = loch(eck(30, 11), 27), m = new THREE.Mesh(zug(rand, 18, -10), mat('#f0b429')), st = new THREE.Mesh(zug(kreis(3), 17, -10), mat('#8a6a1c')); O.MBUnten.add(m, st); }
+  add('MBOben', form(zug(eck(30, 11), 3, 8), '#f0b429', 'Maßband, Deckel', 'Abschrauben und abheben.'), B);
+  add('MBSpule', form(zug(loch(kreis(25.5), 17.5), 14, -8.5), '#f4efdd', 'Spule mit Band', 'Festhalten und langsam ablaufen lassen.'), B); { const m = new THREE.Mesh(zug(loch(kreis(19.2), 17.4), 14.6, -8.8), mat('#30363d')), ma = new THREE.Mesh(new THREE.BoxGeometry(1.2, 6, .4), mat('#e0252f')); ma.position.set(0, 22, 5.8); O.MBSpule.add(m, ma); }
+  add('MBFeder', form(leer(), ME, 'Feder', 'Daraus wird die Aufrollfeder.'), B);
+  for (const [n, f, a, b] of [['Rohband', ME, 'Feder', 'Das äußere Ende ist der gute Teil.'], ['Rohstrich', '#15181c', 'Filzstiftstrich', 'Auf der Seite, die in der Spule außen lag.'], ['Rohrest', '#e0252f', 'Rest', 'Reicht noch für die zweite Box.']]) add(n, form(leer(), f, a, b), B);
+  const mb = { oeffnen(q, G_) { const h = G_(q * 2.4), d = G_((q - .4) * 1.7); O.MBOben.position.set(52 * h, 0, 26 * h); O.MBOben.rotation.z = 0; O.MBSpule.rotation.z = -PI2 * 2.5 * d; const p = [], N = 7; const e = -PI2 * 2.5 * d; for (let i = 0; i <= 320; i++) { const u = i / 320, a = e + PI2 * (N + 2.5 * (1 - d)) * (1 - u) * -1, ri = 4 + 9 * d, R = 17.2 - (17.2 - ri) * u; p.push([R * Math.cos(a), R * Math.sin(a)]); } setzGeo(O.MBFeder, band(p, -7.6, 4.8, .12)); },
+    markieren(q, G_) { const m = G_(q * 1.6), c = G_((q - .7) * 3.6), P = (r0, off) => { const p = []; for (let i = 0; i <= 150; i++) { const a = -PI2 * 2.6 * (1 - i / 150) - Math.PI / 2, r = r0 + 6 * i / 150 + off; p.push([-30 + r * Math.cos(a), r * Math.sin(a) + 14]); } return p; }, G = P(8, 0), y = 0; const gerade = (o, bis) => { const l = []; for (let i = 0; i <= 40; i++) l.push([-30 + (bis + 30) * i / 40, y + o]); return l; };
+      setzGeo(O.Rohrest, band([...G.map(([x, z]) => [x - 9 * c, z + 5 * c]), [-30 - 9 * c, 5 * c], [-24 - 9 * c, 5 * c]], -5.7, 5.7, .14)); setzGeo(O.Rohband, band([[-24, 0], ...gerade(0, 58).filter(k => k[0] > -24)], -5.7, 5.7, .14)); const s = gerade(-.24, -23 + 80 * m).filter(k => k[0] > -23.5); setzGeo(O.Rohstrich, band(s.length > 1 ? s : [[-23.4, -.24], [-23.3, -.24]], -.7, .7, .06)); } };
+  // Gabel und Daempfer erst bauen, wenn sie dran sind
+  let gb = null, db = null; const A = { G, l, max: 0, bau: true, k: 0, t: 0, war: false, lauf() {}, S: null,
+    gab() { if (gb) return gb; const b = BAU.gabel(); G.add(b.G); gb = { b, o: {} }; { const zk = C.ZRO, L = [[-29, -95, zk + 4], [-31, -40, zk + 6], [-32, 15, zk + 8], [-46, 80, zk + 16], [-62, 150, zk + 22], [-56, 215, zk + 18], [-36, 275, zk + 8], [-30, 330, zk]].map(p => new V3(...p)), kl = new THREE.CatmullRomCurve3(L), lp = kl.getPoints(90), kp = [new V3(0, -26, C.ZT0 - 2), new V3(-2, -36, C.ZT0 - 3), new V3(-13, -44, C.ZT0 - 8), new V3(-26, -38, zk + 16), ...lp.filter(p => p.y > -22).map(p => p.clone().add(new V3(1.6, 0, 4.2)))];
+      const kk = new THREE.CatmullRomCurve3(kp).getPoints(140), nm = [['k:Leitung', form(rohr(lp, 2.5, 10), '#3a3f46', 'Bremsleitung', 'Ist schon am Rad.')], ['k:Kabel', form(rohr(kk, 1.7, 8), '#2f7fd6', 'Sensorkabel', 'Liegt überall an der Bremsleitung an.')]]; for (const y of [-14, 30, 85, 140, 195, 250, 300]) { const q = lp.reduce((a, p) => Math.abs(p.y - y) < Math.abs(a.y - y) ? p : a), g = new THREE.TorusGeometry(4.6, .8, 8, 24); g.rotateX(Math.PI / 2); g.translate(q.x + .8, q.y, q.z + 2.1); nm.push(['k:Binder ' + y, form(g, OR, 'Kabelbinder', 'Locker, damit sich die Leitung frei bewegt.')]); }
+      for (const [id, o] of nm) { o.userData.id = id; b.G.add(o); b.l.push(o); } } for (const o of b.l) gb.o[o.userData.id] = o; return gb; }, dae() { if (db) return db; const b = BAU.daempfer(); G.add(b.G); db = { b, o: {} }; for (const o of b.l) db.o[o.userData.id] = o; return db; },
+    dauer() { const s = SCHRITTE[A.k]; return s.dauer || 1.6 + Object.keys(s.neu).length * .45; },
+    setz(k) { A.k = k; A.t = 0; const s = SCHRITTE[k]; B.visible = !s.gabel && !s.daempfer; if (gb) gb.b.G.visible = !!s.gabel; if (db) db.b.G.visible = !!s.daempfer; if (s.gabel) A.gab().b.G.visible = true; if (s.daempfer) A.dae().b.G.visible = true;
+      const vis = new Set([...(s.da || []), ...Object.keys(s.neu)]); for (const n in O) { O[n].visible = vis.has(n); O[n].rotation.z = 0; O[n].position.copy(O[n].userData.base); } O.Deckel.rotation.z = 0; for (const n in O) { const m = O[n].userData.mesh.material; m.transparent = false; m.opacity = 1; m.depthWrite = true; } },
+    teile() { const s = SCHRITTE[A.k], q = s.gabel ? A.gab() : s.daempfer ? A.dae() : null; if (!q) return (s.f || [...(s.da || []), ...Object.keys(s.neu)]).map(n => O[n]).filter(o => o.visible);
+      const bx = q.b.l.filter(o => o.userData.id.startsWith('b:') || o.userData.name === 'Aufrollfeder' || o.userData.id === 'd:Sattel'); return s.f.flatMap(n => n === 'BOX' || n === 'DBOX' ? bx : [q.o[n]]).filter(Boolean); },
+    zeig(fest) { const s = SCHRITTE[A.k], D0 = A.dauer(), t = fest !== undefined ? fest * D0 : Math.min(A.t, D0), G_ = q => { q = Math.min(1, Math.max(0, q)); return q * q * (3 - 2 * q); }, q = t / D0;
+      if (s.gabel || s.daempfer) { const X = s.gabel ? A.gab() : A.dae(), w = s.fahrt ? X.b.max * .62 * (.5 - .5 * Math.cos(PI2 * 2 * q)) : 0; X.b.lauf(w); const ohne = new Set(s.ohne), ib = o => (o.userData.id.startsWith('b:') && o.userData.id !== 'b:Perle') || o.userData.name === 'Aufrollfeder' || o.userData.id === 'd:Sattel';
+        for (const o of X.b.l) { const id = o.userData.id, boxt = ib(o); o.visible = !(ohne.has(id) || (boxt && ohne.has('BOX')) || (id === 'Schnur' && ohne.has('Schnur')) || (id.startsWith('k:') && !s.kabel)); const v = s.neu[id] || (boxt && (s.neu.BOX || s.neu.DBOX)); o.position.set(0, o.userData.dy || 0, 0); if (v) o.position.addScaledVector(new V3(...v), 1 - G_(q * 1.5)); }
+        neu = true; return; }
+      const ks = Object.keys(s.neu); ks.forEach((n, i) => { const a = i * .4, e = G_((t - a) / 1.1); O[n].position.copy(O[n].userData.base).addScaledVector(new V3(...s.neu[n]), 1 - e); });
+      const lose = 10.4 - .2;                                   // Windungen der entspannten Feder im Deckel
+      if (s.schneiden) lehre.schneiden(q, G_); if (s.biegen) lehre.biegen(q, G_); if (s.oeffnen) mb.oeffnen(q, G_); if (s.markieren) mb.markieren(q, G_);
+      if (s.glas) durch(O.Deckel, true);
+      if (O.Feder.visible && !s.wickeln && !s.ruhe && !s.aufziehen && !s.ziehen) F.set(0, 0, lose, C.RT);
+      if (s.wickeln) { const e = G_(q * 1.1), na = 1 + 16 * e, r0 = C.RK + .15, p = .16, R1 = r0 + p * na, w = WS(), po = [17.6 * Math.cos(w - .09), 17.6 * Math.sin(w - .09)], pi = [15.8 * Math.cos(w), 15.8 * Math.sin(w)]; let dx = po[0] - pi[0], dy = po[1] - pi[1]; const l = Math.hypot(dx, dy); dx /= l; dy /= l;
+        const Lb = 62 * (1 - e) + 3.5, pk = [[po[0] + dx * Lb, po[1] + dy * Lb], po, pi]; const aw = 1.3; for (let i = 1; i <= 24; i++) { const z = i / 24, r = 15.8 + (R1 - 15.8) * z * z * (3 - 2 * z), a = w + .02 + aw * z; pk.push([r * Math.cos(a), r * Math.sin(a)]); }
+        for (let i = 1, n = Math.ceil(na * 40); i <= n; i++) { const u = na * i / n, r = R1 - p * u, a = w + .02 + aw + PI2 * u; pk.push([r * Math.cos(a), r * Math.sin(a)]); } const end = w + .02 + aw + PI2 * na; pk.push([7.3 * Math.cos(end - .12), 7.3 * Math.sin(end - .12)], [6 * Math.cos(end - .3), 6 * Math.sin(end - .3)]);
+        setzGeo(O.Feder, band(pk, C.ZR + .35, C.ZR + 11.85)); for (const n of ['Rolle', 'Magnet', 'Lager A', 'Lager B']) O[n].rotation.z = end; }
+      if (s.ruhe) { const e = G_(q * 1.3), k = 7 * (1 - e); for (const n of ['Rolle', 'Magnet']) O[n].rotation.z = PI2 * k; F.set(PI2 * k, 0, lose, C.RT); }
+      if (s.aufziehen) { const e = G_(q * 1.12), u = 4.95 * e, auf = Math.min(3.95, u), vor = u - auf, dk = -PI2 * u, ro = -PI2 * auf; O.Deckel.rotation.z = dk; for (const n of ['Rolle', 'Magnet']) O[n].rotation.z = ro; F.set(ro, dk, lose, C.RT); const h = (3.95 - auf) * 76.2; S.set(Math.max(.03, auf), new V3(C.XS, C.BU + 2 + h, C.ZS)); O.Perle.position.y = h; }
+      if (s.ziehen) { const h = 120 * Math.sin(Math.PI * Math.min(1, q * 1.05)), auf = 3.95 - h / 76.2, ro = -PI2 * auf, dk = -PI2 * 4.95; O.Deckel.rotation.z = dk; for (const n of ['Rolle', 'Magnet']) O[n].rotation.z = ro; F.set(ro, dk, lose, C.RT); S.set(auf, new V3(C.XS, C.BU + 2 + h, C.ZS)); O.Perle.position.y = h; }
+      neu = true; } };
+  return A;
+}
+const RUHIG = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const schraubenbild = l => l > 0 ? `<svg width="${(l + 3) * 3.4}" height="19" viewBox="0 0 ${l + 3} 5.6" aria-hidden="true"><rect width="3" height="5.6" rx=".5" fill="currentColor"/><rect x="3" y="1.3" width="${l}" height="3" fill="currentColor"/><path d="${Array.from({ length: l }, (_, i) => `M${3.6 + i} 1.3v3`).join('')}" stroke="var(--bg)" stroke-width=".22"/></svg>` : l < 0 ? '<svg width="22" height="22" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="6" r="3.1" fill="none" stroke="currentColor" stroke-width="1"/></svg>' : '<svg width="16" height="19" viewBox="0 0 4.7 5.6" aria-hidden="true"><rect width="4.7" height="5.6" rx=".4" fill="currentColor"/><path d="M0 1.9h4.7M0 3.7h4.7" stroke="var(--bg)" stroke-width=".5"/></svg>';
+let fahrt = null;
+function geheZu(k) {
+  const A = fertig.aufbau; k = Math.max(0, Math.min(SCHRITTE.length - 1, k)); abwahl(); const s = SCHRITTE[k], alt = [cam.position.clone(), ctl.target.clone()]; A.setz(k);
+  $('sz').textContent = `Schritt ${k + 1} von ${SCHRITTE.length}`; $('st').textContent = s.t; $('sx').textContent = s.x; $('sb').firstChild.style.width = (k + 1) / SCHRITTE.length * 100 + '%';
+  $('sh').innerHTML = (s.hw || []).map(([t, l]) => `<li>${schraubenbild(l)}<span>${t}</span></li>`).join(''); $('sh').hidden = !s.hw; $('s-rueck').disabled = !k; $('s-vor').textContent = k === SCHRITTE.length - 1 ? 'Von vorn' : 'Weiter';
+  try { localStorage.setItem('seilzug-v2-schritt', k); } catch {}
+  groesse(); A.zeig(s.wickeln ? .55 : 1); const P = A.teile(); rahmen(P, new V3(...s.b), s.weit); A.zeig(0);
+  fahrt = RUHIG || !A.war ? null : { a: alt, b: [cam.position.clone(), ctl.target.clone()], t: 0 }; if (fahrt) { cam.position.copy(alt[0]); ctl.target.copy(alt[1]); } A.war = true; if (RUHIG) A.zeig(1);
+}
+const fertig = {};
+function zeichne() {
+  if (!akt) return; if (akt.bau) return akt.zeig();
+  const e = $('r-ex').value / 100, w = +$('r-weg').value; akt.lauf(w);
+  for (const o of akt.l) { const u = o.userData; o.position.copy(u.base).addScaledVector(u.ex, e); o.position.y += u.dy || 0; o.visible = !u.weg; }
+  if (akt.deckel) durch(akt.deckel, $('b-deckel').getAttribute('aria-pressed') === 'true');
+  $('o-weg').textContent = w + ' mm'; $('o-ex').textContent = Math.round(e * 100) + ' %'; neu = true;
+}
+function rahmen(obj, blick, mehr = 0) {
+  const b = new THREE.Box3(), L = Array.isArray(obj) ? obj : [obj]; akt?.R?.updateWorldMatrix(true, true); for (const q of L) q.traverse(m => { if (m.isMesh && m.visible) { let p = m, v = true; while (p) { v &&= p.visible; p = p.parent; } if (v) b.expandByObject(m, true); } });
+  if (b.isEmpty()) return; b.max.y += mehr;
+  const c = b.getCenter(new V3()), d = blick.clone().normalize(), r = new V3().crossVectors(new V3(0, 1, 0), d).normalize(), o = new V3().crossVectors(d, r), t = Math.tan(cam.fov * Math.PI / 360); let dist = 0;
+  for (let i = 0; i < 8; i++) { const p = new V3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c); dist = Math.max(dist, p.dot(d) + Math.max(Math.abs(p.dot(r)) / (t * cam.aspect), Math.abs(p.dot(o)) / t) * 1.1); }
+  ctl.target.copy(c); cam.position.copy(c).addScaledVector(d, dist); ctl.minDistance = 20; ctl.maxDistance = dist * 4; ctl.update(); neu = true;
+}
+const LISTE = [
+  ['Einkaufen', 'Mengen für beide Boxen. Für eine Box reicht die Hälfte.', [
+    ['4', 'Kugellager MR128ZZ', '8 × 12 × 3,5 mm'], ['1', 'Rollmaßband aus Stahl, 3 m', 'Band 13 mm breit, nicht 16. Reicht für zwei Federn. Ein zweites als Ersatz: Die Feder verschleißt.'], ['2', 'AS5600-Modul mit Magnet', 'Platine 23,5 × 23,5 mm, Magnet diametral'],
+    ['6', 'Schraube M3 × 12', 'Zylinderkopf mit Innensechskant'], ['6', 'Gewindeeinsatz M3', 'höchstens 5,7 mm lang'], ['1 m', 'Geflochtene Angelschnur, etwa 10 kg', 'Nicht stärker: Bei einem Hänger soll zuerst der Knoten reißen, nicht der Halter.'], ['2', 'Kabelbinder für die Box', 'mindestens 200 mm lang, bis 5,5 mm breit, UV-fest'], ['8', 'Kleine Kabelbinder', 'für das Kabel an der Bremsleitung'], ['2 cm', 'Bremszughülle, 5 mm', 'zwei Stücke von 7 mm']]],
+  ['Bereitlegen', '', [['', 'Kleber und Fett', 'Sekundenkleber, Heißkleber, etwas Fett'], ['', 'Alter Fahrradschlauch', 'schützt den Lack und puffert die Perle'], ['', 'Filament, 1,75 mm', 'zwei Querstücke von 4 mm je Box'], ['', 'Werkzeug', 'Lötkolben, Innensechskant 2,5 mm, Schere für Blech, Spitzzange, Sturmfeuerzeug, 11er-Nuss'], ['', 'Schutzbrille und Lederhandschuhe', 'Die Feder springt beim Öffnen heraus, die Kanten sind scharf.']]]];
+const PLATTEN = [['Platte A: Gehäuse und Halter', '2 h 44 min, 46 g', 'V2-Platte-A-Gehaeuse-und-Halter'], ['Platte B 13: Feder breiter als 10 mm', '2 h 27 min, 36 g', 'V2-Platte-B-Feder-13mm'], ['Platte B 10: Feder bis 10 mm', '2 h 10 min, 33 g', 'V2-Platte-B-Feder-10mm']];
+function zettel() {
+  const z = $('zettel'); if (z.firstChild) return; const netzseite = /github\.io$|^localhost$|^127\./.test(location.hostname), d = document.createElement('div'); let da = {}; try { da = JSON.parse(localStorage.getItem('seilzug-v2-liste') || '{}'); } catch {}
+  const h = (n, x, k) => { const e = document.createElement(n); if (x) e.textContent = x; if (k) e.className = k; return e; };
+  for (const [t, s, l] of LISTE) { d.append(h('h2', t)); if (s) d.append(h('p', s)); const u = h('ul'); for (const [m, n, x] of l) { const li = h('li'), la = h('label'), i = h('input'), tx = h('span', n); i.type = 'checkbox'; i.checked = !!da[n]; i.onchange = () => { da[n] = i.checked; try { localStorage.setItem('seilzug-v2-liste', JSON.stringify(da)); } catch {} }; tx.append(h('small', x)); la.append(i, ...(m ? [h('b', m)] : []), tx); if (!m) la.className = 'ohne'; li.append(la); u.append(li); } d.append(u); }
+  d.append(h('h2', 'Drucken'), h('p', 'PETG, Schicht 0,2 mm, 4 Wände, 100 % Füllung, keine Stützen. Erst Platte A, dann die Feder messen und die passende Platte B.')); const u = h('ul');
+  for (const [n, x, f] of PLATTEN) { const li = h('li'), a = h(netzseite ? 'a' : 'span', '', 'pl'); a.append(h('span', n)); if (netzseite) { a.href = '../druck/' + f + '.3mf'; a.download = ''; } a.append(h('small', x)); li.append(a); u.append(li); } d.append(u); z.append(d);
+}
+function zeige(n) {
+  const li = n === 'liste'; $('zettel').hidden = !li; document.querySelector('footer').hidden = li; if (li) { zettel(); spiel(false); abwahl(); for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.s === n)); return; }
+  let ks = null; if (/^aufbau-\d+$/.test(n)) { ks = +n.slice(7) - 1; n = 'aufbau'; } if (!BAU[n]) n = 'aufbau'; if (akt) sc.remove(akt.R); spiel(false); abwahl();
+  if (!fertig[n]) { const s = BAU[n](); s.R = new THREE.Group(); s.R.add(s.G); s.w = s.start || 0; fertig[n] = s; }
+  akt = fertig[n]; sc.add(akt.R); $('r-weg').max = akt.max || 1; $('r-weg').value = akt.w; $('r-ex').value = 0; akt.exAn = false; $('b-deckel').setAttribute('aria-pressed', 'false');
+  for (const id of ['z-weg', 'b-play', 'b-deckel']) $(id).hidden = n === 'teile' || n === 'aufbau'; $('z-ex').hidden = n !== 'box'; $('z-k').hidden = n === 'aufbau'; $('schritt').hidden = n !== 'aufbau'; $('liste').hidden = n !== 'teile'; $('wl').textContent = akt.wl || akt.einheit || 'Einfedern';
+  for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.s === n));
+  $('tipp').hidden = false; $('tipp').textContent = n === 'teile' ? 'Tippe ein Teil an. PETG, 0,2 mm, 4 Wände, 100 % Füllung, ohne Stützen.' : 'Drehen, zoomen, Teile antippen.';
+  if (akt.bau) { $('tipp').hidden = true; akt.war = false; if (ks === null) { try { ks = +(localStorage.getItem('seilzug-v2-schritt') || 0); } catch { ks = 0; } } geheZu(ks); return; }
+  groesse(); zeichne(); rahmen(akt.G, akt.blick);
+}
+function groesse() { const w = cv.clientWidth, h = cv.clientHeight; ren.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); neu = true; }
+
+// ---------- Auswahl ----------
+function abwahl() { if (wahl) wahl.userData.mesh.material.emissive.set('#000'); wahl = null; $('info').hidden = true; neu = true; }
+function waehle(o) {
+  abwahl(); if (!o) return; wahl = o; const u = o.userData; u.mesh.material.emissive.set('#5a2200'); $('info').hidden = false; $('tipp').hidden = true; $('in').textContent = u.name; $('it').textContent = u.text;
+  const p = D.parts.find(q => q.n === u.teil), z = v => String(v).replace('.', ','); $('im').textContent = p ? `Druckteil, liegend ${p.m.map(z).join(' × ')} mm, höchstens ${z(p.g)} g` : ''; $('im').hidden = !p; neu = true;
+}
+let dn = null; const ray = new THREE.Raycaster();
+cv.addEventListener('pointerdown', e => { $('tipp').hidden = true; dn = e.isPrimary ? [e.clientX, e.clientY] : null; });
+cv.addEventListener('pointerup', e => {
+  if (!dn || !akt || Math.hypot(e.clientX - dn[0], e.clientY - dn[1]) > 7) return; const r = cv.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam);
+  const sicht = o => { while (o) { if (!o.visible) return false; o = o.parent; } return true; }, h = ray.intersectObject(akt.R, true).find(x => x.object.isMesh && x.object.material.opacity > .5 && sicht(x.object)); waehle(h ? h.object.parent : null);
+});
+$('zu').onclick = abwahl; $('weg').onclick = () => { if (wahl) { if (akt.bau) wahl.visible = false; wahl.userData.weg = true; abwahl(); zeichne(); } };
+$('nur').onclick = () => { if (!wahl || akt.bau) return; const o = wahl; akt.l.forEach(x => { x.userData.weg = x !== o; }); zeichne(); rahmen(o, cam.position.clone().sub(ctl.target)); };
+
+// ---------- Bedienung ----------
+function spiel(an) { play = an; $('b-play').setAttribute('aria-pressed', String(an)); $('b-play').textContent = an ? 'Anhalten' : 'Abspielen'; }
+$('b-play').onclick = () => spiel(!play);
+$('r-weg').oninput = () => { spiel(false); akt.w = +$('r-weg').value; zeichne(); }; $('r-ex').oninput = zeichne;
+$('r-ex').onchange = () => { const e = +$('r-ex').value > 2; rahmen(akt.G, akt.exBlick && akt.exAn !== e ? (e ? akt.exBlick : akt.blick) : cam.position.clone().sub(ctl.target)); akt.exAn = e; };
+$('b-deckel').onclick = e => { e.currentTarget.setAttribute('aria-pressed', String(e.currentTarget.getAttribute('aria-pressed') !== 'true')); zeichne(); };
+$('b-alle').onclick = () => { akt.l.forEach(o => { o.userData.weg = false; }); akt.w = akt.start || 0; zeige([...$('tabs').children].find(b => b.getAttribute('aria-pressed') === 'true').dataset.s); };
+$('s-vor').onclick = () => geheZu(akt.k === SCHRITTE.length - 1 ? 0 : akt.k + 1); $('s-rueck').onclick = () => geheZu(akt.k - 1); $('s-noch').onclick = () => geheZu(akt.k);
+addEventListener('keydown', e => { if (!akt?.bau || e.target.closest?.('button')) return; if (e.key === 'ArrowRight') geheZu(akt.k + 1); if (e.key === 'ArrowLeft') geheZu(akt.k - 1); });
+ctl.addEventListener('start', () => { fahrt = null; });
+for (const b of $('tabs').children) b.onclick = () => { if (location.hash === '#' + b.dataset.s) zeige(b.dataset.s); else location.hash = b.dataset.s; };
+addEventListener('hashchange', () => D && zeige(location.hash.slice(1)));
+new ResizeObserver(() => { if (akt) groesse(); }).observe(cv);
+let t0 = 0;
+function bild(t) { requestAnimationFrame(bild); const dt = Math.min(.05, (t - t0) / 1000); t0 = t;
+  if (play && akt?.max) { let w = +akt.w + richt * dt * akt.max / 1.5; if (w >= akt.max) { w = akt.max; richt = -1; } if (w <= 0) { w = 0; richt = 1; } akt.w = w; $('r-weg').value = w; zeichne(); }
+  if (akt?.bau && !RUHIG && !document.hidden) { const D0 = akt.dauer(); if (akt.t < D0) { akt.t = Math.min(D0, akt.t + dt); akt.zeig(); } }
+  if (fahrt) { fahrt.t = Math.min(1, fahrt.t + dt / .6); const q = fahrt.t * fahrt.t * (3 - 2 * fahrt.t); cam.position.lerpVectors(fahrt.a[0], fahrt.b[0], q); ctl.target.lerpVectors(fahrt.a[1], fahrt.b[1], q); neu = true; if (fahrt.t >= 1) fahrt = null; }
+  ctl.update(); if (neu) { neu = false; ren.render(sc, cam); } }
+
+// ---------- Laden ----------
+try {
+  const r = await fetch('modelle.json'), ges = 1100000, rd = r.body.getReader(), st = []; let n = 0;
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  for (;;) { const { done, value } = await rd.read(); if (done) break; st.push(value); n += value.length; $('lp').value = Math.min(1, n / ges); }
+  D = JSON.parse(await new Blob(st).text()); C = D.c;
+  $('liste').append(...D.parts.map(p => { const b = document.createElement('button'); b.textContent = TEIL[p.n]; b.onclick = () => { akt.l.forEach(o => { o.userData.weg = false; }); zeichne(); const o = akt.l.find(x => x.userData.id === 't:' + p.n); waehle(o); rahmen(o, new V3(.5, .9, .9)); }; return b; }));
+  $('lade').hidden = true; zeige(location.hash.slice(1) || 'aufbau'); requestAnimationFrame(bild); window.fertig = true; window.__s = { geheZu, zeige, SCHRITTE, akt: () => akt, neu: () => { neu = true; } };
+} catch (e) { $('ltxt').textContent = 'Das Modell ließ sich nicht laden. Lade die Seite neu.'; $('lp').hidden = true; console.error(e); }
+</script>
+</body>
+</html>
