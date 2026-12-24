@@ -1,5 +1,16 @@
 #pragma once
 #include "Arduino.h"
 #define WIFI_AP 2
-struct IPAddress{String toString(){return String("192.168.4.1");}}; struct WiFiClient{std::vector<uint8_t>*o; size_t maxi=(size_t)-1; size_t write(const uint8_t*b,size_t n){o->insert(o->end(),b,b+n);NOW+=1500;return n;}};
-struct WiFiClass{void mode(int){} void softAP(const char*,const char*p){if(strlen(p)<8)abort();} void setSleep(bool){} IPAddress softAPIP(){return{};}}; extern WiFiClass WiFi;
+struct IPAddress { String toString() { return String("192.168.4.1"); } };
+extern long NETZWEG;   // Handy geht nach so vielen Bytes aus der Reichweite: write() hängt dann 10 s und gibt auf
+struct WiFiClient {
+  std::vector<uint8_t>* o; bool verbunden = true; long n = 0;
+  size_t write(const uint8_t* b, size_t k) {
+    if (!verbunden) return 0;
+    if (NETZWEG >= 0 && n + (long)k > NETZWEG) { hostWait(NOW + 10e6); verbunden = false; return 0; }
+    o->insert(o->end(), b, b + k); n += k; hostWait(NOW + k * 1.0); return k;   // etwa 1 MB/s
+  }
+  uint8_t connected() { return verbunden; }
+};
+struct WiFiClass { void mode(int) {} bool softAP(const char*, const char* p) { if (strlen(p) < 8) abort(); return true; } void setSleep(bool) {} IPAddress softAPIP() { return {}; } int softAPgetStationNum() { return 1; } };
+extern WiFiClass WiFi;
