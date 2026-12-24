@@ -4,10 +4,11 @@ Aufruf:  python3 alles.py              alles (braucht g++ und node)
          python3 alles.py taster sd    nur Teile, deren Name eines der Wörter enthält
          FIRMWARE=/pfad/alt.ino python3 alles.py taster    andere Firmware prüfen (Gegenprobe)
 Der Nachbau hat virtuelle Zeit, ein AS5600-Modell und Flash, der nur Bits löschen kann. Befehle stehen in sim.cpp."""
-import itertools, json, os, random, re, struct, subprocess, sys
+import fcntl, itertools, json, os, random, re, struct, subprocess, sys
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs('/tmp/fw', exist_ok=True)
+SPERRE = open('/tmp/fw/.sperre', 'w'); fcntl.flock(SPERRE, fcntl.LOCK_EX)   # zwei Läufe gleichzeitig würden sich die Dateien in /tmp/fw überschreiben
 FW = os.environ.get('FIRMWARE')
 subprocess.run(['g++', '-std=c++17', '-O1', '-w', '-I.', *(['-DFIRMWARE="%s"' % os.path.abspath(FW)] if FW else []), 'sim.cpp', '-o', '/tmp/fw/sim'], check=True)
 S = '/tmp/fw/st.bin'
