@@ -1,5 +1,5 @@
 // Offline-Fähigkeit: erst das Netz versuchen (damit Updates ankommen), sonst den Zwischenspeicher nehmen.
-const V = 'nisa-suspension-v20';
+const V = 'nisa-suspension-v21';
 const FILES = [
   './', 'index.html', 'app.js', 'core.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',

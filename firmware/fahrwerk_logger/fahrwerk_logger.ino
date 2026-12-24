@@ -57,8 +57,10 @@
 #include <algorithm>
 #include "flashlog.h"
 #include "anschlusstest.h"
+#include "seiten.h"
 
 // ---------- Einstellungen ----------
+static const char*    FW_VERSION     = "2.0, " __DATE__;
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
 static const char*    AP_SSID        = "Fahrwerk-Logger";
 static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8 Zeichen
@@ -133,6 +135,13 @@ static bool hasRear = false, hasFront = false, hasSD = false, hasIMU = false;
 // ---------- Seilzug-Kanäle ----------
 static const int32_t  POS_OFFSET = 16384;               // Nullpunkt in der Datei
 static const float    MM_PER_TURN_DEFAULT = 76.2f;      // Rille 24 mm + Schnur 0,25 mm
+// Sensor-Boxen: nutzbarer Schnurweg und was davon an beiden Enden frei bleiben soll (mm). Die erste ist die Vorgabe
+struct BoxArt { const char* name; float schnur, freiEingefedert, freiAusgefedert; };
+static const BoxArt BOXEN[] = {
+  {"V2", 290, 10, 5},
+  {"V1", 200, 5, 5},
+};
+static const uint8_t BOX_ANZAHL = sizeof(BOXEN) / sizeof(BOXEN[0]);
 struct Channel {
   TwoWire* bus;
   const char* key;                                      // Präfix im Einstellungsspeicher
@@ -142,6 +151,9 @@ struct Channel {
   int8_t   dir = -1;                                    // Drehrichtung beim Einfedern: Box V1 -1 (Winkel fällt), Box V2 +1
   bool     dirOk = true;                                // steht fest. false = seit dem Nullpunkt hat sich noch nichts klar bewegt
   float    mmPerTurn = MM_PER_TURN_DEFAULT;
+  float    hub = 0;                                     // Federweg der Gabel bzw. Hub des Dämpfers in mm
+  uint8_t  box = 0;                                     // Index in BOXEN
+  float    auszug = 0;                                  // so weit ist die Schnur bei ausgefedertem Rad ausgezogen (Einbau-Check), 0 = nie gemessen
   // Laufzeit (nur Sampler)
   bool     tracking = false;
   bool     fresh = false;                               // seit dem Einschalten noch kein Nullpunkt gesetzt: Umdrehung darf nachträglich korrigiert werden
@@ -153,6 +165,10 @@ struct Channel {
   uint32_t pauseBis = 0;                                // nach einer Zeitüberschreitung erst dann wieder lesen
   uint16_t pauseMs = 0;
   volatile int32_t counts = 0;                          // Umdrehungen mitgezählt, 4096 je Umdrehung, relativ zum Nullpunkt
+  volatile int32_t roh = 0;                             // wie counts, aber ohne Nullpunkt, Vorzeichen und Korrekturen
+  int32_t  rohMarke = 0;                                // Stand von roh bei ganz eingezogener Schnur
+  volatile bool marke = false;
+  volatile uint16_t spruenge = 0;                       // unmögliche Sprünge, klingt ab: DIR-Anschluss offen
   volatile uint32_t errors = 0;
   uint32_t lastUs = 0;
   float    vel = 0;                                     // Tempo in Schritten je ms, nur zum Überbrücken von Lücken
@@ -167,6 +183,7 @@ static Preferences prefs;
 static volatile uint8_t zeroRequest = 0;                // Bit0 hinten, Bit1 vorne: Sampler übernimmt den Nullpunkt
 static volatile uint8_t retrack = 0;
 static volatile uint8_t flipRequest = 0;
+static volatile uint8_t markeRequest = 0;               // Einbau-Check: Schnur ist ganz eingezogen
 
 // Speicher für Aufnahmen: SD-Karte, sonst der interne Flash (Partition "spiffs", siehe flashlog.h)
 static FlashLog flashLog;
@@ -381,6 +398,7 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
     d &= 0x0FFF;                                        // 0..4095
     if (d >= (c.dirOk ? 3072 : 2048)) d -= 4096;        // -1024..3071
     c.counts = d;
+    c.marke = false;                                    // zwischendurch war der Sensor weg, die Länge stimmt nicht mehr
     c.tracking = true;
     c.fresh = c.zeroed;
     c.vel = 0;
@@ -391,14 +409,16 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
     int32_t d = (int32_t)c.dir * wrapDiff((int32_t)raw - (int32_t)c.lastRaw);
     float ms = (uint32_t)(us - c.lastUs) / 1000.0f;
     if (ms < 0.2f) ms = 0.2f;
+    if (ms < 3.0f && (d > 800 || d < -800) && c.spruenge < 60000) c.spruenge = c.spruenge + 1;   // 15 mm in 1 ms gibt es nicht
     if (ms > 6.0f) {
       if (ms < 300.0f) d += 4096 * (int32_t)lroundf((c.vel * ms * 0.75f - d) / 4096.0f);
-      else c.fresh = c.zeroed;                          // so lange weg: Umdrehung so unsicher wie nach dem Einschalten
+      else { c.fresh = c.zeroed; c.marke = false; }     // so lange weg: Umdrehung so unsicher wie nach dem Einschalten
       c.vel = d / ms;
     } else {
       c.vel += (d / ms - c.vel) * 0.25f;
     }
     c.counts = c.counts + d;
+    c.roh = c.roh + c.dir * d;
   }
   c.lastRaw = raw;
   c.lastUs = us;
@@ -469,7 +489,7 @@ static bool as5600Setup(Channel& c) {
   return Anschlusstest::liest(*c.bus, AS5600_ADDR, REG_STATUS);
 }
 
-static void loadChannel(Channel& c, TwoWire& w, const char* key) {
+static void loadChannel(Channel& c, TwoWire& w, const char* key, float hubVorgabe) {
   c.bus = &w; c.key = key;
   String k(key);
   c.zeroed    = prefs.getBool((k + "z").c_str(), false);
@@ -478,6 +498,12 @@ static void loadChannel(Channel& c, TwoWire& w, const char* key) {
   c.dirOk     = prefs.getBool((k + "ok").c_str(), true);   // fehlt bei Einstellungen aus älterer Firmware: gilt als erkannt
   c.mmPerTurn = prefs.getFloat((k + "mm").c_str(), MM_PER_TURN_DEFAULT);
   if (!(c.mmPerTurn > 5 && c.mmPerTurn < 600)) c.mmPerTurn = MM_PER_TURN_DEFAULT;
+  c.hub       = prefs.getFloat((k + "hub").c_str(), hubVorgabe);
+  if (!(c.hub >= 20 && c.hub <= 300)) c.hub = hubVorgabe;
+  c.box       = prefs.getUChar((k + "box").c_str(), 0);
+  if (c.box >= BOX_ANZAHL) c.box = 0;
+  c.auszug    = prefs.getFloat((k + "aus").c_str(), 0);
+  if (!(c.auszug > 0 && c.auszug < 600)) c.auszug = 0;
 }
 static void saveChannel(const Channel& c) {
   String k(c.key);
@@ -486,17 +512,72 @@ static void saveChannel(const Channel& c) {
   prefs.putChar((k + "dir").c_str(), c.dir);
   prefs.putBool((k + "ok").c_str(), c.dirOk);
   prefs.putFloat((k + "mm").c_str(), c.mmPerTurn);
+  prefs.putFloat((k + "hub").c_str(), c.hub);
+  prefs.putUChar((k + "box").c_str(), c.box);
+  prefs.putFloat((k + "aus").c_str(), c.auszug);
 }
 
-// Status: Bit5 MD = Magnet erkannt, Bit4 ML = zu schwach, Bit3 MH = zu stark
-static const char* magnetStatusText(int st) {
-  if (st < 0) return "keine Antwort";
-  if (!(st & 0x20)) return "kein Magnet";
-  if (st & 0x10) return "Magnet zu schwach (zu weit weg)";
-  if (st & 0x08) return "Magnet zu stark (zu nah)";
-  return "OK";
+// ---------- Magnet ----------
+// Status: Bit5 MD = Magnet erkannt, Bit4 ML = zu schwach, Bit3 MH = zu stark. Dazu die Verstärkung (AGC): an 3,3 V läuft sie von
+// 0 (starkes Feld) bis 128 (schwaches Feld), am besten liegt sie in der Mitte (Datenblatt AS5600). Stahl-Kugellager neben dem
+// Magneten schwächen das Feld etwas, der Wert steigt dann.
+enum Signal { SIG_KEINS, SIG_SCHWACH, SIG_KNAPP, SIG_GUT, SIG_NAH, SIG_STARK, SIG_SPRINGT };
+static const int AGC_MAX = 128;
+static Signal bewerteMagnet(int st, int agc) {
+  if (st < 0 || !(st & 0x20)) return SIG_KEINS;
+  if ((st & 0x10) || agc >= AGC_MAX - 2) return SIG_SCHWACH;
+  if ((st & 0x08) || (agc >= 0 && agc <= 2)) return SIG_STARK;
+  if (agc > 105) return SIG_KNAPP;
+  if (agc >= 0 && agc < 15) return SIG_NAH;
+  return SIG_GUT;
 }
-static bool statusOk(int st) { return st >= 0 && (st & 0x20) && !(st & 0x18); }
+static const char* signalWort(Signal s) {
+  switch (s) {
+    case SIG_SCHWACH: return "zu schwach";
+    case SIG_KNAPP:   return "grenzwertig, etwas schwach";
+    case SIG_GUT:     return "gut";
+    case SIG_NAH:     return "grenzwertig, etwas stark";
+    case SIG_STARK:   return "zu stark";
+    case SIG_SPRINGT: return "Wert springt";
+    default:          return "kein Magnet";
+  }
+}
+static const char* signalRat(Signal s) {
+  switch (s) {
+    case SIG_KEINS:   return "Zeigt der Chip auf der Platine zur Box? Ist der Magnet in der Rolle?";
+    case SIG_SCHWACH: return "Abstand zwischen Magnet und Chip um 0,5 bis 1 mm verkleinern. Platine flach andrücken, Magnet bis vorn an die Wand setzen.";
+    case SIG_KNAPP:   return "Misst noch richtig. Besser den Magneten 0,3 bis 0,5 mm näher an den Chip bringen, vor allem mit Stahl-Kugellagern.";
+    case SIG_NAH:     return "Misst noch richtig. Besser 0,3 bis 0,5 mm mehr Abstand, zum Beispiel ein Blatt Karton unter die Platine.";
+    case SIG_STARK:   return "Abstand zwischen Magnet und Chip um 0,5 bis 1 mm vergrößern.";
+    case SIG_SPRINGT: return "Der Anschluss DIR am Sensor ist offen. DIR auf der Platine an GND löten.";
+    default:          return "";
+  }
+}
+// Fehler im Sinn der LED: grenzwertig ist noch keiner
+static bool statusOk(int st, int agc) { Signal s = bewerteMagnet(st, agc); return s == SIG_GUT || s == SIG_KNAPP || s == SIG_NAH; }
+
+// ---------- Einbau-Check ----------
+// Aus der Länge, die bei ausgefedertem Rad ausgezogen ist, folgt, ob die Box in der richtigen Höhe sitzt. Voll eingefedert muss
+// noch Schnur draußen sein, voll ausgefedert noch welche auf der Rolle. Rückgabe: 1 passt, 0 ändern
+static uint8_t bewerteEinbau(const Channel& c, bool gabel, float auszug, String& text) {
+  const BoxArt& b = BOXEN[c.box];
+  float mind = c.hub + b.freiEingefedert, hoechst = b.schnur - b.freiAusgefedert;
+  auto mm = [](float x) { return String((int)lroundf(x)) + " mm"; };
+  if (mind > hoechst) { text = String("Die Box ") + b.name + " reicht nur für " + mm(hoechst - b.freiEingefedert) + " Weg, eingetragen sind " + mm(c.hub) + "."; return 0; }
+  if (auszug < mind - 0.5f) {
+    String d = mm(mind - auszug);
+    text = gabel ? "Box " + d + " tiefer setzen, weiter weg von der Aufhängung." : "Box " + d + " weiter weg vom Einhängepunkt setzen oder die Schnur " + d + " kürzer festklemmen.";
+    return 0;
+  }
+  if (auszug > hoechst + 0.5f) {
+    String d = mm(auszug - hoechst);
+    text = gabel ? "Box " + d + " höher setzen, näher an die Aufhängung." : "Box " + d + " näher an den Einhängepunkt setzen oder die Schnur " + d + " länger lassen.";
+    return 0;
+  }
+  float ein = auszug - c.hub, aus = b.schnur - auszug;
+  text = "Passt, Reserve " + mm(ein < aus ? ein : aus) + ". Voll eingefedert bleiben " + mm(ein) + " bis zum Anschlag, ausgefedert " + mm(aus) + " Schnur auf der Rolle.";
+  return 1;
+}
 
 static bool mpuInit() {
   if (!i2cPresent(Wire, MPU_ADDR)) return false;
@@ -555,7 +636,7 @@ static void tastenTakt(uint32_t ms) {
   }
 }
 static bool fehlerstand() {
-  return !storeOk() || (hasRear && !statusOk(rearStatus)) || (hasFront && !statusOk(frontStatus)) || (!hasRear && !hasFront);
+  return !storeOk() || (hasRear && !statusOk(rearStatus, rearAgc)) || (hasFront && !statusOk(frontStatus, frontAgc)) || (!hasRear && !hasFront);
 }
 static volatile bool knapp = false;                     // Speicher reicht keine 2 Minuten mehr, setzt loop()
 static void ledTakt(uint32_t ms) {
@@ -585,9 +666,20 @@ static void pushRec(const Rec& r) {
 }
 
 static void setzeNull(Channel& c, uint16_t raw) {
+  int32_t vorher = c.zeroed ? c.dir * wrapDiff((int32_t)raw - (int32_t)c.zeroRaw) : 0;   // neuer gegen alten Nullpunkt
+  bool alt = c.zeroed && c.dirOk;
   c.zeroRaw = raw; c.counts = 0; c.zeroed = true; c.fresh = false;
   c.dirOk = false;                                      // jede neue Montage kann eine andere Box sein
   starteRichtung(c, true);
+  if (c.marke) {                                        // Einbau-Check: von ganz eingezogen bis hier wurde nur ausgezogen
+    int32_t w = c.roh - c.rohMarke;
+    c.auszug = fabsf(w / 4096.0f * c.mmPerTurn);
+    c.dir = w > 0 ? -1 : 1;                             // Einfedern läuft andersherum
+    c.dirOk = true; c.pruefe = false; c.erkannt = c.erkannt + 1;
+    c.marke = false;
+  } else if (alt && vorher > -270 && vorher < 270) {    // gleiche Montage, nur bis 5 mm nachgestellt
+    if (c.auszug > 0) c.auszug -= vorher / 4096.0f * c.mmPerTurn;
+  } else c.auszug = 0;                                  // Box sitzt anders: Einbau-Check gilt nicht mehr
 }
 
 static void samplerLoop(void*) {
@@ -633,6 +725,11 @@ static void samplerLoop(void*) {
       if (flipRequest & 2) dreheUm(chFront);
       flipRequest = 0;
     }
+    if (markeRequest) {
+      if ((markeRequest & 1) && r != 0xFFFF) { chRear.rohMarke  = chRear.roh;  chRear.marke  = true; markeRequest = markeRequest & ~1; }
+      if ((markeRequest & 2) && f != 0xFFFF) { chFront.rohMarke = chFront.roh; chFront.marke = true; markeRequest = markeRequest & ~2; }
+    }
+    if (tick % 500 == 0) { chRear.spruenge = chRear.spruenge * 3 / 4; chFront.spruenge = chFront.spruenge * 3 / 4; }
     if (zeroRequest) {
       if ((zeroRequest & 1) && r != 0xFFFF) { setzeNull(chRear, r);  zeroRequest = zeroRequest & ~1; }
       if ((zeroRequest & 2) && f != 0xFFFF) { setzeNull(chFront, f); zeroRequest = zeroRequest & ~2; }
@@ -874,6 +971,9 @@ static bool schreibeKopf() {
   memcpy(&hdr[16], &mr, 2);                             // Weg je Umdrehung in 1/100 mm
   memcpy(&hdr[18], &mf, 2);
   hdr[20] = storeIsFlash ? 1 : 0;                       // 1 = kompaktes Format
+  const float laengen[4] = {chFront.hub, chRear.hub, chFront.auszug, chRear.auszug};   // in 1/10 mm, 0 = unbekannt
+  for (int i = 0; i < 4; i++) { uint16_t z = (uint16_t)lroundf(laengen[i] * 10); memcpy(&hdr[21 + 2 * i], &z, 2); }
+  hdr[29] = (uint8_t)(chFront.box + 1) | (uint8_t)((chRear.box + 1) << 4);
   compactPhase = 0;
   if (storeIsFlash) {
     if (flashLog.schreibe(hdr, sizeof(hdr))) return true;
@@ -909,84 +1009,16 @@ static bool openNewLogFile() {
 }
 
 // ---------- WLAN / Webseite ----------
-static const char LIVE_HTML[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="de"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Fahrwerk-Logger</title>
-<style>:root{color-scheme:dark}*{box-sizing:border-box}
-body{font-family:system-ui,sans-serif;margin:0;background:#0a0e12;color:#e8edf2;line-height:1.4}
-main{max-width:720px;margin:0 auto;padding:16px 16px 40px}
-h1{font-size:22px;margin:4px 0 14px}h2{font-size:19px;margin:26px 0 8px}
-.k{background:#111820;border:1px solid #1f2833;border-radius:14px;padding:14px;margin-bottom:12px}
-.s{color:#93a0ae;font-size:14px}.o{color:#ff7a40}.b{color:#35c7e2}.ok{color:#4fd08a}.bad{color:#ffb54a}
-#state{font-size:20px;font-weight:700}
-.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
-button{font:600 17px system-ui,sans-serif;min-height:52px;border-radius:12px;border:1px solid #2a3643;background:#17202a;color:#e8edf2;padding:6px 12px}
-button.p{background:#ff7a40;color:#1a0b03;border:0}button:disabled{opacity:.35}
-#big{grid-column:1/-1;min-height:76px;font-size:23px}#pin{grid-column:1/-1}
-.ch{display:grid;grid-template-columns:1fr auto;align-items:end;gap:4px 12px}
-.ch b{font-size:16px}.v{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}.v small{font-size:18px;font-weight:500}
-.bar{grid-column:1/-1;height:12px;border-radius:6px;background:#1c2631;overflow:hidden}.bar i{display:block;height:100%;width:0}
-.ch .s{grid-column:1/-1}
-details{border-top:1px solid #1f2833;margin-top:12px;padding-top:10px}summary{cursor:pointer;font-weight:600;min-height:32px}
-ol{padding-left:22px;margin:8px 0}li{margin-bottom:12px}
-input{font:600 18px system-ui;width:110px;min-height:48px;border-radius:10px;border:1px solid #2a3643;background:#0a0e12;color:#e8edf2;padding:4px 10px}
-.row{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:8px 4px;border-bottom:1px solid #1f2833}
-td:last-child{text-align:right;white-space:nowrap}a{color:#35c7e2}
-.del{background:none;border:0;color:#93a0ae;font-size:14px;min-height:40px;padding:4px 8px}
-#msg{position:fixed;left:16px;right:16px;bottom:16px;background:#e8edf2;color:#0a0e12;border-radius:12px;padding:12px 14px;font-weight:600;display:none}</style></head><body><main>
-<h1>Fahrwerk-Logger</h1>
-<div class="k"><div id="state">–</div><div class="s" id="sub"></div>
-<div class="btns"><button id="big" class="p" onclick="big()">Aufnahme starten</button><button id="pin" onclick="act('pin')" disabled>Pin setzen (Start oder Ende einer Abfahrt)</button></div></div>
-<div id="chs"></div>
-<div class="k" id="imu" hidden></div>
-<h2>Aufnahmen</h2><div class="s" id="sd"></div><table id="files"></table><button class="del" id="all" onclick="delall()" hidden>Alle Aufnahmen löschen</button><button class="del" id="sdb" onclick="post('sd')" hidden>SD-Karte suchen</button>
-<p class="s">Sensor oder SD-Karte fehlt? <a href="/test">Anschlusstest ansehen</a></p>
-<p class="s">Starten geht auch ohne Handy: BOOT-Taste am ESP32 kurz drücken. Nochmal kurz setzt einen Pin, 2 Sekunden halten beendet. Die Uhrzeit für Strava oder Komoot (GPX) hat der Logger ab jetzt.</p>
-</main><div id="msg" role="status"></div><script>
-const $=i=>document.getElementById(i),N={front:['Gabel','b','#35c7e2',180],rear:['Dämpfer','o','#ff7a40',65]};let rec=false,pk={front:0,rear:0};
-$('chs').innerHTML=['front','rear'].map(c=>{const n=N[c];return `<div class="k"><div class="ch"><b class="${n[1]}">${n[0]}</b><div class="v" id="${c}v">–</div><div class="bar"><i id="${c}b" style="background:${n[2]}"></i></div><div class="s" id="${c}s"></div></div>
-<details id="${c}d"><summary>Einrichten</summary><ol>
-<li>Rad entlasten, ${c=='front'?'Gabel':'Dämpfer'} ganz ausgefedert. <div class="row"><button class="p" onclick="post('zero?ch=${c}')">Nullpunkt setzen</button></div></li>
-<li>Einmal kräftig einfedern. Der Logger erkennt daran die Drehrichtung. Fertig. <span id="${c}r"></span></li>
-<li>Nur wenn der Wert mehr als 3 mm vom gemessenen Weg abweicht: kräftig einfedern, halten, ${c=='front'?'am Standrohr':'den Dämpferhub'} den Weg messen und eintragen, solange es eingefedert ist.
-<div class="row"><input id="${c}m" inputmode="decimal" placeholder="mm" aria-label="Weg in mm"><button onclick="post('cal?ch=${c}&mm='+encodeURIComponent($('${c}m').value))">Übernehmen</button></div></li></ol>
-<div class="s" id="${c}i"></div><button class="del" onclick="if(confirm('Einrichtung löschen?'))post('reset?ch=${c}')">Einrichtung löschen</button></details></div>`}).join('');
-let mt;function say(t){$('msg').textContent=t;$('msg').style.display='block';clearTimeout(mt);mt=setTimeout(()=>$('msg').style.display='none',5000)}
-async function post(u){try{const r=await fetch('/'+u,{method:'POST'}),t=await r.text();say(r.ok?(t=='ok'?'Gespeichert':t):t);if(u.startsWith('zero'))pk={front:0,rear:0};files()}catch(e){say('Keine Verbindung zum Logger')}}
-function mmss(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
-async function act(a){try{const r=await fetch('/'+a+(a=='start'?'?ms='+Date.now():''),{method:'POST'});if(!r.ok)say(await r.text());}catch(e){say('Keine Verbindung zum Logger')}t(true);if(a=='stop')files()}
-function big(){if(rec){if(confirm('Aufnahme beenden?'))act('stop')}else act('start')}
-async function files(){try{const j=await (await fetch('/files')).json();
-$('sd').textContent=j.sd?(j.store=='Flash'?'Interner Speicher: noch ca. '+Math.floor(j.free/2100/60)+' min frei. Nach dem Herunterladen löschen, dann ist wieder Platz.':'SD-Karte: '+(j.free/1e9).toFixed(1)+' GB frei'):'Kein Speicher gefunden';
-$('sdb').hidden=j.store=='SD';$('all').hidden=!(j.store=='Flash'&&j.files.length>1);
-$('files').innerHTML=j.files.sort((a,b)=>b.n<a.n?-1:1).map(f=>'<tr><td><a href="/dl?f='+encodeURIComponent(f.n)+'" download>'+f.n.slice(1)+'</a></td><td>'+(f.s/1e6).toFixed(2).replace('.',',')+' MB <button class="del" onclick="del(\''+f.n+'\')">Löschen</button></td></tr>').join('')||'<tr><td class="s">Noch keine Aufnahmen</td></tr>';}catch(e){}}
-async function weg(u){say('Wird gelöscht, das kann ein paar Sekunden dauern …');try{const r=await fetch(u,{method:'POST'});say(r.ok?'Gelöscht':await r.text())}catch(e){say('Keine Verbindung zum Logger')}files()}
-function del(n){if(confirm(n.slice(1)+' löschen?'))weg('/del?f='+encodeURIComponent(n))}
-function delall(){if(confirm('Wirklich alle Aufnahmen löschen? Was nicht heruntergeladen ist, ist dann weg.'))weg('/delall')}
-const auf={},rn={};
-function ch(c,q){const n=N[c];if(q.on&&!q.zero&&!auf[c]){auf[c]=1;$(c+'d').open=true}if(!q.on){$(c+'v').textContent='–';$(c+'b').style.width=0;$(c+'s').textContent=q.st=='nicht angeschlossen'?'Kein Sensor angeschlossen':'Sensor antwortet nicht';return}
-if(q.zero){pk[c]=Math.max(pk[c],q.mm);$(c+'v').innerHTML=q.mm.toFixed(1).replace('.',',')+' <small>mm</small>';$(c+'b').style.width=Math.max(0,Math.min(100,q.mm/n[3]*100))+'%'}
-else{$(c+'v').innerHTML=q.deg.toFixed(1).replace('.',',')+' <small>Grad</small>';$(c+'b').style.width=0}
-if(q.on){if(rn[c]!=null&&q.rn!=rn[c])say(n[0]+': Drehrichtung erkannt');rn[c]=q.rn}
-$(c+'r').innerHTML=!q.zero?'':q.ri?'<span class="ok">Drehrichtung erkannt.</span>':'<span class="bad">Noch nicht erkannt, bitte einfedern.</span>';
-$(c+'s').innerHTML=(q.zero?'Größter Wert: '+pk[c].toFixed(1).replace('.',',')+' mm · ':'<span class="bad">Noch nicht eingerichtet</span> · ')+'Magnet: <span class="'+(q.ok?'ok':'bad')+'">'+q.st+'</span>';
-$(c+'i').textContent=q.per.toFixed(1).replace('.',',')+' mm je Umdrehung · Signalstärke (AGC) '+q.agc+', gut sind etwa 30 bis 100 · Lesefehler '+q.err}
-let uhr=0;async function t(once){try{const j=await (await fetch('/live'+(uhr?'':'?ms='+Date.now()))).json();rec=j.rec;uhr=j.uhr;
-$('state').innerHTML=j.rec?'<span class="o">● Aufnahme läuft</span> '+mmss(j.dur):(j.sdok?'<span class="ok">Bereit</span>':'<span class="bad">Kein Speicher</span>');
-const min=Math.floor(j.free/j.perSec/60);
-$('sub').textContent=(j.rec?j.file.slice(1)+' · '+j.pins+' Pins · verlorene Messwerte: '+j.dropped+' · ':'')+(j.store=='Flash'?'Interner Speicher, noch ca. '+min+' min'+(min<5?' – bitte Platz schaffen':''):j.sdok?'SD-Karte':'');
-$('big').textContent=j.rec?'Aufnahme beenden':'Aufnahme starten';$('big').disabled=!j.sdok;$('pin').disabled=!j.rec;
-ch('front',j.front);ch('rear',j.rear);
-$('imu').hidden=!j.imu;if(j.imu)$('imu').textContent='Beschleunigung: '+Math.hypot(j.ax,j.ay,j.az).toFixed(2)+' g'
-}catch(e){$('state').innerHTML='<span class="bad">Keine Verbindung</span>'}if(!once)setTimeout(t,rec?500:150)}
-t();files();
-</script></body></html>
-)HTML";
-
-static String jetzt(const char* name, const Channel& c, bool has, uint16_t raw, int st) {
-  return String(name) + ": " + (!has ? String("kein Sensor") : raw == 0xFFFF ? String("Sensor da, aber keine Messwerte") : String(raw * 360.0f / 4096.0f, 1) + " Grad")
-       + (has ? String(", Magnet: ") + magnetStatusText(st) : String("")) + ", Lesefehler: " + String((unsigned)c.errors) + "\n";
+static String komma(float x, int stellen) { String s(x, stellen); s.replace(".", ","); return s; }
+static Signal signalVon(const Channel& c, int st, int agc) { return c.spruenge > 3 ? SIG_SPRINGT : bewerteMagnet(st, agc); }
+static String jetzt(const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc) {
+  Signal s = signalVon(c, st, agc);
+  String t = String(name) + ": ";
+  if (!has) return t + "kein Sensor\n";
+  t += raw == 0xFFFF ? String("Sensor da, aber keine Messwerte") : komma(raw * 360.0f / 4096.0f, 1) + " Grad";
+  t += String(", Magnet: ") + signalWort(s) + " (" + String(agc) + " von " + String(AGC_MAX) + "), Lesefehler: " + String((unsigned)c.errors) + "\n";
+  if (s != SIG_GUT) t += String("  -> ") + signalRat(s) + "\n";
+  return t;
 }
 static const char* storeName() { return hasSD ? "SD" : flashReady ? "Flash" : ""; }
 
@@ -1008,7 +1040,9 @@ static void handleLive() {
   if (recording && !storeIsFlash) freeCached = sdFreiStart > dateiSoll ? sdFreiStart - dateiSoll : 0;
   else if (!freeAt || millis() - freeAt > 3000) { freeCached = storeFree(); freeAt = millis() | 1; }
   portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
-  String j = "{";
+  String j;
+  j.reserve(1600);                                      // sonst wächst der Text in vielen kleinen Schritten
+  j = "{";
   j += "\"rec\":"; j += recording ? "true" : "false";
   j += ",\"dur\":"; j += recording ? String((millis() - recStartMs) / 1000.0f, 1) : "0";
   j += ",\"file\":\""; j += currentFile; j += "\"";
@@ -1022,21 +1056,36 @@ static void handleLive() {
   j += ",\"uhr\":"; j += uhrVersatz ? "true" : "false";
   j += ",\"auss\":"; j += String((unsigned)sdAussetzer);
   j += ",\"hin\":\""; j += hinweis; j += "\"";
-  auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc) {
+  auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc, bool gabel) {
+    Signal sig = signalVon(c, st, agc);
     j += ",\""; j += name; j += "\":{\"on\":"; j += (has && raw != 0xFFFF) ? "true" : "false";
+    j += ",\"da\":"; j += has ? "true" : "false";
     j += ",\"deg\":"; j += (raw == 0xFFFF) ? "null" : String(raw * 360.0f / 4096.0f, 2);
     j += ",\"zero\":"; j += c.zeroed ? "true" : "false";
     j += ",\"mm\":"; j += String(channelMm(c), 2);
     j += ",\"per\":"; j += String(c.mmPerTurn, 2);
+    j += ",\"hub\":"; j += String(c.hub, 1);
+    j += ",\"box\":"; j += String((unsigned)c.box);
     j += ",\"ri\":"; j += c.dirOk ? "1" : "0";            // Drehrichtung steht fest
     j += ",\"rn\":"; j += String((unsigned)c.erkannt);
     j += ",\"err\":"; j += String((unsigned)c.errors);
     j += ",\"agc\":"; j += String(agc);
-    j += ",\"ok\":"; j += (has && statusOk(st)) ? "true" : "false";
-    j += ",\"st\":\""; j += has ? magnetStatusText(st) : "nicht angeschlossen"; j += "\"}";
+    j += ",\"sig\":"; j += String((int)sig);
+    j += ",\"st\":\""; j += has ? signalWort(sig) : "nicht angeschlossen";
+    j += "\",\"rat\":\""; j += has ? signalRat(sig) : ""; j += "\"";
+    // Einbau: während der Messung die laufende Länge, sonst das gespeicherte Ergebnis
+    float aus = c.marke ? fabsf((c.roh - c.rohMarke) / 4096.0f * c.mmPerTurn) : c.auszug;
+    String t;
+    uint8_t passt = aus > 0 ? bewerteEinbau(c, gabel, aus, t) : 0;
+    j += ",\"mark\":"; j += c.marke ? "true" : "false";
+    j += ",\"aus\":"; j += String(aus, 1);
+    j += ",\"ein\":"; j += String((unsigned)passt);
+    j += ",\"min\":"; j += String(c.hub + BOXEN[c.box].freiEingefedert, 0);
+    j += ",\"max\":"; j += String(BOXEN[c.box].schnur - BOXEN[c.box].freiAusgefedert, 0);
+    j += ",\"eint\":\""; j += t; j += "\"}";
   };
-  chJson("rear", chRear, hasRear, r, rearStatus, rearAgc);
-  chJson("front", chFront, hasFront, f, frontStatus, frontAgc);
+  chJson("rear", chRear, hasRear, r, rearStatus, rearAgc, false);
+  chJson("front", chFront, hasFront, f, frontStatus, frontAgc, true);
   j += ",\"imu\":"; j += hasIMU ? "true" : "false";
   j += ",\"ax\":"; j += String(liveAx / 2048.0f, 3);
   j += ",\"ay\":"; j += String(liveAy / 2048.0f, 3);
@@ -1045,7 +1094,7 @@ static void handleLive() {
   j += ",\"fix\":"; j += g.fix ? "true" : "false";
   j += ",\"sats\":"; j += String(g.sats);
   j += ",\"kmh\":"; j += String(g.speedCms * 0.036f, 1);
-  j += "}";
+  j += ",\"fw\":\""; j += FW_VERSION; j += "\"}";
   server.send(200, "application/json", j);
 }
 
@@ -1187,10 +1236,41 @@ static void handleZero() {
   uint8_t bit; Channel* c = argChannel(bit);
   if (!c) { server.send(400, "text/plain", "Kanal fehlt"); return; }
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (c->marke && fabsf((c->roh - c->rohMarke) / 4096.0f * c->mmPerTurn) < 20) { server.send(409, "text/plain", "Die Schnur ist noch eingezogen. Erst einhängen und das Rad entlasten."); return; }
   zeroRequest = zeroRequest | bit;
   uint32_t t = millis();
   while ((zeroRequest & bit) && millis() - t < 500) delay(2);
   if (zeroRequest & bit) { zeroRequest = zeroRequest & ~bit; server.send(503, "text/plain", "Sensor antwortet nicht"); return; }
+  saveChannel(*c);
+  server.send(200, "text/plain", "ok");
+}
+// Einbau-Check, erster Schritt: Schnur ist ausgehängt und ganz eingezogen
+static void handleMarke() {
+  uint8_t bit; Channel* c = argChannel(bit);
+  if (!c || recording) { server.send(409, "text/plain", "Nicht möglich"); return; }
+  if (server.arg("aus") == "1") { c->marke = false; server.send(200, "text/plain", "ok"); return; }   // abbrechen
+  markeRequest = markeRequest | bit;
+  uint32_t t = millis();
+  while ((markeRequest & bit) && millis() - t < 500) delay(2);
+  if (markeRequest & bit) { markeRequest = markeRequest & ~bit; server.send(503, "text/plain", "Sensor antwortet nicht"); return; }
+  server.send(200, "text/plain", "ok");
+}
+// Federweg und Box eintragen
+static void handleHub() {
+  uint8_t bit; Channel* c = argChannel(bit);
+  if (!c || recording) { server.send(409, "text/plain", "Nicht möglich"); return; }
+  String a = server.arg("mm"); a.replace(",", ".");
+  if (a.length()) {
+    float mm = a.toFloat();
+    if (!(mm >= 20 && mm <= 300)) { server.send(400, "text/plain", "Weg zwischen 20 und 300 mm eingeben"); return; }
+    c->hub = mm;
+  }
+  String b = server.arg("box");
+  if (b.length()) {
+    long i = b.toInt();
+    if (i < 0 || i >= BOX_ANZAHL) { server.send(400, "text/plain", "Unbekannte Box"); return; }
+    if ((uint8_t)i != c->box) { c->box = (uint8_t)i; c->auszug = 0; }   // andere Box: Einbau neu messen
+  }
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
 }
@@ -1206,7 +1286,7 @@ static void handleCal() {
   if (fabsf(turns) < 0.1f) { server.send(409, "text/plain", "Die Rolle hat sich kaum gedreht. Läuft die Schnur mit?"); return; }
   float per = mm / fabsf(turns);
   if (per < 60 || per > 95) {
-    server.send(409, "text/plain", "Passt nicht zur Rolle: " + String(per, 1) + " mm je Umdrehung, erwartet sind etwa 76. Nullpunkt neu setzen und nachmessen.");
+    server.send(409, "text/plain", "Passt nicht zur Rolle: " + komma(per, 1) + " mm je Umdrehung, erwartet sind etwa 76. Nullpunkt neu setzen und nachmessen.");
     return;
   }
   if (turns < 0) {
@@ -1223,7 +1303,7 @@ static void handleCal() {
 static void handleReset() {
   uint8_t bit; Channel* c = argChannel(bit);
   if (!c || recording) { server.send(409, "text/plain", "Nicht möglich"); return; }
-  c->zeroed = false; c->dir = -1; c->dirOk = true; c->pruefe = false; c->mmPerTurn = MM_PER_TURN_DEFAULT;
+  c->zeroed = false; c->dir = -1; c->dirOk = true; c->pruefe = false; c->mmPerTurn = MM_PER_TURN_DEFAULT; c->auszug = 0; c->marke = false;
   retrack = retrack | bit;
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
@@ -1237,14 +1317,22 @@ static void handleSd() {
   server.send(ok ? 200 : 503, "text/plain", ok ? "SD-Karte gefunden" : "Keine SD-Karte gefunden. Karte eingerastet? Format FAT32? Modul an 3V3 und GND?");
 }
 
+// Seiten liegen komprimiert im Programmspeicher (seiten.h, erzeugt von tools/seiten_bauen.py)
+static void sendeSeite(const uint8_t* seite, size_t laenge) {
+  server.sendHeader("Content-Encoding", "gzip");
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send_P(200, "text/html", (PGM_P)seite, laenge);
+}
+
 static void wifiStart() {
   WiFi.mode(WIFI_AP);
   WiFi.softAP(AP_SSID, AP_PASS);
   WiFi.setSleep(false);
-  server.on("/", []() { server.send_P(200, "text/html", LIVE_HTML); });
+  server.on("/", []() { sendeSeite(SEITE_LOGGER, SEITE_LOGGER_LEN); });
+  server.on("/auswertung", []() { sendeSeite(SEITE_AUSWERTUNG, SEITE_AUSWERTUNG_LEN); });
   server.on("/live", handleLive);
   server.on("/files", handleFiles);
-  server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten\n\n" + anschluss.text + "\nJetzt gerade:\n" + jetzt("Gabel", chFront, hasFront, liveFront, frontStatus) + jetzt("Dämpfer", chRear, hasRear, liveRear, rearStatus) + "\nKabel geändert? Logger kurz vom Strom nehmen, dann wird neu gemessen."); });
+  server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten, Firmware " + String(FW_VERSION) + "\n\n" + anschluss.text + "\nJetzt gerade:\n" + jetzt("Gabel", chFront, hasFront, liveFront, frontStatus, frontAgc) + jetzt("Dämpfer", chRear, hasRear, liveRear, rearStatus, rearAgc) + "\nKabel geändert? Logger kurz vom Strom nehmen, dann wird neu gemessen."); });
   server.on("/dl", handleDownload);
   static const char* kopfzeilen[] = {"Range"};
   server.collectHeaders(kopfzeilen, 1);
@@ -1252,6 +1340,8 @@ static void wifiStart() {
   server.on("/delall", HTTP_POST, handleDeleteAll);
   server.on("/start", HTTP_POST, handleStart);
   server.on("/zero", HTTP_POST, handleZero);
+  server.on("/marke", HTTP_POST, handleMarke);
+  server.on("/hub", HTTP_POST, handleHub);
   server.on("/cal", HTTP_POST, handleCal);
   server.on("/reset", HTTP_POST, handleReset);
   server.on("/sd", HTTP_POST, handleSd);
@@ -1311,6 +1401,12 @@ static bool sdMount() {
   return true;
 }
 
+static void zeileMagnet(const char* name, int st, int agc) {
+  Signal s = bewerteMagnet(st, agc);
+  anschluss.zeile(String("Magnet ") + name + ": " + signalWort(s) + " (Signalwert " + String(agc) + ", von 0 = nah bis " + String(AGC_MAX) + " = fern, ideal um " + String(AGC_MAX / 2) + ")");
+  if (s != SIG_GUT) anschluss.zeile(String("  -> ") + signalRat(s));
+}
+
 // ---------- Setup / Loop ----------
 void setup() {
   Serial.begin(115200);
@@ -1332,8 +1428,8 @@ void setup() {
   Wire1.setTimeOut(20);
 
   prefs.begin("fahrwerk", false);
-  loadChannel(chRear,  Wire,  "r");
-  loadChannel(chFront, Wire1, "f");
+  loadChannel(chRear,  Wire,  "r", 65);
+  loadChannel(chFront, Wire1, "f", 180);
   hasRear  = as5600Setup(chRear);
   hasFront = as5600Setup(chFront);
   anschluss.ohneWiderstand = (hasFront && anschluss.sda[1] == Anschlusstest::OFFEN) || (hasRear && anschluss.sda[0] == Anschlusstest::OFFEN);
@@ -1342,12 +1438,11 @@ void setup() {
   anschluss.beide(hasFront, hasRear);
   rearStatus  = hasRear  ? i2cRead8(Wire,  AS5600_ADDR, REG_STATUS) : -1;
   frontStatus = hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_STATUS) : -1;
+  rearAgc     = hasRear  ? i2cRead8(Wire,  AS5600_ADDR, REG_AGC) : -1;
+  frontAgc    = hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_AGC) : -1;
+  if (hasFront) zeileMagnet("Gabel", frontStatus, frontAgc);
+  if (hasRear)  zeileMagnet("Dämpfer", rearStatus, rearAgc);
   hasIMU = mpuInit();
-
-  Serial.printf("Hinten: %s (%s, AGC %d)\n", hasRear ? "gefunden" : "fehlt",
-                hasRear ? magnetStatusText(rearStatus) : "-", hasRear ? i2cRead8(Wire, AS5600_ADDR, REG_AGC) : -1);
-  Serial.printf("Vorne : %s (%s, AGC %d)\n", hasFront ? "gefunden" : "fehlt",
-                hasFront ? magnetStatusText(frontStatus) : "-", hasFront ? i2cRead8(Wire1, AS5600_ADDR, REG_AGC) : -1);
   for (Channel* c : {&chRear, &chFront})
     Serial.printf("%s: %s, %.2f mm je Umdrehung\n", c == &chRear ? "Dämpfer" : "Gabel", c->zeroed ? "eingerichtet" : "noch kein Nullpunkt gesetzt", c->mmPerTurn);
   Serial.printf("Beschleunigung: %s\n", hasIMU ? "gefunden" : "fehlt");

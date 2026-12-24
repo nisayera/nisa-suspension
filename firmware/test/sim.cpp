@@ -16,7 +16,7 @@ bool hostRun(double);
 static std::vector<float> MV, MH;                                 // Weg vorn und hinten (Dämpferhub) in mm, 5000 Werte je Sekunde ab Tb
 static double Tb = 0, ZV = 1234, ZH = 77;                         // Winkel am Nullpunkt
 static int DV = -1, DH = -1;                                      // Drehrichtung beim Einfedern: -1 = Box V1, +1 = Box V2
-static bool ab[2] = {true, true}; static int tausch = 0, traege = 0; static bool IMU = false; static double RAUSCH = 0;
+static bool ab[2] = {true, true}; static int tausch = 0, traege = 0; static bool IMU = false; static double RAUSCH = 0; static bool DIRLOSE = false;   // DIR-Anschluss vorn offen: Zählrichtung kippt zufällig
 static double weg(const std::vector<float>& m, double us) { double k = (us - Tb) / 200.0; if (k < 0 || m.empty()) return m.empty() ? 0 : m[0]; size_t i = (size_t)k; if (i + 1 >= m.size()) return m.back(); return m[i] + (m[i + 1] - m[i]) * (k - i); }
 bool TwoWire::da() { return !STROMSCHWACH && ab[nr] && (!(traege >> nr & 1) || ms >= 50) && (!(tausch >> nr & 1) || pinA == (nr ? 26 : 22)); }
 int TwoWire::requestFrom(int a, int n) {
@@ -28,7 +28,8 @@ int TwoWire::requestFrom(int a, int n) {
   if (!da() || a != 0x36 || still() || art == 7) return 0;
   lesen++;
   long raw = 0;
-  if (reg == 0x0C) { double mm = weg(nr ? MV : MH, NOW); raw = lround((nr ? ZV : ZH) + (nr ? DV : DH) * mm / 76.2 * 4096 + (RAUSCH ? nv(rg) * RAUSCH : 0)); raw = ((raw % 4096) + 4096) % 4096; }
+  if (reg == 0x0C) { double mm = weg(nr ? MV : MH, NOW); raw = lround((nr ? ZV : ZH) + (nr ? DV : DH) * mm / 76.2 * 4096 + (RAUSCH ? nv(rg) * RAUSCH : 0)); raw = ((raw % 4096) + 4096) % 4096;
+    static bool kipp = false; if (DIRLOSE && nr) { if (rg() % 100 == 0) kipp = !kipp; if (kipp) raw = (4096 - raw) % 4096; } }
   for (int i = 0; i < n; i++) {
     int r = reg + i; uint8_t v = 0;
     if (reg == 0x0C) v = i ? raw & 255 : raw >> 8 | (art == 8 ? 0x50 : 0); else if (r == 0x0B) v = status; else if (r == 0x1A) v = agc;
@@ -101,6 +102,7 @@ static bool befehl(const std::string& z) {   // false = Strom weg
   else if (b == "halt") { fahreZu(zahl(0), zahl(0) * .36); ok = hostRun(NOW + .6e6); }                              // beide, hinten im Verhältnis
   else if (b == "vorn") { fahreZu(zahl(0), weg(MH, NOW), zahl(1, .6)); ok = hostRun(NOW + zahl(1, .6) * 1e6); }     // vorn=mm[,Sekunden]
   else if (b == "hinten") { fahreZu(weg(MV, NOW), zahl(0), zahl(1, .6)); ok = hostRun(NOW + zahl(1, .6) * 1e6); }
+  else if (b == "schuettel") bewegung(zahl(0), (int)zahl(1, 5), zahl(2, 0), true);   // schuettel=Sekunden[,Zufallszahl[,Vorlast]]: fährt nebenbei los
   else if (b == "warte") ok = hostRun(NOW + zahl(0) * 1e6);
   else if (b == "taste") { DRUCKE.push_back({(int)zahl(0), NOW + 10000, NOW + 10000 + zahl(1) * 1000}); ok = hostRun(NOW + zahl(1) * 1000 + 100000); }   // taste=GPIO,Dauer in ms
   else if (b == "tasteab") DRUCKE.push_back({(int)zahl(0), NOW + zahl(1) * 1e6, NOW + zahl(1) * 1e6 + zahl(2) * 1000});                                  // taste nebenbei: GPIO, ab Sekunde, Dauer ms
@@ -139,7 +141,7 @@ static void verdrahte() {
   for (int i = 0; i < 2; i++) { char z = q[i]; for (int k = 0; k < 2; k++) AUSSEN[pp[i][k]] = z == '0' || z == '6' ? 0 : z == '2' || (z == '7' && !k) ? 2 : 1; if (z == '0' || z == '2' || z == '4') ab[i] = false; if (z == '3') tausch |= 1 << i; if (z == '5') traege |= 1 << i; if (z >= '7') (i ? Wire1 : Wire).art = z - '0'; }
   if (const char* d = getenv("DREH")) { DH = d[0] == '2' ? 1 : -1; DV = d[1] == '2' ? 1 : -1; }
   AUSSEN[0] = 1; if (getenv("BOOTLOW")) AUSSEN[0] = 2;   // BOOT hat auf dem DevKit einen Widerstand nach 3V3
-  IMU = getenv("IMU"); PRELL = getenv("PRELL"); SDTEIL = getenv("SDTEIL"); if (getenv("RAUSCH")) RAUSCH = atof(getenv("RAUSCH")); if (getenv("SDGROESSE")) SDGROESSE = strtoull(getenv("SDGROESSE"), 0, 10); if (getenv("AGC")) { int a, b; sscanf(getenv("AGC"), "%d,%d", &a, &b); Wire1.agc = a; Wire.agc = b; }
+  IMU = getenv("IMU"); DIRLOSE = getenv("DIRLOSE"); PRELL = getenv("PRELL"); SDTEIL = getenv("SDTEIL"); if (getenv("RAUSCH")) RAUSCH = atof(getenv("RAUSCH")); if (getenv("SDGROESSE")) SDGROESSE = strtoull(getenv("SDGROESSE"), 0, 10); if (getenv("AGC")) { int a, b; sscanf(getenv("AGC"), "%d,%d", &a, &b); Wire1.agc = a; Wire.agc = b; }
   if (getenv("STATUS")) { int a, b; sscanf(getenv("STATUS"), "%d,%d", &a, &b); Wire1.status = 0x20 | a; Wire.status = 0x20 | b; }
   if (getenv("TASTE")) { int p; double a, d; sscanf(getenv("TASTE"), "%d,%lf,%lf", &p, &a, &d); DRUCKE.push_back({p, a * 1e6, a * 1e6 + d * 1000}); }   // schon beim Einschalten: GPIO, ab s, Dauer ms
   const char* sm = getenv("SDM"); int sp[4] = {5, 18, 19, 23}; for (int k = 0; k < 4; k++) AUSSEN[sp[k]] = sm ? sm[k] - '0' : SDDA ? 1 : 0;

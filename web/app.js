@@ -717,8 +717,53 @@ $('#csv').addEventListener('click', () => {
   say(`CSV mit ${rows.length - 1} Zeilen (200 Hz, Dezimalkomma, Semikolon) gespeichert`);
 });
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!window.LOGGER && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 document.fonts?.ready.then(() => { if (cur) refresh(); });
+
+// ---------- Auswertung direkt auf dem Logger (Seite /auswertung, siehe tools/seiten_bauen.py) ----------
+// Lädt in einem Rutsch und macht nach einem Funkabriss an derselben Stelle weiter.
+async function ladeStueckweise(url, melde) {
+  let teile = [], da = 0, ganz = 0, fehl = 0;
+  const pause = ms => new Promise(r => setTimeout(r, ms)), ende = t => Object.assign(new Error(t), { ende: true });
+  while (!ganz || da < ganz) {
+    const a = new AbortController(); let uhr = setTimeout(() => a.abort(), 12000);
+    try {
+      const r = await fetch(url, { headers: da ? { Range: `bytes=${da}-` } : {}, signal: a.signal, cache: 'no-store' });
+      if (r.status === 409) throw ende('Am Logger läuft gerade eine Aufnahme. Erst beenden.');
+      if (r.status === 404) throw ende('Diese Aufnahme gibt es auf dem Logger nicht mehr.');
+      if (!r.ok) throw new Error();
+      if (da && r.status !== 206) { teile = []; da = 0; }
+      const cr = r.headers.get('Content-Range'); ganz = cr ? +cr.split('/')[1] : +r.headers.get('Content-Length');
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        teile.push(value); da += value.length; fehl = 0; melde(da, ganz);
+        clearTimeout(uhr); uhr = setTimeout(() => a.abort(), 12000);
+      }
+    } catch (e) { if (e.ende) throw e; } finally { clearTimeout(uhr); }
+    if (!ganz || da < ganz) { if (++fehl > 10) throw new Error('Verbindung zum Logger abgerissen. Näher herangehen und noch einmal versuchen.'); melde(da, ganz, true); await pause(300 * fehl); }
+  }
+  const aus = new Uint8Array(da); let o = 0; for (const x of teile) { aus.set(x, o); o += x.length; }
+  return aus.buffer;
+}
+async function vomLogger(name) {
+  try {
+    const buf = await ladeStueckweise('/dl?f=/' + encodeURIComponent(name), (da, ganz, abriss) => status(`${name} wird geladen: ${ganz ? Math.floor(da / ganz * 100) + ' %' : ''}${abriss ? ', Verbindung stockt …' : ''}`));
+    status('Wird ausgewertet …'); await new Promise(r => setTimeout(r, 30));
+    addRun(parseBin(buf), name, false); status('');
+    $('#verlauf').scrollIntoView();
+  } catch (err) { status(err.message, true); }
+}
+const status = (t, fehler) => { const m = $('#msg'); clearTimeout(say.t); m.textContent = t; m.classList.toggle('fehler', !!fehler); };
+async function startLogger() {
+  document.body.classList.add('logger');
+  try {   // Federweg und Dämpferhub stehen am Logger, solange hier noch nichts eingestellt wurde
+    const j = await (await fetch('/live')).json();
+    if (!localStorage.getItem(LS.cfg)) { if (j.front?.hub) cfg.front.hub = j.front.hub; if (j.rear?.hub) cfg.rear.stroke = j.rear.hub; fillCfg(); }
+  } catch (e) {}
+  const f = new URLSearchParams(location.search).get('f');
+  if (f && /^RUN_\d{4}\.BIN$/.test(f)) vomLogger(f); else status('Keine Aufnahme gewählt. Zurück zum Logger und dort auf „Auswerten“ tippen.');
+}
 
 // ---------- Start ----------
 let lastW = 0;
@@ -728,6 +773,6 @@ const mq = matchMedia('(prefers-color-scheme: dark)');
 mq.addEventListener?.('change', refresh);
 new MutationObserver(refresh).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 readColors();
-addRun(makeDemo(7), 'Demo-Lauf', true);
+if (window.LOGGER) startLogger(); else addRun(makeDemo(7), 'Demo-Lauf', true);
 renderHistory();
 }

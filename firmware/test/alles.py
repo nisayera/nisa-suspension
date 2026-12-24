@@ -46,7 +46,7 @@ def info(*n):
 
 def soll(n, ok, t=''):
     global F
-    print(('ok     ' if ok else 'FEHLER ') + n, '' if ok else '\n' + str(t)[:6000])
+    print(('ok     ' if ok else 'FEHLER ') + n, '' if ok else '\n' + str(t)[:6000] if os.environ.get('LANG_AUS') else '\n' + str(t)[:900])
     F += not ok
 
 
@@ -272,6 +272,39 @@ def einrichten():
 
 
 @teil
+def einbau():
+    def ablauf(vorn, hinten=150, *mehr, box=0, dreh='22', **env):
+        neu(); c, o = sim(f'post=/hub?ch=front&box={box}', f'post=/hub?ch=rear&box={box}', f'vorn={vorn}', f'hinten={hinten}', 'post=/marke?ch=front', 'post=/marke?ch=rear', 'live', 'vorn=0,2', 'hinten=0,2', 'live', 'nullen', 'live', 'warte=1', *mehr, DREH=dreh, **env)
+        return c, o, live(o)
+    # ausgezogene Länge bei ausgefederter Gabel -> Urteil. V2: 190 bis 285 mm, V1: 185 bis 195 mm bei 180 mm Federweg
+    for box, laenge, muss in ((0, 240, 'Passt, Reserve 50 mm. Voll eingefedert bleiben 60 mm bis zum Anschlag, ausgefedert 50 mm Schnur auf der Rolle.'), (0, 190.5, 'Passt, Reserve 11 mm'), (0, 284.4, 'Passt, Reserve 6 mm'), (0, 170, 'Box 20 mm tiefer setzen'), (0, 289, 'Box 4 mm höher setzen'),
+                              (1, 190, 'Passt, Reserve 10 mm'), (1, 178, 'Box 7 mm tiefer setzen'), (1, 199, 'Box 4 mm höher setzen')):
+        c, o, l = ablauf(laenge, box=box, dreh='22' if box == 0 else '11'); f = l[2]['front']
+        soll(f'Einbau-Check Box {"V2" if box == 0 else "V1"}, {laenge} mm ausgezogen: {f["eint"][:46]}', c == 0 and l[0]['front']['mark'] and l[0]['front']['aus'] == 0 and abs(l[1]['front']['aus'] - laenge) < .2 and l[1]['front']['eint'].startswith(muss) and abs(f['aus'] - laenge) < .2 and f['eint'].startswith(muss) and f['ein'] == muss.startswith('Passt') and not f['mark'], o)
+    for dreh in ('11', '22', '12', '21'):   # die Richtung steht nach dem Check ohne Einfedern fest, auch nach einem Neustart
+        c, o, l = ablauf(240, 150, 'vorn=50', 'hinten=20', 'live', dreh=dreh); c1, o1 = sim('live', 'halt=50', 'live', DREH=dreh); n = live(o1)
+        soll(f'nach dem Einbau-Check steht die Drehrichtung fest (hinten V{dreh[0]}, vorne V{dreh[1]}), Ergebnis bleibt gespeichert', c == c1 == 0 and l[2]['front']['ri'] == l[2]['rear']['ri'] == 1 and abs(l[3]['front']['mm'] - 50) < .1 and abs(l[3]['rear']['mm'] - 20) < .1
+             and abs(n[0]['front']['aus'] - 240) < .2 and abs(n[0]['rear']['aus'] - 150) < .2 and abs(n[1]['front']['mm'] - 50) < .1, o + o1)
+    c, o, l = ablauf(240, 60); soll('Dämpfer zu kurz ausgezogen: ' + l[2]['rear']['eint'], 'Box 15 mm weiter weg vom Einhängepunkt setzen oder die Schnur 15 mm kürzer' in l[2]['rear']['eint'], o)
+    neu(); c, o = sim('vorn=240', 'post=/marke?ch=front', 'post=/zero?ch=front', 'live'); soll('Nullpunkt bei noch eingezogener Schnur wird abgelehnt', '409 Die Schnur ist noch eingezogen' in o and not live(o)[0]['front']['zero'], o)
+    c, o, l = ablauf(240, 150, 'vorn=3', 'post=/zero?ch=front', 'live', 'vorn=30', 'post=/zero?ch=front', 'live')
+    soll('Nullpunkt 3 mm nachgestellt: Länge zieht mit. 27 mm verschoben: Check gilt nicht mehr', abs(l[3]['front']['aus'] - 237) < .2 and l[4]['front']['aus'] == 0, o)
+    neu(); c, o = sim('vorn=240', 'post=/marke?ch=front', 'stoer=.2,.6', 'vorn=0,1.5', 'live', 'post=/zero?ch=front', 'live'); l = live(o); soll('Sensor war beim Ausziehen kurz weg: lieber kein Ergebnis als ein falsches', not l[0]['front']['mark'] and l[1]['front']['aus'] == 0 and l[1]['front']['zero'], o)
+    neu(); c, o = sim('post=/hub?ch=front&mm=170,5', 'post=/hub?ch=front&mm=5', 'post=/hub?ch=front&box=7', 'post=/hub?ch=rear&mm=300', 'live'); c1, o1 = sim('live'); l = live(o1)[0]
+    soll('Federweg eintragen, mit Dezimalkomma, Unsinn ablehnen', re.findall(r'-> (\d+)', o) == ['200', '400', '400', '200'] and l['front']['hub'] == 170.5 and l['rear']['hub'] == 300, o + o1)
+    d = open('/tmp/fw/RUN_0001.BIN', 'rb').read(32) if not sim('fahrt=5', 'dl=/RUN_0001.BIN')[0] else b''; soll('Federwege stehen im Kopf der Aufnahme', struct.unpack('<4H', d[21:29]) == (1705, 3000, 0, 0) and d[29] == 0x11, d)
+
+
+@teil
+def magnet():
+    for a, st, sig, wort, led in ((64, 0, 3, 'gut', 0), (100, 0, 3, 'gut', 0), (112, 0, 2, 'grenzwertig, etwas schwach', 0), (128, 0x10, 1, 'zu schwach', 1), (127, 0, 1, 'zu schwach', 1), (8, 0, 4, 'grenzwertig, etwas stark', 0), (0, 8, 5, 'zu stark', 1)):
+        neu(); c, o = sim('test', 'live', 'led=3', AGC=f'{a},64', STATUS=f'{st},0'); l = live(o)[0]; blinkt = int(re.search(r'wechsel (\d+)', o)[1]) > 20
+        soll(f'Magnet, Signalwert {a}: {wort}', c == 0 and l['front']['sig'] == sig and l['front']['st'] == wort and f'Magnet Gabel: {wort} (Signalwert {a}' in o and bool(l['front']['rat']) == (sig != 3) and blinkt == bool(led), o)
+    neu(); c, o = sim('warte=2', 'live', 'test', DIRLOSE=1); l = live(o)[0]; soll('DIR nicht an GND: wird erkannt und benannt', l['front']['sig'] == 6 and 'DIR auf der Platine an GND löten' in l['front']['rat'] and l['rear']['sig'] == 3, o)
+    neu(); c, o = sim('nullen', 'fahrt=60', 'live', RAUSCH=.7); soll('  harte Fahrt löst das nicht aus', live(o)[0]['front']['sig'] == 3, o)
+
+
+@teil
 def sd_karte():
     neu(); c, o = sim('nullen', 'fahrt=40', 'files', MITSD=1); c2, j = js('RUN_0001.BIN'); soll('mit SD-Karte', c == 0 and c2 == 0 and '"store":"SD"' in o, o + j); print('   ', j.strip())
     # Wackelkontakt an den Steckern: 0,3 s weg. Alte Firmware: der Rest der Fahrt war verloren
@@ -303,6 +336,11 @@ def sensor_haengt():
     for wer, heil, x in (('Dämpfer', 'front', 'h'), ('Gabel', 'rear', 'v')):
         neu(); c, o = sim('nullen', f'haengt={x},5,20', 'fahrt=40', 'dl=/RUN_0001.BIN', 'live'); i = info('RUN_0001.BIN')[0]; c2, j = js('RUN_0001.BIN'); f = [float(v) for v in re.findall(r'max ([\d.]+)', j)]
         soll(f'{wer}-Kabel blockiert 20 s lang: der andere Sensor misst richtig weiter, danach kommt {"die" if x == "v" else "der"} {wer} zurück', c == 0 and i['bad'][heil] < 60 and f[0 if heil == 'front' else 1] < 12 and i['luecken'] <= 14 and abs(live(o)[0]['rear']['mm'] - 16) < .2 and abs(live(o)[0]['front']['mm'] - 35) < .2, o + j + str(i))
+
+
+@teil
+def seiten():
+    r = subprocess.run([sys.executable, '../../tools/seiten_bauen.py', '--pruefen'], capture_output=True, text=True); soll('eingebettete Seiten passen zum Quelltext', r.returncode == 0, r.stdout + r.stderr)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="de"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fahrwerk-Logger</title>
+<link rel="icon" href="data:,"><meta name="theme-color" content="#0a0e12"><meta name="format-detection" content="telephone=no">
+<style>
+:root{color-scheme:dark;--bg:#0a0e12;--k:#111820;--k2:#17202a;--l:#263241;--t:#eef2f6;--m:#9aa7b5;--or:#ff7a40;--bl:#35c7e2;--ok:#4fd08a;--warn:#ffb54a;--bad:#ff8090}
+*{box-sizing:border-box;min-width:0}
+body{font:17px/1.45 system-ui,sans-serif;margin:0;background:var(--bg);color:var(--t);-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+main{max-width:640px;margin:0 auto;padding:14px 14px calc(90px + env(safe-area-inset-bottom))}
+h1{font-size:19px;margin:0;font-weight:700}h2{font-size:20px;margin:26px 0 10px}h3{font-size:17px;margin:0 0 6px}p{margin:0 0 10px}
+.kopf{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:2px 2px 12px}
+.k{background:var(--k);border:1px solid var(--l);border-radius:16px;padding:16px;margin-bottom:12px}
+.s{color:var(--m);font-size:15px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.fett{font-weight:700}
+#state{font-size:25px;font-weight:700;line-height:1.2}
+button,.b{font:600 17px/1.25 system-ui,sans-serif;min-height:50px;border-radius:13px;border:1px solid var(--l);background:var(--k2);color:var(--t);padding:8px 16px;cursor:pointer;touch-action:manipulation;display:inline-flex;align-items:center;justify-content:center;text-align:center;text-decoration:none}
+button.p,.b.p{background:var(--or);color:#1a0b03;border-color:var(--or)}button:disabled{opacity:.38}button:active:not(:disabled),.b:active{filter:brightness(1.18)}
+button:focus-visible,.b:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--bl);outline-offset:2px}
+.voll{width:100%}#big{min-height:78px;font-size:23px;margin-top:14px}#pin{margin-top:10px;min-height:58px}
+.hin{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:#2b2110;color:var(--warn);font-weight:600;font-size:16px}
+.zeile{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.nm{font-weight:700;font-size:18px}.front .nm{color:var(--bl)}.rear .nm{color:var(--or)}
+.v{font-size:44px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}.v small{font-size:19px;font-weight:600;color:var(--m)}
+.bar{position:relative;height:16px;border-radius:8px;background:var(--k2);overflow:hidden;margin:12px 0 8px}
+.bar i{position:absolute;inset:0 auto 0 0;width:0;background:var(--c);border-radius:8px}.bar u{position:absolute;top:0;bottom:0;background:#ffffff2e}.bar em{position:absolute;top:0;bottom:0;width:3px;background:#fff;left:-5px}
+.front{--c:var(--bl)}.rear{--c:var(--or)}
+details{border-top:1px solid var(--l);margin-top:12px}summary{cursor:pointer;font-weight:600;min-height:50px;display:flex;align-items:center;gap:8px;list-style:none}summary::-webkit-details-marker{display:none}summary::before{content:"";width:9px;height:9px;border:solid var(--m);border-width:0 2.5px 2.5px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}details[open]>summary::before{transform:rotate(45deg)}
+details details{margin-top:6px}
+.st{border:1px solid var(--l);border-radius:13px;padding:14px;margin-bottom:12px;background:#0d131a}
+.gross{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+label{display:block;color:var(--m);font-size:15px}input,select{display:block;width:100%;margin-top:4px;font:600 18px system-ui;min-height:50px;border-radius:12px;border:1px solid var(--l);background:var(--bg);color:var(--t);padding:6px 12px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+.f{border-top:1px solid var(--l);padding:12px 0}.f:first-child{border-top:0;padding-top:2px}.f .g{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:8px;margin-top:10px}.f .g>*{padding:8px 6px;font-size:16px}
+a{color:var(--bl)}
+#msg{position:fixed;left:14px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));max-width:612px;margin:0 auto;background:var(--t);color:var(--bg);border-radius:13px;padding:14px 16px;font-weight:600;z-index:9}
+#sag{position:fixed;inset:0;background:var(--bg);z-index:8;overflow:auto;padding:22px 18px}#sag>div{max-width:600px;margin:0 auto}#sag .v{font-size:56px}#sagt{font-size:25px;font-weight:700;line-height:1.25;min-height:2.5em;margin:14px 0 18px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><main>
+<div class="kopf"><h1>Fahrwerk-Logger</h1><span class="s" id="netz">verbinde …</span></div>
+<section class="k"><div id="state" role="status">–</div><div class="s" id="sub"></div><div class="hin" id="hin" hidden></div>
+<button id="big" class="p voll" disabled>Aufnahme starten</button><button id="pin" class="voll" hidden>Pin setzen</button></section>
+<div id="chs"></div>
+<button id="sagb" class="voll">Sag messen</button>
+<h2>Aufnahmen</h2><section class="k"><div id="files"><p class="s">Wird geladen …</p></div><p class="s" id="sd" style="margin:10px 0 0"></p>
+<button id="all" class="voll" style="margin-top:12px" hidden>Alle löschen</button><button id="sdb" class="voll" style="margin-top:12px" hidden>SD-Karte suchen</button></section>
+<p class="s">Ohne Handy: <b>BOOT</b> am ESP32 kurz drücken startet, nochmal kurz setzt einen Pin, 2 Sekunden halten beendet.</p>
+<p class="s"><a href="/test">Anschlusstest</a> · Firmware <span id="fw"></span></p>
+</main>
+<div id="sag" role="dialog" aria-modal="true" aria-label="Sag messen" hidden><div><h1>Sag messen</h1><div id="sagt" role="status"></div><div id="sagv"></div>
+<div class="g2" style="margin-top:20px"><button id="sagn">Nochmal</button><button id="sagz" class="p">Schließen</button></div></div></div>
+<div id="msg" role="status" hidden></div>
+<script>
+const $=i=>document.getElementById(i),z=(x,n=1)=>Number(x).toFixed(n).replace('.',','),
+KAN={front:{name:'Gabel',ziel:[15,20],weg:'Federweg (mm)',mess:'am Standrohr',feder:p=>'Luftdruck '+(Math.abs(p)>10?'erst einmal 10':'etwa '+Math.abs(p))+' % '+(p>0?'erhöhen':'senken')+', dann neu messen'},
+rear:{name:'Dämpfer',ziel:[25,32],weg:'Dämpferhub (mm)',mess:'am Dämpfer',feder:p=>'Die Feder müsste etwa '+Math.abs(p)+' % '+(p>0?'härter':'weicher')+' sein'}};
+let J=null,rec=false,pk={front:0,rear:0},rn={},fehl=0,uhr=false,mt;
+function say(t){const m=$('msg');m.textContent=t;m.hidden=false;clearTimeout(mt);mt=setTimeout(()=>m.hidden=true,6000)}
+async function hole(u,o={},ms=6000){const a=new AbortController(),t=setTimeout(()=>a.abort(),ms);try{return await fetch(u,{...o,signal:a.signal})}finally{clearTimeout(t)}}
+async function post(u,ok){try{const r=await hole('/'+u,{method:'POST'},20000),t=await r.text();if(!r.ok)say(t||'Das ging nicht');else if(ok)say(t=='ok'?ok:t);await live();return r.ok}catch(e){say('Keine Verbindung zum Logger');return false}}
+function mmss(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+
+// ---- Gabel und Dämpfer
+$('chs').innerHTML=Object.keys(KAN).map(c=>{const k=KAN[c];return `<section class="k ${c}" id="${c}">
+<div class="zeile"><span class="nm">${k.name}</span><span class="v" id="${c}v">–</span></div>
+<div class="bar" id="${c}bar" hidden><u style="left:${k.ziel[0]}%;width:${k.ziel[1]-k.ziel[0]}%"></u><i id="${c}b"></i><em id="${c}p"></em></div>
+<div class="s" id="${c}s"></div><div class="hin" id="${c}w" hidden></div>
+<details id="${c}d"><summary>Einrichten</summary>
+<div class="g2" style="margin-bottom:12px"><label>${k.weg}<input id="${c}h" inputmode="decimal"></label><label>Sensor-Box<select id="${c}x"><option value="0">V2</option><option value="1">V1</option></select></label></div>
+<p class="hin" id="${c}g" style="margin:0 0 12px" hidden></p>
+<div class="st"><h3>Einbau-Check</h3>
+<div id="${c}a"><p class="s">Zeigt, ob die Box in der richtigen Höhe sitzt, und setzt den Nullpunkt gleich mit.</p><p>1. Schnur aushängen und langsam ganz einziehen lassen, bis die Perle anliegt.</p><button class="p voll" data-t="marke" data-c="${c}">Perle liegt an</button></div>
+<div id="${c}m" hidden><p>2. Schnur einhängen und das Rad anheben, bis ${c=='front'?'die Gabel':'der Dämpfer'} ganz ausgefedert ist.</p><div class="s">Ausgezogen, Ziel <span id="${c}lz"></span></div><div class="gross" id="${c}l">0 mm</div><p id="${c}lt" class="fett" style="min-height:3em;margin-top:6px"></p><div class="g2"><button data-t="ab" data-c="${c}">Abbrechen</button><button class="p" data-t="null" data-c="${c}">Nullpunkt setzen</button></div></div>
+<p id="${c}e" class="fett" style="margin:12px 0 0" hidden></p></div>
+<div class="st" id="${c}n"><h3>Nur Nullpunkt</h3><p>Rad anheben, ganz ausgefedert. Danach einmal kräftig einfedern, daran erkennt der Logger die Drehrichtung.</p><button class="voll" data-t="null" data-c="${c}">Nullpunkt setzen</button><p id="${c}r" class="fett" style="margin:10px 0 0" hidden></p></div>
+<details><summary>Weg stimmt nicht genau</summary><p class="s">Nur bei mehr als 3 mm Abweichung: weit einfedern, halten, ${k.mess} den Weg messen und eintragen, solange es eingefedert ist.</p><div class="g2"><label>Gemessener Weg (mm)<input id="${c}k" inputmode="decimal"></label><button data-t="cal" data-c="${c}">Übernehmen</button></div>
+<p class="s" id="${c}i" style="margin-top:12px"></p><button class="voll" data-t="reset" data-c="${c}">Einrichtung löschen</button></details>
+</details></section>`}).join('');
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-t]');if(!b)return;const c=b.dataset.c,k=KAN[c].name,t=b.dataset.t;b.disabled=true;
+if(t=='marke')await post('marke?ch='+c);
+if(t=='ab')await post('marke?ch='+c+'&aus=1');
+if(t=='null'){pk[c]=0;await post('zero?ch='+c,k+': Nullpunkt gesetzt')}
+if(t=='cal')await post('cal?ch='+c+'&mm='+encodeURIComponent($(c+'k').value),'Gespeichert');
+if(t=='reset'&&confirm('Nullpunkt und Einbau-Check für '+k+' löschen?'))await post('reset?ch='+c,'Gelöscht');
+b.disabled=false});
+for(const c in KAN){$(c+'h').addEventListener('change',e=>post('hub?ch='+c+'&mm='+encodeURIComponent(e.target.value),'Gespeichert'));$(c+'x').addEventListener('change',e=>post('hub?ch='+c+'&box='+e.target.value,'Gespeichert'))}
+const zu=(id,x)=>{$(id).hidden=!x},txt=(id,t,cl)=>{const e=$(id);if(e.textContent!==t)e.textContent=t;if(cl!=null)e.className=cl};
+const auf={},zug={};
+function kanal(c,q){const k=KAN[c],an=q.on&&q.zero;
+if(rn[c]!=null&&q.rn!=rn[c]&&q.ri)say(k.name+': Drehrichtung erkannt');rn[c]=q.rn;
+if(q.da&&!q.zero&&!auf[c]){auf[c]=1;$(c+'d').open=true}
+$(c+'v').innerHTML=!q.on?'–':q.zero?z(q.mm)+' <small>mm</small>':z(q.deg)+' <small>Grad</small>';
+zu(c+'bar',an);
+if(an){pk[c]=Math.max(pk[c],q.mm);const p=x=>Math.max(0,Math.min(100,x/q.hub*100));$(c+'b').style.width=p(q.mm)+'%';$(c+'p').style.left='calc('+p(pk[c])+'% - 3px)'}
+txt(c+'s',!q.da?'Kein Sensor angeschlossen':!q.on?'Sensor antwortet nicht':!q.zero?'Noch nicht eingerichtet':Math.round(q.mm/q.hub*100)+' % · größter Wert '+z(pk[c],0)+' mm · '+(q.sig==3?'Magnet gut':q.sig==2||q.sig==4?'Magnet grenzwertig':'Magnet '+q.st));
+const w=q.da&&![2,3,4].includes(q.sig)?'Magnet '+q.st+'. '+q.rat:q.zero&&q.aus>0&&!q.ein&&!q.mark?q.eint:'';
+zu(c+'w',w);txt(c+'w',w);
+zu(c+'a',!q.mark);zu(c+'m',q.mark);zu(c+'n',!q.mark);
+if(q.mark){const g=zug[c]||(zug[c]={a:q.aus,t:Date.now()});if(Math.abs(g.a-q.aus)>1.5){g.a=q.aus;g.t=Date.now()}const steht=q.aus>=20&&Date.now()-g.t>900;
+txt(c+'l',z(q.aus,0)+' mm');txt(c+'lz',z(q.min,0)+' bis '+z(q.max,0)+' mm');txt(c+'lt',q.aus<20?'Jetzt einhängen.':steht?q.eint:'Weiter ziehen und einhängen …','fett '+(!steht?'s':q.ein?'ok':'warn'))}
+zu(c+'e',!q.mark&&q.aus>0);if(q.aus>0)txt(c+'e',q.eint,'fett '+(q.ein?'ok':'warn'));
+zu(c+'r',q.zero);if(q.zero)txt(c+'r',q.ri?'Eingerichtet, Drehrichtung erkannt.':'Nullpunkt steht. Jetzt einmal kräftig einfedern.','fett '+(q.ri?'ok':'warn'));
+if(document.activeElement!==$(c+'h'))$(c+'h').value=String(q.hub).replace('.',',');if(document.activeElement!==$(c+'x'))$(c+'x').value=q.box;
+zu(c+'g',q.sig==2||q.sig==4);txt(c+'g','Magnet '+q.st+'. '+q.rat);
+txt(c+'i',z(q.per)+' mm je Umdrehung · Signalwert '+q.agc+' von 128 · Lesefehler '+q.err)}
+
+// ---- Status
+async function live(){const j=await (await hole('/live'+(uhr?'':'?ms='+Date.now()))).json();J=j;uhr=j.uhr;fehl=0;const lief=rec;rec=j.rec;
+txt('netz','verbunden','s ok');
+txt('state',rec?'Aufnahme läuft  '+mmss(j.dur):j.sdok?'Bereit':'Kein Speicher',rec?'':j.sdok?'ok':'bad');$('state').style.color=rec?'var(--or)':'';
+const min=Math.floor(j.free/j.perSec/60),st=j.store=='Flash'?'Interner Speicher':'SD-Karte';
+txt('sub',(rec?j.file.slice(1,9)+' · '+(j.pins==1?'1 Pin':j.pins+' Pins')+' · ':'')+(j.sdok?st+', noch '+(min>=600?'viele Stunden':min>=120?Math.floor(min/60)+' h':min+' min'):'')+(j.dropped?' · '+j.dropped+' Messwerte verloren':'')+(rec&&j.auss?' · Karte war '+j.auss+'x kurz weg':''),'s'+(rec&&min<3?' warn':''));
+zu('hin',j.hin);txt('hin',j.hin);
+txt('big',rec?'Aufnahme beenden':'Aufnahme starten');$('big').disabled=!j.sdok;zu('pin',rec);$('sagb').disabled=rec||!['front','rear'].some(c=>j[c].on&&j[c].zero);
+kanal('front',j.front);kanal('rear',j.rear);txt('fw',j.fw||'');if(lief&&!rec)files();if(!$('sag').hidden)sagTakt()}
+async function takt(){if(!document.hidden)try{await live()}catch(e){if(++fehl>1){txt('netz','keine Verbindung','s bad');txt('state','Keine Verbindung','bad');txt('sub','Ist das Handy noch im WLAN „Fahrwerk-Logger“? Die Aufnahme läuft auch ohne Handy weiter.')}}setTimeout(takt,rec?500:150)}
+$('big').onclick=async()=>{if(rec&&!confirm('Aufnahme beenden?'))return;$('big').disabled=true;await post(rec?'stop':'start?ms='+Date.now());files()};
+$('pin').onclick=()=>post('pin','Pin gesetzt');
+
+// ---- Aufnahmen
+const wann=t=>{const d=new Date(t*1000),h=new Date(),g=new Date(h-864e5),u=d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});return (d.toDateString()==h.toDateString()?'heute':d.toDateString()==g.toDateString()?'gestern':d.toLocaleDateString('de-DE',{day:'numeric',month:'numeric'}))+', '+u+' Uhr'};
+async function files(){try{const j=await (await hole('/files',{},15000)).json();
+txt('sd',j.sd?(j.store=='Flash'?'Interner Speicher. Ist er voll, zuerst herunterladen, dann löschen.':'SD-Karte: '+z(j.free/1e9)+' GB frei'):'Kein Speicher gefunden');
+zu('sdb',j.store!='SD');zu('all',j.store=='Flash'&&j.files.length>1);
+$('files').innerHTML=j.files.map(f=>{const n=f.n.slice(1),nr=+n.slice(4,8);return `<div class="f"><div class="zeile"><b>Fahrt ${nr}</b><span class="s">${f.d?mmss(f.d)+' min · ':''}${z(f.s/1e6)} MB</span></div><div class="s">${f.t?wann(f.t):n}</div><div class="g"><a class="b p" href="/auswertung?f=${n}">Auswerten</a><a class="b" href="/dl?f=/${n}" download="${n}">Laden</a><button data-del="/${n}" aria-label="Fahrt ${nr} löschen">Löschen</button></div></div>`}).join('')+(j.alle>j.files.length?`<p class="s">und ${j.alle-j.files.length} ältere auf der Karte</p>`:'')||'<p class="s" style="margin:0">Noch keine Aufnahmen</p>'}catch(e){}}
+async function weg(u){say('Wird gelöscht, das kann ein paar Sekunden dauern …');try{const r=await hole(u,{method:'POST'},60000);say(r.ok?'Gelöscht':await r.text())}catch(e){say('Keine Verbindung zum Logger')}files()}
+$('files').onclick=e=>{const n=e.target.dataset.del;if(n&&confirm('Fahrt '+ +n.slice(5,9)+' löschen?'))weg('/del?f='+encodeURIComponent(n))};
+$('all').onclick=()=>{if(confirm('Wirklich alle Aufnahmen löschen? Was nicht heruntergeladen ist, ist dann weg.'))weg('/delall')};
+$('sdb').onclick=async()=>{say('Karte wird gesucht …');await post('sd','SD-Karte gefunden');files()};
+
+// ---- Sag messen: aufsitzen, stillhalten. Sobald beide Werte 3 s ruhig sind, steht das Ergebnis da
+let sagL=[],sagF=false;
+function sagAuf(){sagL=[];sagF=false;$('sag').hidden=false;$('sagz').focus();sagTakt()}
+function sagTakt(){if(sagF||!J)return;const ks=Object.keys(KAN).filter(c=>J[c].on&&J[c].zero),t=Date.now();sagL.push({t,front:J.front.mm,rear:J.rear.mm});sagL=sagL.filter(q=>t-q.t<3200);
+const w=c=>{const a=sagL.map(q=>q[c]);return{m:a.reduce((x,y)=>x+y,0)/a.length,d:Math.max(...a)-Math.min(...a)}},belastet=ks.every(c=>J[c].mm>J[c].hub*.05),ruhig=ks.every(c=>w(c).d<J[c].hub*.02),lang=sagL.length>8&&t-sagL[0].t>2800;
+if(belastet&&ruhig&&lang){sagF=true;navigator.vibrate&&navigator.vibrate(200)}
+txt('sagt',sagF?'Fertig.':belastet?(ruhig?'Gut so, stillhalten …':'Stillhalten …'):'Aufsitzen, Füße auf die Pedale. Die Messung startet von selbst.');
+$('sagv').innerHTML=ks.map(c=>{const k=KAN[c],m=sagF?w(c).m:J[c].mm,p=m/J[c].hub*100,[a,b]=k.ziel,g=p>=a-.5&&p<=b+.5,f=Math.round(85*(p/((a+b)/2)-1));return `<div class="k ${c}"><div class="zeile"><span class="nm">${k.name}</span><span class="v">${z(p,0)} <small>%</small></span></div><div class="s">${z(m)} mm · Ziel ${a} bis ${b} %</div>${sagF?`<p class="fett ${g?'ok':'warn'}" style="margin:8px 0 0">${g?'Passt.':(p>b?'Zu tief: ':'Zu hoch: ')+k.feder(f)+'.'}</p>`:''}</div>`}).join('')}
+$('sagb').onclick=sagAuf;$('sagn').onclick=sagAuf;$('sagz').onclick=()=>{$('sag').hidden=true;$('sagb').focus()};
+addEventListener('keydown',e=>{if(e.key=='Escape')$('sag').hidden=true});
+takt();files();
+</script></body></html>
