@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Federlehre: zwei Bahnen fuer die beiden Enden der Massbandfeder (cq). Band kommt von links, Deckelkante oben am Anschlag, Ende rechts.
+"""Federlehre: zwei Bahnen fuer die beiden Enden der Massbandfeder (cq). Band kommt von links, Ende rechts. Strich = Filzstift auf der Seite, die im Massband aussen lag (zur Wand).
 Rechts: Umriss zeigt, was weg muss (unten ueberstehende Ecke). Mitte: schraeger Schlitz, Tiefe = Laenge des Hakens, Biegung 125 Grad."""
 from box import *
 LX, TH = 44.0, 5.0                    # Laenge, Dicke
@@ -12,7 +12,7 @@ def text(t, h, x, y, z, tief=0.4): return cq.Workplane('XY', origin=(x, y, z-tie
 def federlehre(b=FEDER_B, schrift=True):
     hb = BAHN+AN; w = box(0, LX, 0, 2*hb, 0, TH)
     w = w.edges('|Z and <X').fillet(3)
-    for i, ((zb, hk, au), name, bauch) in enumerate(zip(zungen(b), ('INNEN', 'AUSSEN'), ('Bauch oben', 'Bauch unten'))):
+    for i, ((zb, hk, au), name, bauch) in enumerate(zip(zungen(b), ('INNEN', 'AUSSEN'), ('Strich oben', 'Strich unten'))):
         y1 = (2-i)*hb-AN                                  # Anschlagkante (Deckelseite des Bands)
         w = w.union(box(3, LX, y1, y1+AN, TH-1, TH+AH).edges('>Z and |X').chamfer(0.4))
         w = w.cut(box(LX-au, LX+1, y1-BAHN-(1 if i else 0), y1-zb, -1, TH+9))          # nur die Zunge liegt auf
