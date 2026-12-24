@@ -25,14 +25,14 @@ Gleiche Messung, gut ein Drittel vom Platz. Eine Feder aus einem Rollmaßband er
 | Gedruckte Teile | 14 | 6 |
 | Schrauben und Gewindeeinsätze pro Box | 15 und 13 | 3 und 3 |
 
-**Noch nicht gedruckt und nicht gefahren.** Maße, Druckbarkeit und Festigkeit sind am Rechner geprüft, die Federkraft ist geschätzt. Firmware, Logger und Webseite sind für beide Boxen gleich, die Drehrichtung erkennt der Logger selbst. Die Anleitung ab hier beschreibt V1, die schon läuft.
+**Noch nicht gedruckt und nicht gefahren.** Maße, Druckbarkeit und Festigkeit sind am Rechner geprüft, die Federkraft ist geschätzt. Die Maßbandfeder ist ein Verschleißteil. Firmware, Logger und Webseite sind für beide Boxen gleich, die Drehrichtung erkennt der Logger selbst. Die Anleitung ab hier beschreibt V1, die schon läuft.
 
 ![Die Box V2 zerlegt: Schrauben, Deckel, Feder, Lager, Rotor, Gehäuse, Platine und Sattel](docs/img/v2-explosion.webp)
 
 | Auf einen Blick | |
 |---|---|
 | Messung | 1000 Hz, Gabel und Dämpfer gleichzeitig |
-| Speicher | knapp 20 Minuten im ESP32 (500 Hz), mit microSD-Karte viele Stunden (1000 Hz) |
+| Speicher | rund 50 Minuten im ESP32, mit microSD-Karte viele Stunden, beides mit 1000 Hz |
 | Federweg | Gabel bis 180 mm, Dämpfer bis 65 mm Hub |
 | Bedienung | Handy über das WLAN des Loggers, keine App nötig |
 | Druck | ohne Stützen, jede Platte passt auf 256 × 256 mm |
@@ -256,7 +256,7 @@ Beim Einschalten misst der Logger alle Leitungen und schreibt im Klartext, was f
 1. Handy mit dem WLAN **Fahrwerk-Logger** verbinden (Passwort `federweg123`) und <http://192.168.4.1> öffnen.
 2. Bei Gabel und Dämpfer muss „Magnet: OK“ stehen.
 3. Rad entlasten und für beide **Nullpunkt setzen**.
-4. Einfedern: Beide Werte müssen steigen und beim Ausfedern auf etwa 0 zurückgehen. Fertig.
+4. Einfedern: Beide Werte müssen steigen und beim Ausfedern auf etwa 0 zurückgehen. Die Drehrichtung merkt sich der Logger bei der ersten Bewegung selbst. Der **Einbau-Check** auf derselben Seite zeigt, ob der Magnet passt und wie viel Schnur noch Reserve ist.
 5. In der [Auswertung](https://nisayera.github.io/nisa-suspension/#einst) unter *Einstellungen* Federweg und Dämpferhub deines Rads eintragen.
 
 Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die Schnur eingehängt ist und niemand auf dem Rad sitzt**, sonst kann er sich um eine Umdrehung verzählen. Mehr dazu: [Kalibrierung](docs/kalibrierung.md).
@@ -264,8 +264,8 @@ Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die 
 ## 9. Fahren und auswerten
 
 1. Ruhig mit Fahrgewicht aufs Rad stellen, daraus wird der Sag berechnet. Auf der Logger-Seite **Aufnahme starten**.
-2. Abfahren. Pins für Start und Ziel setzt du auf der Seite oder mit dem Taster.
-3. Datei `RUN_xxxx.BIN` herunterladen und in der [Auswertung](https://nisayera.github.io/nisa-suspension/) öffnen. Eine GPX-Datei von Strava oder Komoot lässt sich dazuladen.
+2. Abfahren. Pins für Start und Ziel setzt du auf der Seite oder mit der BOOT-Taste am ESP32.
+3. Auf der Logger-Seite **Auswerten** tippen, das geht ohne Internet. Oder die Datei `RUN_xxxx.BIN` herunterladen und in der [Auswertung](https://nisayera.github.io/nisa-suspension/) öffnen. Eine GPX-Datei von Strava oder Komoot lässt sich dazuladen.
 4. Hinweise lesen, **eine** Einstellung ändern, noch einmal fahren, Läufe vergleichen.
 
 ![Verlauf und Kennzahlen in der Auswertung](docs/img/auswertung-verlauf.png)
@@ -277,6 +277,7 @@ Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die 
 - Histogramme für Federweg und Geschwindigkeit, getrennt nach Druck- und Zugstufe
 - Balance zwischen Gabel und Heck, Pack-down, Pogo und Wippen
 - Läufe speichern, vergleichen und mit 0 bis 10 bewerten, Profile für mehrere Räder
+- Hubzähler je Achse auf der Logger-Seite, mit Erinnerung an die Feder der Box V2
 - Tempo, Strecke, Bremsphasen und Karte aus GPS oder GPX
 - CSV-Export, Bericht als PDF, läuft offline und als App auf dem Handy
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen
