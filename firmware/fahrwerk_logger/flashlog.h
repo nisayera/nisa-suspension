@@ -7,8 +7,8 @@
   Während der Aufnahme wird nur in leere Seiten geschrieben, das dauert höchstens etwa 3 ms.
 
   Aufbau: Die Partition ist in Sektoren zu 4 KB geteilt. Jede Aufnahme beginnt an einer Sektorgrenze und liegt am Stück.
-  Erste 256 Byte: Kopf (Kennung, Nummer, Länge). Danach der Inhalt der Datei, genau so wie sie heruntergeladen wird.
-  Die Länge kommt erst beim Beenden hinein. Fehlt sie (Strom weg), wird sie aus dem Inhalt wieder ermittelt.
+  Erste 256 Byte: Kopf (Kennung, Nummer, Länge, Dauer). Danach der Inhalt der Datei, genau so wie sie heruntergeladen wird.
+  Länge und Dauer kommen erst beim Beenden hinein. Fehlen sie (Strom weg), werden sie aus dem Inhalt wieder ermittelt.
 */
 #pragma once
 #include <stdint.h>
@@ -20,7 +20,7 @@ class FlashLog {
  public:
   static const uint32_t SEC = 4096, KOPF = 256, STUECK = 128;
   static const uint32_t MAGIC0 = 0x4153494EUL, MAGIC1 = 0x31434552UL;   // "NISA" "REC1"
-  struct Eintrag { uint32_t sektor; uint32_t laenge; uint16_t nr; };    // laenge = Bytes der Datei
+  struct Eintrag { uint32_t sektor; uint32_t laenge; uint16_t nr; uint32_t dauerMs; };   // laenge = Bytes der Datei
 
   // Einlesen, abgebrochene Aufnahmen retten, alles Unbekannte (z. B. altes LittleFS) löschen. pause() lässt andere Tasks laufen.
   bool begin(const esp_partition_t* part, void (*pause)(), void (*meldung)(const char*) = nullptr) {
@@ -88,16 +88,16 @@ class FlashLog {
     }
     return true;
   }
-  void schliesse() {
+  void schliesse(uint32_t dauerMs) {
     if (!offen) return;
     offen = false;
-    uint32_t l[2] = {pos, ~pos};
+    uint32_t l[4] = {pos, ~pos, dauerMs, ~dauerMs};
     esp_partition_write(p, start * SEC + 12, l, sizeof(l));
     uint32_t k = sektoren(pos);
     for (uint32_t i = 0; i < k; i++) belegt[start + i] = 1;
     size_t i = 0;
     while (i < liste.size() && liste[i].sektor < start) i++;
-    liste.insert(liste.begin() + i, Eintrag{start, pos, aktNr});
+    liste.insert(liste.begin() + i, Eintrag{start, pos, aktNr, dauerMs});
   }
   bool lies(const Eintrag& e, uint32_t ab, void* ziel, uint32_t len) const {
     if (ab + len > e.laenge) return false;
@@ -157,30 +157,41 @@ class FlashLog {
     }
     return true;
   }
+  // Am Inhalt entlanggehen: 32 Byte Dateikopf, dann Stücke mit je 8 Byte Kopf. Liefert das Ende des letzten Stücks und die Dauer
+  uint32_t durchlaufe(uint32_t s, uint32_t grenze, uint32_t& dauerMs) const {
+    uint32_t o = 0, k[2];
+    dauerMs = 0;
+    if (esp_partition_read(p, s * SEC + KOPF, k, 8) != ESP_OK || k[0] != 0x50535553UL) return 0;   // "SUSP"
+    uint32_t rate = k[1] >> 16;
+    if (!rate) rate = 1000;
+    o = 32;
+    while (o + 8 <= grenze && esp_partition_read(p, s * SEC + KOPF + o, k, 8) == ESP_OK) {
+      uint32_t anzahl = k[1] & 0xFFFF, typ = k[1] >> 16;
+      if (typ > 1 || (typ == 0 && anzahl == 0)) break;
+      uint32_t len = 8 + (typ == 0 ? anzahl * 4 : 0);
+      if (o + len > grenze) break;
+      dauerMs = k[0] / 1000 + (typ == 0 ? anzahl * 1000 / rate : 0);
+      o += len;
+    }
+    return o;
+  }
   bool leseKopf(uint32_t s, Eintrag& e) {
-    uint32_t h[5];
+    uint32_t h[7];
     if (esp_partition_read(p, s * SEC, h, sizeof(h)) != ESP_OK) return false;
     if (h[0] != MAGIC0 || h[1] != MAGIC1) return false;
     uint16_t nr = (uint16_t)h[2];
     if ((uint16_t)~nr != (uint16_t)(h[2] >> 16) || nr == 0 || nr > 9999) return false;
     uint32_t platz = (n - s) * SEC - KOPF;
     e.sektor = s; e.nr = nr;
-    if (h[3] == ~h[4] && h[3] <= platz) { e.laenge = h[3]; return true; }
-    // Strom weg während der Aufnahme: am Inhalt entlanggehen (32 Byte Dateikopf, dann Stücke mit je 8 Byte Kopf)
-    uint32_t o = 0, k[2];
-    if (esp_partition_read(p, s * SEC + KOPF, k, 4) == ESP_OK && k[0] == 0x50535553UL) {   // "SUSP"
-      o = 32;
-      while (o + 8 <= platz && esp_partition_read(p, s * SEC + KOPF + o, k, 8) == ESP_OK) {
-        uint16_t anzahl = (uint16_t)k[1], typ = (uint16_t)(k[1] >> 16);
-        if (typ > 1 || (typ == 0 && anzahl == 0)) break;
-        uint32_t len = 8 + (typ == 0 ? anzahl * 4UL : 0);
-        if (o + len > platz) break;
-        o += len;
-      }
+    if (h[3] == ~h[4] && h[3] <= platz) {
+      e.laenge = h[3];
+      if (h[5] == ~h[6]) e.dauerMs = h[5]; else durchlaufe(s, e.laenge, e.dauerMs);   // Aufnahme aus älterer Firmware
+      return true;
     }
-    if (o == 0) return false;                           // nur Kopf ohne Inhalt: wird gelöscht
-    e.laenge = o;
-    if (h[3] == 0xFFFFFFFFUL && h[4] == 0xFFFFFFFFUL) { uint32_t l[2] = {o, ~o}; esp_partition_write(p, s * SEC + 12, l, sizeof(l)); }
+    // Strom weg während der Aufnahme
+    e.laenge = durchlaufe(s, platz, e.dauerMs);
+    if (!e.laenge) return false;                        // nur Kopf ohne Inhalt: wird gelöscht
+    if (h[3] == 0xFFFFFFFFUL && h[4] == 0xFFFFFFFFUL) { uint32_t l[4] = {e.laenge, ~e.laenge, e.dauerMs, ~e.dauerMs}; esp_partition_write(p, s * SEC + 12, l, sizeof(l)); }
     return true;
   }
 };

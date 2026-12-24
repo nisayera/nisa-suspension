@@ -99,20 +99,24 @@ Vertauschte Datenkabel am SD-Modul (CS, CLK, MISO, MOSI) erkennt der Logger selb
 
 | Bauteil | ESP32 |
 |---|---|
-| Taster | GPIO 4 gegen GND (interner Pull-up, kein Widerstand nötig) |
+| Taster | **BOOT** auf dem DevKit (GPIO 0), nichts anzulöten |
+| Zweiter Taster, freiwillig | GPIO 4 gegen GND (interner Pull-up, kein Widerstand nötig) |
 | LED | GPIO 2 (Onboard-LED bei den meisten Boards) |
 
-Taster:
+Beide Taster können dasselbe:
 
 - **im Leerlauf kurz drücken:** Aufnahme starten
 - **während der Aufnahme kurz drücken:** Pin setzen, z. B. oben am Start und unten im Ziel. Auf der Webseite lässt sich dann mit einem Klick der Abschnitt zwischen zwei Pins auswählen.
 - **während der Aufnahme 2 Sekunden halten:** Aufnahme beenden
 
+BOOT nicht beim Einschalten gedrückt halten. Der ESP32 wartet dann auf neue Firmware und der Logger startet nicht.
+
 LED-Zustände:
 
-- **aus:** bereit, WLAN ist an
+- **kurzer Blitz alle 3 Sekunden:** bereit, WLAN ist an
 - **an:** Aufnahme läuft (kurz aus: Pin gesetzt)
-- **schnelles Blinken:** Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher)
+- **an, flackert jede Sekunde:** Aufnahme läuft, aber der Speicher reicht keine 2 Minuten mehr oder ein Sensor liefert nichts
+- **schnelles Blinken:** Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher). Einige Sekunden schnelles Blinken nach dem Drücken: Die Aufnahme konnte nicht starten, meist ist der Speicher voll.
 
 ## Magnet und Abstand
 
@@ -132,4 +136,4 @@ Das WLAN bleibt während der Aufnahme an. Der Messtakt läuft auf dem zweiten Pr
 
 ## GPS vom Handy
 
-Ein GPS-Modul ist nicht nötig. Nimm die Fahrt parallel mit einer Handy-App auf, die GPX exportieren kann (Strava, Komoot oder eine GPS-Logger-App). Starte die Aufnahme dabei **über die Logger-Seite am Handy**: Dann schickt das Handy die Uhrzeit mit, und die Auswertung kann die GPX-Datei sekundengenau zuordnen („GPS vom Handy (GPX) zuordnen“ im Verlauf). Wurde am Taster gestartet, legt die Auswertung den Anfang der GPX auf den Anfang der Aufnahme. Das ist dann nur ungefähr richtig.
+Ein GPS-Modul ist nicht nötig. Nimm die Fahrt parallel mit einer Handy-App auf, die GPX exportieren kann (Strava, Komoot oder eine GPS-Logger-App). **Öffne nach dem Einschalten einmal die Logger-Seite am Handy**: Dabei übernimmt der Logger die Uhrzeit und behält sie, bis er aus ist. Danach kannst du über die Seite oder am Taster starten, und die Auswertung ordnet die GPX-Datei sekundengenau zu („GPS vom Handy (GPX) zuordnen“ im Verlauf). War kein Handy verbunden, legt die Auswertung den Anfang der GPX auf den Anfang der Aufnahme. Das ist dann nur ungefähr richtig.

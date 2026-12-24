@@ -38,6 +38,12 @@ def js(*n):
     return r.returncode, r.stdout + r.stderr
 
 
+def info(*n):
+    """Eckdaten von Aufnahmen: Zeiten, Pins, Lücken"""
+    r = subprocess.run(['node', 'pruef.js', 'info', *n], capture_output=True, text=True)
+    return [json.loads(l) for l in r.stdout.splitlines()] if r.returncode == 0 else [{'fehler': r.stderr}]
+
+
 def soll(n, ok, t=''):
     global F
     print(('ok     ' if ok else 'FEHLER ') + n, '' if ok else '\n' + str(t)[:6000])
@@ -150,6 +156,57 @@ def anschlusstest():
     for z, was in (('8', 'obere Bits gesetzt'), ('9', 'Zeiger wandert')):
         neu(); c, o = sim('nullen', 'live', 'fahrt=40', 'dl=/RUN_0001.BIN', 'test', SENSOR=z + z); c2, j = js('RUN_0001.BIN')
         soll('Chip mit Eigenheit (' + was + '): Aufnahme stimmt', c == 0 and c2 == 0 and o.count('"on":true') >= 2, o + j)
+
+
+@teil
+def taster():
+    for pin, name in ((0, 'BOOT'), (4, 'GPIO 4')):
+        neu(); c, o = sim('nullen', f'taste={pin},150', 'warte=.5', 'live', f'taste={pin},150', f'taste={pin},900', 'live', f'taste={pin},2300', 'live', PRELL=1); l = live(o)
+        soll(f'{name}: kurz = Start, kurz = Pin, 2 s halten = Ende, auch mit prellendem Taster', c == 0 and [x['rec'] for x in l] == [True, True, False] and l[1]['pins'] == 2, o)
+        # beim Einschalten gedrückt (Bootloader-Griff, verklemmter Taster) darf nichts auslösen, danach geht der Taster normal
+        neu(); c, o = sim('live', 'warte=3', 'live', f'taste={pin},150', 'live', TASTE=f'{pin},0,7000'); l = live(o)
+        soll(f'{name}: beim Einschalten gedrückt löst nichts aus, danach geht er', c == 0 and [x['rec'] for x in l] == [False, False, True], o)
+    neu(); c, o = sim('live', 'warte=5', 'live', 'taste=4,150', 'live', BOOTLOW=1); l = live(o)
+    soll('BOOT liegt dauerhaft auf 0 (USB-Chip): keine Wirkung, GPIO 4 geht', c == 0 and [x['rec'] for x in l] == [False, False, True], o)
+    neu(); c, o = sim('taste=0,8000', 'warte=.5', 'live'); soll('im Leerlauf lange gehalten startet nicht', c == 0 and not live(o)[0]['rec'], o)
+    # Handy geht beim Herunterladen aus der Reichweite: loop() hängt 10 s in der Übertragung
+    neu(); c, o = sim('nullen', 'fahrt=60', 'warte=1', 'netzweg=40000', 'tasteab=4,1,200', 'dl=/RUN_0001.BIN', 'warte=.1', 'live'); l = live(o)
+    soll('Druck während eines hängenden Downloads geht nicht verloren', c == 0 and l[0]['rec'], o)
+    # Fahrt nur mit dem Taster, Uhrzeit kommt vom Handy, das vorher einmal verbunden war
+    neu(); c, o = sim('nullen', 'get=/live?ms=1797966874621', 'warte=30', 'tfahrt=40', 'dl=/RUN_0001.BIN', 'files'); c2, j = js('RUN_0001.BIN'); i = info('RUN_0001.BIN')[0]; f = json.loads(re.search(r'^files 200 (.*)$', o, re.M)[1])['files'][0]
+    soll('Fahrt nur mit BOOT: stimmt, Startzeit vom Handy auf 0,2 s genau, Dauer in der Liste', c == 0 and c2 == 0 and abs(i['epoch'] - 1797966874621 - 30000) < 400 and f['t'] == i['epoch'] // 1000 and abs(f['d'] - 42) <= 1, o + j + str(i))
+    # LED: bereit blitzt, Aufnahme leuchtet, Fehler blinkt schnell, Start ohne Platz blinkt schnell
+    neu(); c, o = sim('led=9', 'taste=0,150', 'warte=.2', 'led=5', 'agc=64,64,0,0', SENSOR='11'); a = re.findall(r'led an (\d+)% wechsel (\d+)', o)
+    neu(); c2, o2 = sim('led=5', SENSOR='00'); b = re.findall(r'led an (\d+)% wechsel (\d+)', o2)
+    soll(f'LED: bereit {a[0]}, Aufnahme {a[1]}, Fehler {b[0]}', 1 <= int(a[0][0]) <= 4 and int(a[0][1]) == 6 and a[1] == ('100', '0') and int(b[0][1]) >= 45, o + o2)
+
+
+@teil
+def download():
+    neu(); c, o = sim('nullen', 'fahrt=30', 'dl=/RUN_0001.BIN'); ganz = open('/tmp/fw/RUN_0001.BIN', 'rb').read(); g = len(ganz); teile = b''; gut = True
+    for von in range(0, g, 20011):
+        c, o = sim(f'bereich=/RUN_0001.BIN,bytes={von}-{von + 20010}'); teile += open('/tmp/fw/bereich.bin', 'rb').read(); gut = gut and 'bereich /RUN_0001.BIN 206' in o and f'bytes {von}-{min(g - 1, von + 20010)}/{g}' in o
+    soll('Download in Stücken ergibt dieselbe Datei', gut and teile == ganz, o)
+    c, o = sim(f'bereich=/RUN_0001.BIN,bytes={g - 100}-'); soll('Weiterladen ab einer Stelle bis zum Ende', open('/tmp/fw/bereich.bin', 'rb').read() == ganz[-100:] and ' 206 ' in o, o)
+    c, o = sim(f'bereich=/RUN_0001.BIN,bytes={g}-', 'bereich=/RUN_0001.BIN,bytes=-5', 'bereich=/RUN_0001.BIN,quatsch', 'bereich=/RUN_0009.BIN,bytes=0-5', 'dl=/../x', 'dl=RUN_0001.BIN')
+    soll('Bereich hinter dem Ende: 416, unverständlicher Bereich: ganze Datei, fremde Namen: 404', re.findall(r'BIN (\d{3}) |x (\d{3}) ', o) and [m for m in re.findall(r'^(?:bereich|dl) \S+ (\d{3})', o, re.M)] == ['416', '200', '200', '404', '404', '404'], o)
+    neu(); c, o = sim('nullen', 'fahrt=30', 'bereich=/RUN_0001.BIN,bytes=1000-9999', MITSD=1); ganz = open('/tmp/fw/RUN_0001.BIN', 'rb').read()
+    soll('Download in Stücken von der SD-Karte', open('/tmp/fw/bereich.bin', 'rb').read() == ganz[1000:10000], o)
+
+
+@teil
+def nummern():
+    for sd in ({}, dict(MITSD=1)):
+        w = 'SD-Karte' if sd else 'interner Speicher'
+        neu(); c, o = sim('nullen', 'fahrt=5', 'fahrt=5', 'fahrt=5', 'del=/RUN_0002.BIN', 'del=/RUN_0003.BIN', 'fahrt=5', 'del=/RUN_0004.BIN', 'del=/RUN_0001.BIN', 'fahrt=5', 'files', **sd)
+        soll(f'{w}: eine Nummer kommt auch nach dem Löschen nie zweimal vor', re.findall(r'start 200 ok /RUN_(\d+)', o) == ['0001', '0002', '0003', '0004', '0005'] and '"files":[{"n":"/RUN_0005.BIN"' in o, o)
+
+
+@teil
+def pins():
+    # Ein Pin kann der erste Eintrag in einem Speicherblock sein. 600 Pins im Abstand von 101 ms treffen jede Lage im Block (512 Werte)
+    neu(); c, o = sim('nullen', 'post=/start', *['warte=.101', 'post=/pin'] * 600, 'post=/stop', 'dl=/RUN_0001.BIN'); i = info('RUN_0001.BIN')[0]; t = [q['t'] for q in i['pins']]
+    soll('600 Pins: Zeiten laufen vorwärts und liegen in der Aufnahme', c == 0 and len(t) == 600 and all(0.05 < b - a < 0.25 for a, b in zip(t, t[1:])) and t[0] > 0, str(t[:5]) + str([x for x in t if x < .05][:5]))
 
 
 @teil

@@ -21,7 +21,7 @@ Eine SD-Karte, ein Taster und ein eigenes Gehäuse mit Akku sind nicht nötig.
 | MPU-6050 Modul (GY-521) | Beschleunigung, Vibration, Schläge | MPU-6500 oder MPU-9250 funktionieren auch |
 | GPS-Modul NEO-6M oder NEO-M8N mit Keramikantenne | Strecke, Tempo, GPX-Export | Einfacher: die GPX-Datei einer Handy-App |
 | Hall-Schalter A3144 und kleiner Neodym-Magnet | Raddrehzahl, genaues Tempo, Bremsphasen | Alternativ ein Reedkontakt vom Fahrradtacho |
-| Taster | Start, Pins und Ende ohne Handy | GPIO 4 gegen GND |
+| Taster | Start, Pins und Ende ohne Handy | Nicht nötig, die BOOT-Taste auf dem ESP32 kann das schon. Ein eigener kommt an GPIO 4 gegen GND |
 
 ## Werkzeug
 

@@ -5,7 +5,7 @@
   - Dämpfer   : Seilzug-Box mit AS5600 an Wire  (I2C0)  SDA=21, SCL=22
   - Gabel     : Seilzug-Box mit AS5600 an Wire1 (I2C1)  SDA=25, SCL=26
   - microSD   : SPI  CS=5, SCK=18, MISO=19, MOSI=23 (Modul mit Aufdruck 3V3: nur an 3V3)
-  - Taster    : GPIO 4 gegen GND (interner Pull-up)
+  - Taster    : BOOT auf dem DevKit (GPIO 0). Wer will, lötet einen zweiten an GPIO 4 gegen GND, beide können dasselbe
   - LED       : GPIO 2 (Onboard-LED bei den meisten DevKits)
 
   Ohne SD-Karte nimmt der Logger kompakt in den internen Flash auf (500 Hz, nur Federwege, knapp 20 Minuten).
@@ -23,19 +23,21 @@
   - GPS       : NEO-6M / NEO-M8N an UART2, GPS-TX -> GPIO 16, GPS-RX -> GPIO 17 (9600 Baud)
   - Raddrehzahl: Hall-Sensor (z. B. A3144) an GPIO 27 gegen GND, Magnet an Speiche oder Bremsscheibe
 
-  Taster:
+  Taster (BOOT oder GPIO 4):
     im Leerlauf kurz drücken     -> Aufnahme starten
     während der Aufnahme kurz    -> Markierung (Pin) setzen, z. B. Start und Ende einer Abfahrt
     während der Aufnahme 2 s halten -> Aufnahme beenden
+    BOOT nicht beim Einschalten gedrückt halten: dann startet der ESP32 zum Flashen, nicht den Logger.
 
   Handy: WLAN "Fahrwerk-Logger" verbinden, http://192.168.4.1 öffnen. Dort Aufnahme starten, Pins setzen,
-  beenden und Dateien herunterladen. Beim Start über die Seite schickt das Handy die Uhrzeit mit,
-  damit sich eine GPX-Datei einer Handy-App (Strava, Komoot …) später zeitlich zuordnen lässt.
+  beenden und Dateien herunterladen. War die Seite seit dem Einschalten einmal offen, kennt der Logger die Uhrzeit. Dann
+  lässt sich eine GPX-Datei einer Handy-App (Strava, Komoot …) später zuordnen, auch wenn am Taster gestartet wurde.
 
   LED:
-    aus             = bereit (Seite unter http://192.168.4.1)
-    an              = Aufnahme läuft (kurz aus = Pin gesetzt)
-    schnell blinken = Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher)
+    kurzer Blitz alle 3 s = bereit (Seite unter http://192.168.4.1)
+    an                    = Aufnahme läuft (kurz aus = Pin gesetzt)
+    an, flackert jede Sekunde = Aufnahme läuft, aber der Speicher ist fast voll oder ein Sensor fehlt
+    schnell blinken       = Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher, Start ging nicht)
 
   Dateiformat /RUN_xxxx.BIN, Version 3: siehe docs/dateiformat.md
 
@@ -51,6 +53,8 @@
 #include <Preferences.h>
 #include <esp_partition.h>
 #include <driver/gpio.h>
+#include <vector>
+#include <algorithm>
 #include "flashlog.h"
 #include "anschlusstest.h"
 
@@ -62,7 +66,8 @@ static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8
 static const int PIN_SDA0 = 21, PIN_SCL0 = 22;
 static const int PIN_SDA1 = 25, PIN_SCL1 = 26;
 static const int PIN_SD_CS = 5;
-static const int PIN_BTN   = 4;
+static const int PIN_BOOT  = 0;                          // Taste auf dem DevKit
+static const int PIN_BTN   = 4;                          // wahlweise ein eigener Taster
 static const int PIN_LED   = 2;
 static const int PIN_GPS_RX = 16, PIN_GPS_TX = 17;      // aus Sicht des ESP32
 static const int PIN_WHEEL = 27;
@@ -111,8 +116,11 @@ static volatile bool     recording      = false;
 static volatile bool     stopRequested  = false;
 static volatile uint32_t droppedSamples = 0;
 static volatile bool     fileOpen       = false;
-static volatile uint16_t pinRequests    = 0;            // vom Taster hochgezählt
+static volatile uint16_t pinRequests    = 0;            // vom Taster und von der Seite hochgezählt
+static volatile uint16_t pinCount       = 0;
 static volatile uint32_t pinFlashUntil  = 0;
+static volatile bool     startWunsch    = false;        // Taster gedrückt, loop() legt die Datei an
+static volatile uint32_t ledFehlerBis   = 0;            // Start ging nicht oder die Aufnahme musste enden: eine Weile schnell blinken
 
 // Live-Werte für die Webseite (nur vom Sampler geschrieben)
 static volatile uint16_t liveRear = 0xFFFF, liveFront = 0xFFFF;
@@ -174,9 +182,9 @@ static TaskHandle_t samplerTask = nullptr, writerTask = nullptr;
 static WebServer server(80);
 static bool wifiOn = false;
 static char currentFile[20] = "";
-static uint32_t startEpochS = 0;      // Uhrzeit vom Handy beim Start (Unix-Sekunden), 0 = unbekannt
-static uint16_t startEpochMs = 0;
+static int64_t uhrVersatz = 0;        // Unix-Millisekunden minus millis(), 0 = noch kein Handy verbunden gewesen
 static uint32_t recStartMs = 0;
+static SemaphoreHandle_t flashSperre = nullptr;         // Liste der Aufnahmen: loop() liest sie, der Schreib-Task ergänzt sie
 
 // ---------- Raddrehzahl ----------
 static volatile uint32_t wheelPulses = 0;
@@ -477,6 +485,52 @@ static bool mpuRead(int16_t& ax, int16_t& ay, int16_t& az) {
   return true;
 }
 
+// ---------- Taster und LED (im Messtakt) ----------
+// Beide Taster liegen gegen GND. Abgefragt werden sie im Messtakt und nicht in loop(): Dort kann eine hängende
+// WLAN-Übertragung (Handy außer Reichweite) mehrere Sekunden blockieren, und ein Druck ginge verloren.
+// Ein Taster zählt erst, wenn er nach dem Start einmal losgelassen war. GPIO 0 hängt auch am USB-Chip und kann von dort
+// auf 0 liegen.
+struct Taste {
+  int pin;
+  bool unten = true, scharf = false, lang = false;      // unten: entprellter Zustand
+  uint8_t n = 0;
+  uint32_t seit = 0;
+  Taste(int p) : pin(p) {}
+};
+static Taste tasten[2] = {Taste(PIN_BOOT), Taste(PIN_BTN)};
+static void setzePin() { pinRequests = pinRequests + 1; pinCount = pinCount + 1; pinFlashUntil = millis() + 200; }
+static void tastenTakt(uint32_t ms) {
+  for (Taste& t : tasten) {
+    bool low = digitalRead(t.pin) == LOW;
+    if (low == t.unten) t.n = 0;
+    else if (++t.n >= 25) {                             // 25 ms am Stück anders: kein Prellen
+      t.n = 0;
+      t.unten = low;
+      if (low) { t.seit = ms; t.lang = false; }
+      else if (!t.scharf) t.scharf = true;
+      else if (!t.lang) {                               // kurzer Druck, zählt beim Loslassen
+        if (recording) setzePin();
+        else if (ms - t.seit < 1500) startWunsch = true;
+      }
+    }
+    if (t.unten && t.scharf && !t.lang && recording && ms - t.seit >= 2000) { t.lang = true; stopRequested = true; }
+  }
+}
+static bool fehlerstand() {
+  return !storeOk() || (hasRear && !statusOk(rearStatus)) || (hasFront && !statusOk(frontStatus)) || (!hasRear && !hasFront);
+}
+static volatile bool knapp = false;                     // Speicher reicht keine 2 Minuten mehr, setzt loop()
+static void ledTakt(uint32_t ms) {
+  static int zuletzt = -1;
+  bool an;
+  if (recording) {
+    bool warnt = knapp || (hasRear && chRear.fails > 500) || (hasFront && chFront.fails > 500);
+    an = (int32_t)(pinFlashUntil - ms) <= 0 && !(warnt && ms % 1000 < 300 && ms % 100 < 50);
+  } else if (fehlerstand() || (int32_t)(ledFehlerBis - ms) > 0) an = (ms / 100) % 2;
+  else an = ms % 3000 < 60;
+  if ((int)an != zuletzt) { zuletzt = an; digitalWrite(PIN_LED, an ? HIGH : LOW); }
+}
+
 // ---------- Sampling (Core 1, hohe Priorität) ----------
 static Block* curBlock = nullptr;
 
@@ -512,6 +566,8 @@ static void samplerLoop(void*) {
     // Nach einem Stillstand (Speicher wird gelöscht) nicht aufholen: lieber eine Lücke mit richtigen Zeitstempeln
     TickType_t nowT = xTaskGetTickCount();
     if (nowT - lastWake > 2 * period) { lastWake = nowT; lateTicks = lateTicks + 1; }
+    tastenTakt(millis());
+    if (tick % 10 == 0) ledTakt(millis());
 
     // Alle I2C-Zugriffe passieren nur in diesem Task, so gibt es keine Bus-Konflikte.
     if (!recording && (tick % 250) == 0) {
@@ -614,10 +670,11 @@ static void samplerLoop(void*) {
 // Bei einer Zeitlücke beginnt ein neues Stück, damit die Zeitstempel stimmen.
 static uint8_t compactBuf[RECS_PER_BLOCK * 8 + 64];
 static uint32_t compactPhase = 0;
+static uint32_t letzteZeitUs = 0;                       // Zeit des letzten Messwerts, auch über Blockgrenzen: ein Pin am Blockanfang braucht sie
 static size_t compactBlock(const Block& b) {
   size_t o = 0, head = 0;
   uint16_t n = 0;
-  uint32_t lastT = 0;
+  uint32_t& lastT = letzteZeitUs;
   auto close = [&]() { if (n) memcpy(compactBuf + head + 4, &n, 2); n = 0; };
   for (size_t i = 0; i < b.n && o + 16 < sizeof(compactBuf); i++) {
     const Rec& r = b.r[i];
@@ -651,7 +708,7 @@ static void writerLoop(void*) {
     Block* b;
     if (xQueueReceive(fullQ, &b, portMAX_DELAY) != pdTRUE) continue;
     if (b == nullptr) {
-      if (storeIsFlash) flashLog.schliesse();
+      if (storeIsFlash) { xSemaphoreTake(flashSperre, portMAX_DELAY); flashLog.schliesse(letzteZeitUs / 1000); xSemaphoreGive(flashSperre); }
       else if (logFile) { logFile.flush(); logFile.close(); }
       fileOpen = false;
       Serial.printf("Aufnahme beendet: %s  (verlorene Messwerte: %u)\n", currentFile, (unsigned)droppedSamples);
@@ -674,28 +731,61 @@ static void writerLoop(void*) {
 }
 
 // ---------- Datei ----------
+// nur Dateinamen wie /RUN_0001.BIN zulassen
+static bool validName(const String& n) {
+  if (n.length() != 13 || !n.startsWith("/RUN_") || !n.endsWith(".BIN")) return false;
+  for (int i = 5; i < 9; i++) if (!isDigit(n[i])) return false;
+  return true;
+}
+static uint16_t fileNr(const String& n) { return (uint16_t)n.substring(5, 9).toInt(); }
+static void dateiName(char* ziel, size_t n, uint16_t nr) { snprintf(ziel, n, "/RUN_%04u.BIN", (unsigned)nr); }
+
+// Nummern aller Aufnahmen auf der Karte. Liest nur das Verzeichnis und öffnet keine Datei
+static std::vector<uint16_t> sdNummern() {
+  std::vector<uint16_t> v;
+  File root = SD.open("/");
+  if (!root) return v;
+  for (String n = root.getNextFileName(); n.length(); n = root.getNextFileName()) {
+    n = String("/") + n.substring(n.lastIndexOf('/') + 1);
+    if (validName(n)) v.push_back(fileNr(n));
+  }
+  root.close();
+  return v;
+}
+// Jede Nummer kommt nur einmal vor, auch nachdem Aufnahmen gelöscht wurden. Sonst hätten zwei Fahrten auf dem Handy denselben
+// Namen. Gemerkt wird die höchste vergebene Nummer beim Löschen, solange liegt sie ja im Speicher.
+static uint16_t hoechsteNr() {
+  uint16_t m = prefs.getUShort("nr", 0);
+  for (auto& e : flashLog.dateien()) if (e.nr > m) m = e.nr;
+  if (hasSD) for (uint16_t n : sdNummern()) if (n > m) m = n;
+  return m;
+}
+static void merkeNr() { uint16_t m = hoechsteNr(); if (m != prefs.getUShort("nr", 0)) prefs.putUShort("nr", m); }
+
 static bool openNewLogFile() {
   storeIsFlash = !hasSD;
+  uint16_t nr = hoechsteNr();
+  nr = nr >= 9999 ? 1 : nr + 1;
+  dateiName(currentFile, sizeof(currentFile), nr);
   if (storeIsFlash) {
-    uint16_t nr = flashLog.naechsteNr();
-    snprintf(currentFile, sizeof(currentFile), "/RUN_%04u.BIN", (unsigned)nr);
+    while (flashLog.finde(nr)) { nr++; dateiName(currentFile, sizeof(currentFile), nr); }
     if (!flashLog.neu(nr)) return false;
   } else {
-    for (int i = 1; i < 10000; i++) {
-      snprintf(currentFile, sizeof(currentFile), "/RUN_%04d.BIN", i);
-      if (!SD.exists(currentFile)) break;
-    }
+    while (SD.exists(currentFile) && nr < 9999) { nr++; dateiName(currentFile, sizeof(currentFile), nr); }
     logFile = SD.open(currentFile, FILE_WRITE);
     if (!logFile) return false;
   }
   fileOpen = true;
 
   uint8_t hdr[32] = {'S', 'U', 'S', 'P'};
+  uint64_t jetztMs = uhrVersatz ? (uint64_t)(uhrVersatz + (int64_t)millis()) : 0;
+  uint32_t startEpochS = (uint32_t)(jetztMs / 1000);
+  uint16_t startEpochMs = (uint16_t)(jetztMs % 1000);
   uint16_t version = 3, rate = storeIsFlash ? SAMPLE_RATE_HZ / 2 : SAMPLE_RATE_HZ;
   memcpy(&hdr[4], &version, 2);
   memcpy(&hdr[6], &rate, 2);
   hdr[8] = (hasRear ? 0x01 : 0) | (hasFront ? 0x02 : 0) | (hasIMU && !storeIsFlash ? 0x04 : 0) | (hasGPS && !storeIsFlash ? 0x08 : 0) | (storeIsFlash ? 0 : 0x10);
-  memcpy(&hdr[9], &startEpochS, 4);                     // Startzeit für den Abgleich mit Handy-GPS (GPX)
+  memcpy(&hdr[9], &startEpochS, 4);                     // Startzeit für den Abgleich mit Handy-GPS (GPX), 0 = unbekannt
   memcpy(&hdr[13], &startEpochMs, 2);
   hdr[15] = (chRear.zeroed ? 0x01 : 0) | (chFront.zeroed ? 0x02 : 0);   // Kanal enthält Position ab Nullpunkt
   uint16_t mr = (uint16_t)lroundf(chRear.mmPerTurn * 100), mf = (uint16_t)lroundf(chFront.mmPerTurn * 100);
@@ -703,8 +793,9 @@ static bool openNewLogFile() {
   memcpy(&hdr[18], &mf, 2);
   hdr[20] = storeIsFlash ? 1 : 0;                       // 1 = kompaktes Format
   bool ok = storeIsFlash ? flashLog.schreibe(hdr, sizeof(hdr)) : logFile.write(hdr, sizeof(hdr)) == sizeof(hdr);
-  if (!ok) { if (storeIsFlash) flashLog.schliesse(); else logFile.close(); fileOpen = false; return false; }
+  if (!ok) { if (storeIsFlash) flashLog.schliesse(0); else logFile.close(); fileOpen = false; return false; }
   compactPhase = 0;
+  letzteZeitUs = 0;
   return true;
 }
 
@@ -742,7 +833,7 @@ td:last-child{text-align:right;white-space:nowrap}a{color:#35c7e2}
 <div class="k" id="imu" hidden></div>
 <h2>Aufnahmen</h2><div class="s" id="sd"></div><table id="files"></table><button class="del" id="all" onclick="delall()" hidden>Alle Aufnahmen löschen</button><button class="del" id="sdb" onclick="post('sd')" hidden>SD-Karte suchen</button>
 <p class="s">Sensor oder SD-Karte fehlt? <a href="/test">Anschlusstest ansehen</a></p>
-<p class="s">GPS vom Handy: Starte die Aufnahme hier auf der Seite. Dann merkt sich der Logger die Uhrzeit, und die GPX-Datei deiner Handy-App lässt sich in der Auswertung zuordnen.</p>
+<p class="s">Starten geht auch ohne Handy: BOOT-Taste am ESP32 kurz drücken. Nochmal kurz setzt einen Pin, 2 Sekunden halten beendet. Die Uhrzeit für Strava oder Komoot (GPX) hat der Logger ab jetzt.</p>
 </main><div id="msg" role="status"></div><script>
 const $=i=>document.getElementById(i),N={front:['Gabel','b','#35c7e2',180],rear:['Dämpfer','o','#ff7a40',65]};let rec=false,pk={front:0,rear:0};
 $('chs').innerHTML=['front','rear'].map(c=>{const n=N[c];return `<div class="k"><div class="ch"><b class="${n[1]}">${n[0]}</b><div class="v" id="${c}v">–</div><div class="bar"><i id="${c}b" style="background:${n[2]}"></i></div><div class="s" id="${c}s"></div></div>
@@ -772,7 +863,7 @@ if(q.on){if(rn[c]!=null&&q.rn!=rn[c])say(n[0]+': Drehrichtung erkannt');rn[c]=q.
 $(c+'r').innerHTML=!q.zero?'':q.ri?'<span class="ok">Drehrichtung erkannt.</span>':'<span class="bad">Noch nicht erkannt, bitte einfedern.</span>';
 $(c+'s').innerHTML=(q.zero?'Größter Wert: '+pk[c].toFixed(1).replace('.',',')+' mm · ':'<span class="bad">Noch nicht eingerichtet</span> · ')+'Magnet: <span class="'+(q.ok?'ok':'bad')+'">'+q.st+'</span>';
 $(c+'i').textContent=q.per.toFixed(1).replace('.',',')+' mm je Umdrehung · Signalstärke (AGC) '+q.agc+', gut sind etwa 30 bis 100 · Lesefehler '+q.err}
-async function t(once){try{const j=await (await fetch('/live')).json();rec=j.rec;
+let uhr=0;async function t(once){try{const j=await (await fetch('/live'+(uhr?'':'?ms='+Date.now()))).json();rec=j.rec;uhr=j.uhr;
 $('state').innerHTML=j.rec?'<span class="o">● Aufnahme läuft</span> '+mmss(j.dur):(j.sdok?'<span class="ok">Bereit</span>':'<span class="bad">Kein Speicher</span>');
 const min=Math.floor(j.free/j.perSec/60);
 $('sub').textContent=(j.rec?j.file.slice(1)+' · '+j.pins+' Pins · verlorene Messwerte: '+j.dropped+' · ':'')+(j.store=='Flash'?'Interner Speicher, noch ca. '+min+' min'+(min<5?' – bitte Platz schaffen':''):j.sdok?'SD-Karte':'');
@@ -784,14 +875,22 @@ t();files();
 </script></body></html>
 )HTML";
 
-static uint16_t pinCount = 0;
 static String jetzt(const char* name, const Channel& c, bool has, uint16_t raw, int st) {
   return String(name) + ": " + (!has ? String("kein Sensor") : raw == 0xFFFF ? String("Sensor da, aber keine Messwerte") : String(raw * 360.0f / 4096.0f, 1) + " Grad")
        + (has ? String(", Magnet: ") + magnetStatusText(st) : String("")) + ", Lesefehler: " + String((unsigned)c.errors) + "\n";
 }
 static const char* storeName() { return hasSD ? "SD" : flashReady ? "Flash" : ""; }
 
+// Das Handy schickt seine Uhrzeit mit. Einmal genügt, danach läuft die Uhr des ESP32 weiter
+static void uebernimmUhr() {
+  String ms = server.arg("ms");
+  if (ms.length() < 13) return;
+  int64_t v = (int64_t)strtoull(ms.c_str(), nullptr, 10);
+  if (v > 1600000000000LL && !recording) uhrVersatz = v - (int64_t)millis();
+}
+
 static void handleLive() {
+  uebernimmUhr();
   uint16_t r = liveRear, f = liveFront;
   GpsFix g;
   // Freien Platz nur alle 3 s abfragen, das bremst sonst Karte und Flash
@@ -810,6 +909,7 @@ static void handleLive() {
   j += ",\"free\":"; j += String((double)freeCached, 0);
   j += ",\"perSec\":"; j += hasSD ? "16000" : "2100";
   j += ",\"late\":"; j += String((unsigned)lateTicks);
+  j += ",\"uhr\":"; j += uhrVersatz ? "true" : "false";
   auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc) {
     j += ",\""; j += name; j += "\":{\"on\":"; j += (has && raw != 0xFFFF) ? "true" : "false";
     j += ",\"deg\":"; j += (raw == 0xFFFF) ? "null" : String(raw * 360.0f / 4096.0f, 2);
@@ -837,82 +937,121 @@ static void handleLive() {
   server.send(200, "application/json", j);
 }
 
-// nur Dateinamen wie /RUN_0001.BIN zulassen
-static bool validName(const String& n) {
-  if (n.length() != 13 || !n.startsWith("/RUN_") || !n.endsWith(".BIN")) return false;
-  for (int i = 5; i < 9; i++) if (!isDigit(n[i])) return false;
-  return true;
-}
-
+// Liste der Aufnahmen, neueste zuerst, mit Startzeit und Dauer. Höchstens 60, sonst wird die Antwort zu groß
 static void handleFiles() {
+  const size_t HOECHSTENS = 60;
   String j = "{\"sd\":"; j += storeOk() ? "true" : "false";
   j += ",\"store\":\""; j += storeName(); j += "\"";
   j += ",\"free\":"; j += String((double)storeFree(), 0);
   j += ",\"files\":[";
-  bool first = true;
-  auto add = [&](const String& n, unsigned long size) {
-    if (!first) j += ",";
-    first = false;
-    j += "{\"n\":\""; j += n; j += "\",\"s\":"; j += String(size); j += "}";
+  size_t n = 0, alle = 0;
+  auto add = [&](uint16_t nr, uint32_t groesse, uint32_t startS, uint32_t dauerS) {
+    char z[96];
+    snprintf(z, sizeof(z), "%s{\"n\":\"/RUN_%04u.BIN\",\"s\":%lu,\"t\":%lu,\"d\":%lu}", n ? "," : "", (unsigned)nr, (unsigned long)groesse, (unsigned long)startS, (unsigned long)dauerS);
+    j += z;
+    n++;
   };
+  uint8_t kopf[32];
+  uint32_t startS;
   if (hasSD) {
-    File root = SD.open("/");
-    for (File e = root.openNextFile(); e; e = root.openNextFile()) {
-      String n = String("/") + String(e.name()).substring(String(e.name()).lastIndexOf('/') + 1);
-      if (!e.isDirectory() && validName(n)) add(n, (unsigned long)e.size());
-      e.close();
+    std::vector<uint16_t> v = sdNummern();
+    std::sort(v.begin(), v.end(), [](uint16_t x, uint16_t y) { return x > y; });
+    alle = v.size();
+    for (uint16_t nr : v) {
+      if (n >= HOECHSTENS) break;
+      char name[20]; dateiName(name, sizeof(name), nr);
+      if (recording && !strcmp(name, currentFile)) { alle--; continue; }   // läuft gerade
+      File f = SD.open(name, FILE_READ);
+      if (!f) continue;
+      uint32_t g = (uint32_t)f.size();
+      memcpy(&startS, "\0\0\0\0", 4);
+      if (f.read(kopf, sizeof(kopf)) == sizeof(kopf)) memcpy(&startS, kopf + 9, 4);
+      f.close();
+      add(nr, g, startS, g > 32 ? (g - 32) / 16 / SAMPLE_RATE_HZ : 0);
     }
-    root.close();
   } else if (flashReady) {
-    char n[20];
-    for (auto& e : flashLog.dateien()) { snprintf(n, sizeof(n), "/RUN_%04u.BIN", (unsigned)e.nr); add(n, e.laenge); }
+    xSemaphoreTake(flashSperre, portMAX_DELAY);
+    std::vector<FlashLog::Eintrag> v = flashLog.dateien();
+    xSemaphoreGive(flashSperre);
+    std::sort(v.begin(), v.end(), [](const FlashLog::Eintrag& x, const FlashLog::Eintrag& y) { return x.nr > y.nr; });
+    alle = v.size();
+    for (auto& e : v) {
+      if (n >= HOECHSTENS) break;
+      startS = 0;
+      if (e.laenge >= 32 && flashLog.lies(e, 0, kopf, sizeof(kopf))) memcpy(&startS, kopf + 9, 4);
+      add(e.nr, e.laenge, startS, e.dauerMs / 1000);
+    }
   }
-  j += "]}";
+  j += "],\"alle\":"; j += String((unsigned)alle); j += "}";
   server.send(200, "application/json", j);
 }
 
 static void startRecording();
 static void stopRecording();
 
-static uint16_t fileNr(const String& n) { return (uint16_t)n.substring(5, 9).toInt(); }
-
+// "bytes=100-199" oder "bytes=100-". false: keine oder andere Angabe, dann die ganze Datei
+static bool leseBereich(const String& r, uint32_t groesse, uint32_t& von, uint32_t& bis) {
+  int strich = r.indexOf('-');
+  if (!r.startsWith("bytes=") || strich < 7) return false;
+  von = (uint32_t)strtoul(r.c_str() + 6, nullptr, 10);
+  if ((unsigned)strich + 1 < r.length()) bis = (uint32_t)strtoul(r.c_str() + strich + 1, nullptr, 10);
+  if (bis >= groesse) bis = groesse - 1;
+  return true;
+}
+// Datei senden, auch ab einer bestimmten Stelle. So lädt das Handy nach einem Funkabriss weiter, statt von vorn anzufangen.
+// Als Puffer dient ein Block des Messpuffers, der ohne Aufnahme frei ist. Drückt jemand den Start-Taster, bricht der Download ab.
 static void handleDownload() {
   String n = server.arg("f");
-  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (recording || fileOpen) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
   if (!validName(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
-  String cd = String("attachment; filename=\"") + n.substring(1) + "\"";
-  if (hasSD) {
-    if (!SD.exists(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
-    File f = SD.open(n, FILE_READ);
-    server.sendHeader("Content-Disposition", cd);
-    server.streamFile(f, "application/octet-stream");
-    f.close();
+  File f;
+  const FlashLog::Eintrag* e = nullptr;
+  uint32_t groesse = 0;
+  if (hasSD) { if (SD.exists(n)) f = SD.open(n, FILE_READ); if (f) groesse = (uint32_t)f.size(); }
+  else if (flashReady) { e = flashLog.finde(fileNr(n)); if (e) groesse = e->laenge; }
+  if (!groesse) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
+  uint32_t von = 0, bis = groesse - 1;
+  bool teil = leseBereich(server.header("Range"), groesse, von, bis);
+  if (von > bis) {
+    server.sendHeader("Content-Range", String("bytes */") + String((unsigned long)groesse));
+    server.send(416, "text/plain", "");
     return;
   }
-  const FlashLog::Eintrag* e = flashReady ? flashLog.finde(fileNr(n)) : nullptr;
-  if (!e) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
-  static uint8_t buf[1436];                             // passt in ein WLAN-Paket
-  server.sendHeader("Content-Disposition", cd);
-  server.setContentLength(e->laenge);
-  server.send(200, "application/octet-stream", "");
+  Block* b = nullptr;
+  if (xQueueReceive(freeQ, &b, pdMS_TO_TICKS(500)) != pdTRUE) { server.send(503, "text/plain", "Gerade beschäftigt"); return; }
+  uint8_t* puffer = (uint8_t*)b->r;
+  if (teil) server.sendHeader("Content-Range", String("bytes ") + String((unsigned long)von) + "-" + String((unsigned long)bis) + "/" + String((unsigned long)groesse));
+  server.sendHeader("Accept-Ranges", "bytes");
+  server.sendHeader("ETag", String("\"") + n.substring(1, 9) + "-" + String((unsigned long)groesse) + "\"");
+  server.sendHeader("Content-Disposition", String("attachment; filename=\"") + n.substring(1) + "\"");
+  server.setContentLength(bis - von + 1);
+  server.send(teil ? 206 : 200, "application/octet-stream", "");
   WiFiClient c = server.client();
-  for (uint32_t o = 0; o < e->laenge;) {
-    uint32_t k = e->laenge - o < sizeof(buf) ? e->laenge - o : sizeof(buf);
-    if (!flashLog.lies(*e, o, buf, k) || c.write(buf, k) != k) break;   // Handy hat abgebrochen
+  if (f && von) f.seek(von);
+  for (uint32_t o = von; o <= bis && !startWunsch;) {
+    uint32_t k = bis - o + 1 < sizeof(b->r) ? bis - o + 1 : sizeof(b->r);
+    if (f ? f.read(puffer, k) != k : !flashLog.lies(*e, o, puffer, k)) break;
+    if (c.write(puffer, k) != k) break;                 // Handy ist weg
     o += k;
   }
+  if (f) f.close();
+  b->n = 0;
+  xQueueSend(freeQ, &b, 0);
 }
 
 static void handleDelete() {
   String n = server.arg("f");
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
-  bool ok = validName(n) && (hasSD ? SD.remove(n) : flashReady && flashLog.entferne(fileNr(n)));
+  if (!validName(n)) { server.send(404, "text/plain", "Datei nicht gefunden"); return; }
+  merkeNr();
+  bool ok = hasSD ? SD.remove(n) : flashReady && flashLog.entferne(fileNr(n));
   if (!hasSD) retrack = 3;                              // beim Löschen stand der Messtakt still
   server.send(ok ? 200 : 404, "text/plain", ok ? "ok" : "Datei nicht gefunden");
 }
 static void handleDeleteAll() {
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
   if (hasSD || !flashReady) { server.send(409, "text/plain", "Nur im internen Speicher möglich"); return; }
+  merkeNr();
   bool ok = flashLog.entferneAlle();
   retrack = 3;
   server.send(ok ? 200 : 500, "text/plain", ok ? "ok" : "Löschen fehlgeschlagen");
@@ -921,12 +1060,7 @@ static void handleDeleteAll() {
 static void handleStart() {
   if (recording) { server.send(200, "text/plain", "läuft schon"); return; }
   if (!storeOk()) { server.send(503, "text/plain", "Kein Speicher"); return; }
-  String ms = server.arg("ms");
-  if (ms.length() >= 10) {
-    uint64_t v = strtoull(ms.c_str(), nullptr, 10);
-    startEpochS = (uint32_t)(v / 1000ULL);
-    startEpochMs = (uint16_t)(v % 1000ULL);
-  }
+  uebernimmUhr();
   startRecording();
   server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : hasSD ? "Datei konnte nicht angelegt werden" : "Interner Speicher voll. Aufnahmen herunterladen und löschen.");
 }
@@ -1000,6 +1134,8 @@ static void wifiStart() {
   server.on("/files", handleFiles);
   server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten\n\n" + anschluss.text + "\nJetzt gerade:\n" + jetzt("Gabel", chFront, hasFront, liveFront, frontStatus) + jetzt("Dämpfer", chRear, hasRear, liveRear, rearStatus) + "\nKabel geändert? Logger kurz vom Strom nehmen, dann wird neu gemessen."); });
   server.on("/dl", handleDownload);
+  static const char* kopfzeilen[] = {"Range"};
+  server.collectHeaders(kopfzeilen, 1);
   server.on("/del", HTTP_POST, handleDelete);
   server.on("/delall", HTTP_POST, handleDeleteAll);
   server.on("/start", HTTP_POST, handleStart);
@@ -1009,7 +1145,7 @@ static void wifiStart() {
   server.on("/sd", HTTP_POST, handleSd);
   server.on("/stop", HTTP_POST, []() { stopRecording(); server.send(200, "text/plain", "ok"); });
   server.on("/pin", HTTP_POST, []() {
-    if (recording) { pinRequests = pinRequests + 1; pinFlashUntil = millis() + 200; pinCount++; }
+    if (recording) setzePin();
     server.send(200, "text/plain", "ok");
   });
   server.begin();
@@ -1020,11 +1156,11 @@ static void wifiStart() {
 // ---------- Aufnahme steuern ----------
 // Das WLAN bleibt an: Der Messtakt läuft auf Kern 1 mit hoher Priorität, WLAN und SD auf Kern 0.
 static void startRecording() {
-  if (recording) return;
-  if (!storeOk()) { Serial.println("Kein Speicher, Aufnahme nicht möglich"); return; }
+  startWunsch = false;
+  if (recording || fileOpen) return;
+  if (!storeOk()) { ledFehlerBis = millis() + 4000; Serial.println("Kein Speicher, Aufnahme nicht möglich"); return; }
   storageFull = false;
-  if (!openNewLogFile()) { Serial.println("Datei konnte nicht angelegt werden"); return; }
-  startEpochS = 0; startEpochMs = 0;                  // gilt nur für diese eine Aufnahme
+  if (!openNewLogFile()) { ledFehlerBis = millis() + 4000; Serial.println("Datei konnte nicht angelegt werden"); return; }
   droppedSamples = 0;
   writeErrors = 0;
   lateTicks = 0;
@@ -1035,8 +1171,7 @@ static void startRecording() {
 }
 
 static void stopRecording() {
-  if (!recording) return;
-  stopRequested = true;
+  if (recording) stopRequested = true;
   while (recording) delay(5);                         // Sampler hat Endmarke gesendet
   while (fileOpen) delay(5);                          // Writer hat Datei geschlossen
 }
@@ -1067,6 +1202,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   pinMode(PIN_LED, OUTPUT);
+  pinMode(PIN_BOOT, INPUT_PULLUP);
   pinMode(PIN_BTN, INPUT_PULLUP);
   pinMode(PIN_WHEEL, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING);
@@ -1123,6 +1259,7 @@ void setup() {
   if (flashReady) Serial.printf("Interner Speicher: %u Aufnahmen, frei für ca. %u min\n", (unsigned)flashLog.dateien().size(), (unsigned)(flashLog.frei() / 2100 / 60));
   else Serial.println("Interner Speicher: FEHLER. Partitionstabelle prüfen (partitions.csv).");
 
+  flashSperre = xSemaphoreCreateMutex();
   freeQ = xQueueCreate(NUM_BLOCKS, sizeof(Block*));
   fullQ = xQueueCreate(NUM_BLOCKS + 1, sizeof(Block*));
   for (size_t i = 0; i < NUM_BLOCKS; i++) { Block* b = &blocks[i]; b->n = 0; xQueueSend(freeQ, &b, 0); }
@@ -1152,35 +1289,12 @@ void loop() {
   gpsPoll();
   sichereRichtung();
 
-  // Taster: kurz = Start bzw. Pin, 2 s halten = Ende
-  static bool stable = HIGH, lastRaw = HIGH;
-  static uint32_t rawChange = 0, pressedAt = 0;
-  static bool holdHandled = false;
-  bool raw = digitalRead(PIN_BTN);
-  uint32_t now = millis();
-  if (raw != lastRaw) { lastRaw = raw; rawChange = now; }
-  if (now - rawChange > 30 && raw != stable) {
-    stable = raw;
-    if (stable == LOW) { pressedAt = now; holdHandled = false; }
-    else if (!holdHandled) {                          // losgelassen, kurzer Druck
-      if (!recording) startRecording();
-      else { pinRequests = pinRequests + 1; pinFlashUntil = now + 200; pinCount++; Serial.println("Pin gesetzt"); }
-    }
-  }
+  if (startWunsch) startRecording();
   if (storageFull && recording) {
     Serial.println("Speicher voll, Aufnahme beendet");
+    ledFehlerBis = millis() + 10000;
     stopRecording();
   }
-  if (stable == LOW && !holdHandled && recording && now - pressedAt >= 2000) {
-    holdHandled = true;
-    stopRecording();
-  }
-
-  // LED
-  bool error = !storeOk() || (hasRear && !statusOk(rearStatus)) || (hasFront && !statusOk(frontStatus)) || (!hasRear && !hasFront);
-  if (recording)  digitalWrite(PIN_LED, now < pinFlashUntil ? LOW : HIGH);
-  else if (error) digitalWrite(PIN_LED, (now / 100) % 2);
-  else            digitalWrite(PIN_LED, LOW);
 
   if (wifiOn) server.handleClient();
   delay(recording ? 5 : 2);

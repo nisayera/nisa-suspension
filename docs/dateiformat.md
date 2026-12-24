@@ -26,7 +26,7 @@ Der Kopf ist 32 Byte lang. Byte 0 bis 14 wie unten beschrieben, dazu:
 | 4 | uint16 | Version |
 | 6 | uint16 | Abtastrate in Hz (1000) |
 | 8 | uint8 | Kanalmaske: Bit 0 hinten, Bit 1 vorne, Bit 2 Beschleunigung, Bit 3 GPS, Bit 4 Radsensor-Eingang |
-| 9 | uint32 | Startzeit in Unix-Sekunden (0 = unbekannt). Wird gesetzt, wenn die Aufnahme über die Logger-Seite am Handy gestartet wurde |
+| 9 | uint32 | Startzeit in Unix-Sekunden (0 = unbekannt). Bekannt, sobald seit dem Einschalten einmal ein Handy die Logger-Seite offen hatte |
 | 13 | uint16 | Millisekunden der Startzeit |
 | 15 | 1 Byte | reserviert |
 
