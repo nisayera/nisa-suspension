@@ -126,3 +126,7 @@ struct HardwareSerial {
   __attribute__((format(printf, 2, 3))) void printf(const char* f, ...) { if (!LAUT) return; va_list a; va_start(a, f); ::printf("      [ESP32] "); vprintf(f, a); va_end(a); }
 };
 extern HardwareSerial Serial;
+
+// freier Speicher: im Nachbau nur ein fester Wert
+struct EspClass { uint32_t getFreeHeap() { return 100000; } };
+static EspClass ESP;

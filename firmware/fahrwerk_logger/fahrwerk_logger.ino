@@ -112,7 +112,6 @@ struct Block {
   size_t n;
 };
 
-static Block         blocks[NUM_BLOCKS];
 static QueueHandle_t freeQ;
 static QueueHandle_t fullQ;
 
@@ -772,8 +771,8 @@ static void samplerLoop(void*) {
     if (r != 0xFFFF) zaehleHub(chRear);
     if (f != 0xFFFF) zaehleHub(chFront);
     if (zaehlerRequest) {
-      if (zaehlerRequest & 1) { chRear.huebe = chRear.wegM = chRear.wegRest = 0;    chRear.zHalb = false; }
-      if (zaehlerRequest & 2) { chFront.huebe = chFront.wegM = chFront.wegRest = 0; chFront.zHalb = false; }
+      if (zaehlerRequest & 1) { chRear.huebe = 0; chRear.wegM = 0; chRear.wegRest = 0; chRear.zHalb = false; }
+      if (zaehlerRequest & 2) { chFront.huebe = 0; chFront.wegM = 0; chFront.wegRest = 0; chFront.zHalb = false; }
       zaehlerRequest = 0;
     }
     if (!recording) { fixUnhooked(chRear); fixUnhooked(chFront); }
@@ -1596,7 +1595,10 @@ void setup() {
   flashSperre = xSemaphoreCreateMutex();
   freeQ = xQueueCreate(NUM_BLOCKS, sizeof(Block*));
   fullQ = xQueueCreate(NUM_BLOCKS + 1, sizeof(Block*));
-  for (size_t i = 0; i < NUM_BLOCKS; i++) { Block* b = &blocks[i]; b->n = 0; xQueueSend(freeQ, &b, 0); }
+  // Die 64 KB kommen vom Heap: Fest angelegt passen sie nicht mehr neben alles andere in den statischen Speicher des ESP32
+  size_t bloecke = 0;
+  for (; bloecke < NUM_BLOCKS; bloecke++) { Block* b = (Block*)malloc(sizeof(Block)); if (!b) break; b->n = 0; xQueueSend(freeQ, &b, 0); }
+  Serial.printf("Puffer: %u von %u Blöcken, danach %u Byte frei\n", (unsigned)bloecke, (unsigned)NUM_BLOCKS, (unsigned)ESP.getFreeHeap());
 
   xTaskCreatePinnedToCore(samplerLoop, "sampler", 4096, nullptr, configMAX_PRIORITIES - 2, &samplerTask, 1);
   xTaskCreatePinnedToCore(writerLoop,  "writer",  8192, nullptr, 5, &writerTask, 0);   // öffnet nach einem SD-Aussetzer auch Dateien
