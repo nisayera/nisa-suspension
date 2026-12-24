@@ -12,7 +12,8 @@
   Gelöscht wird der Speicher nur im Stand, damit der Messtakt während der Fahrt nicht stockt (siehe flashlog.h).
 
   Seilzug: Die Schnur dreht die Rolle mehrmals (Gabel gut 2,3 Umdrehungen). Die Firmware zählt die Umdrehungen mit.
-  Einmal pro Montage auf der Handy-Seite einrichten: ausgefedert "Nullpunkt setzen", dann eingefedert den Weg eintragen.
+  Einmal pro Montage auf der Handy-Seite einrichten: ausgefedert "Nullpunkt setzen", dann einmal kräftig einfedern. An dieser
+  ersten Bewegung erkennt der Logger die Drehrichtung (Box V1 und V2 laufen entgegengesetzt).
   Der Nullpunkt bleibt gespeichert. Beim Einschalten sollte die Schnur eingehängt sein und muss das Rad unbelastet stehen
   (weniger als etwa 55 mm eingefedert),
   sonst kann die Umdrehung nicht eindeutig erkannt werden.
@@ -130,7 +131,8 @@ struct Channel {
   // Einstellungen
   bool     zeroed = false;
   uint16_t zeroRaw = 0;
-  int8_t   dir = -1;                                    // Drehrichtung beim Einfedern (Bauart der Box: Winkel fällt)
+  int8_t   dir = -1;                                    // Drehrichtung beim Einfedern: Box V1 -1 (Winkel fällt), Box V2 +1
+  bool     dirOk = true;                                // steht fest. false = seit dem Nullpunkt hat sich noch nichts klar bewegt
   float    mmPerTurn = MM_PER_TURN_DEFAULT;
   // Laufzeit (nur Sampler)
   bool     tracking = false;
@@ -143,6 +145,11 @@ struct Channel {
   volatile uint32_t errors = 0;
   uint32_t lastUs = 0;
   float    vel = 0;                                     // Tempo in Schritten je ms, nur zum Überbrücken von Lücken
+  // Richtung erkennen, siehe pruefeRichtung()
+  bool     pruefe = false, scharf = false;
+  uint8_t  ruhe = 0;
+  int32_t  plus = 0, minus = 0, h1 = 0, h2 = 0;
+  volatile uint8_t erkannt = 0;                         // zählt Erkennungen, loop() speichert sie und die Seite meldet sie
 };
 static Channel chRear, chFront;
 static Preferences prefs;
@@ -326,18 +333,22 @@ static uint16_t as5600RawAngle(Channel& c) {
 static int32_t wrapDiff(int32_t d) { d &= 0x0FFF; return d >= 2048 ? d - 4096 : d; }
 
 // Umdrehungen mitzählen. Beim ersten gültigen Wert wird die Umdrehung so gewählt, dass die Position
-// zwischen -1/4 und +3/4 Umdrehung ab Nullpunkt liegt (Rad steht unbelastet).
+// zwischen -1/4 und +3/4 Umdrehung ab Nullpunkt liegt (Rad steht unbelastet). Solange die Drehrichtung nicht feststeht,
+// sagt das Vorzeichen nichts: dann die nächstgelegene Umdrehung.
 // Fehlen Werte (Wackelkontakt, Stillstand), hilft das letzte Tempo, die richtige Umdrehung zu finden.
 static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
   if (raw == 0xFFFF) return;
   if (!c.tracking) {
     int32_t d = c.zeroed ? (int32_t)c.dir * ((int32_t)raw - (int32_t)c.zeroRaw) : 0;
     d &= 0x0FFF;                                        // 0..4095
-    if (d >= 3072) d -= 4096;                           // -1024..3071
+    if (d >= (c.dirOk ? 3072 : 2048)) d -= 4096;        // -1024..3071
     c.counts = d;
     c.tracking = true;
     c.fresh = c.zeroed;
     c.vel = 0;
+    c.pruefe = c.zeroed && !c.dirOk;                    // Strom war weg, bevor das Rad nach dem Nullpunkt bewegt wurde
+    c.scharf = false;
+    c.ruhe = 0;
   } else {
     int32_t d = (int32_t)c.dir * wrapDiff((int32_t)raw - (int32_t)c.lastRaw);
     float ms = (uint32_t)(us - c.lastUs) / 1000.0f;
@@ -357,7 +368,41 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
 // läuft der Wert weit unter null. Weiter als ein paar Millimeter lässt sich die Schnur nie herausziehen, also stimmt
 // die Umdrehung nicht. Nur im Leerlauf und nur, bis ein neuer Nullpunkt gesetzt wird.
 static void fixUnhooked(Channel& c) {
-  if (c.fresh && c.tracking && c.zeroed && c.counts < -1200) c.counts = c.counts + 4096;   // -22 mm
+  if (c.fresh && c.dirOk && c.tracking && c.zeroed && c.counts < -1200) c.counts = c.counts + 4096;   // -22 mm
+}
+// ---------- Drehrichtung ----------
+static void dreheUm(Channel& c) {
+  c.dir = -c.dir; c.counts = -c.counts; c.vel = -c.vel;
+  int32_t p = c.plus; c.plus = c.minus; c.minus = p;
+  c.h1 = -c.h1; c.h2 = -c.h2;
+}
+static void starteRichtung(Channel& c, bool sofort) { c.pruefe = true; c.scharf = sofort; c.ruhe = 0; c.plus = c.minus = c.h1 = c.h2 = 0; }
+// Am Nullpunkt ist das Rad ausgefedert, die Schnur kann also nur noch eingezogen werden. Die Seite mit dem klar größeren
+// Ausschlag ist deshalb "Einfedern". Ein Ausschlag zählt, wenn er drei Prüfungen (30 ms) anhält, und erst ab 12 mm:
+// Wackeln direkt nach dem Nullpunkt entscheidet nichts. War das Rad beim Nullpunkt noch belastet, geht der erste Ausschlag
+// in die falsche Richtung. Der größere danach stellt es richtig. Ab 40 mm steht die Richtung fest.
+// Nach einem Neustart (scharf = false) erst zählen, wenn die Schnur ruhig am Nullpunkt steht. Sonst würde das Einhängen
+// einer ausgehängten Schnur wie Einfedern aussehen.
+static const int32_t RICHTUNG_AB = 645, RICHTUNG_FEST = 2150;   // 12 und 40 mm in Sensorschritten
+static void pruefeRichtung(Channel& c, bool darfDrehen) {         // alle 10 ms
+  if (!c.pruefe || !c.tracking || !c.zeroed) return;
+  int32_t x = c.counts;
+  if (!c.scharf) {
+    int32_t nah = wrapDiff(x);
+    if (nah > -430 && nah < 430 && fabsf(c.vel) < 1.0f) { if (++c.ruhe >= 50) { c.counts = nah; starteRichtung(c, true); } }
+    else c.ruhe = 0;
+    return;
+  }
+  auto kl = [](int32_t a, int32_t b, int32_t d) { int32_t m = a < b ? a : b; return m < d ? m : d; };
+  if (x > 0 && c.h1 > 0 && c.h2 > 0) { int32_t m = kl(x, c.h1, c.h2);    if (m > c.plus)  c.plus  = m; }
+  if (x < 0 && c.h1 < 0 && c.h2 < 0) { int32_t m = kl(-x, -c.h1, -c.h2); if (m > c.minus) c.minus = m; }
+  c.h2 = c.h1; c.h1 = x;
+  if (c.minus > RICHTUNG_AB && c.minus > c.plus + RICHTUNG_AB) {
+    if (!darfDrehen) return;                            // mitten in der Aufnahme nicht umdrehen, das macht die Auswertung
+    dreheUm(c);
+    c.dirOk = true; c.erkannt = c.erkannt + 1;
+  } else if (!c.dirOk && c.plus > RICHTUNG_AB) { c.dirOk = true; c.erkannt = c.erkannt + 1; }
+  if (c.dirOk && c.plus > RICHTUNG_FEST) c.pruefe = false;
 }
 static float channelMm(const Channel& c) { return c.counts / 4096.0f * c.mmPerTurn; }
 // Wert für die Datei: mit Nullpunkt Position + Versatz, sonst der reine Winkel
@@ -384,6 +429,7 @@ static void loadChannel(Channel& c, TwoWire& w, const char* key) {
   c.zeroed    = prefs.getBool((k + "z").c_str(), false);
   c.zeroRaw   = prefs.getUShort((k + "raw").c_str(), 0) & 0x0FFF;
   c.dir       = prefs.getChar((k + "dir").c_str(), -1) >= 0 ? 1 : -1;
+  c.dirOk     = prefs.getBool((k + "ok").c_str(), true);   // fehlt bei Einstellungen aus älterer Firmware: gilt als erkannt
   c.mmPerTurn = prefs.getFloat((k + "mm").c_str(), MM_PER_TURN_DEFAULT);
   if (!(c.mmPerTurn > 5 && c.mmPerTurn < 600)) c.mmPerTurn = MM_PER_TURN_DEFAULT;
 }
@@ -392,6 +438,7 @@ static void saveChannel(const Channel& c) {
   prefs.putBool((k + "z").c_str(), c.zeroed);
   prefs.putUShort((k + "raw").c_str(), c.zeroRaw);
   prefs.putChar((k + "dir").c_str(), c.dir);
+  prefs.putBool((k + "ok").c_str(), c.dirOk);
   prefs.putFloat((k + "mm").c_str(), c.mmPerTurn);
 }
 
@@ -445,6 +492,12 @@ static void pushRec(const Rec& r) {
   }
 }
 
+static void setzeNull(Channel& c, uint16_t raw) {
+  c.zeroRaw = raw; c.counts = 0; c.zeroed = true; c.fresh = false;
+  c.dirOk = false;                                      // jede neue Montage kann eine andere Box sein
+  starteRichtung(c, true);
+}
+
 static void samplerLoop(void*) {
   uint32_t t0 = 0, tick = 0, lastGpsSeq = 0;
   uint16_t lastPin = 0, pinNo = 0;
@@ -484,14 +537,15 @@ static void samplerLoop(void*) {
     trackPosition(chFront, f, nowUs);
     if (!recording) { fixUnhooked(chRear); fixUnhooked(chFront); }
     if (flipRequest) {
-      if (flipRequest & 1) { chRear.dir  = -chRear.dir;  chRear.counts  = -chRear.counts;  chRear.vel  = 0; }
-      if (flipRequest & 2) { chFront.dir = -chFront.dir; chFront.counts = -chFront.counts; chFront.vel = 0; }
+      if (flipRequest & 1) dreheUm(chRear);
+      if (flipRequest & 2) dreheUm(chFront);
       flipRequest = 0;
     }
     if (zeroRequest) {
-      if ((zeroRequest & 1) && r != 0xFFFF) { chRear.zeroRaw  = r; chRear.counts  = 0; chRear.zeroed  = true; chRear.fresh  = false; zeroRequest = zeroRequest & ~1; }
-      if ((zeroRequest & 2) && f != 0xFFFF) { chFront.zeroRaw = f; chFront.counts = 0; chFront.zeroed = true; chFront.fresh = false; zeroRequest = zeroRequest & ~2; }
+      if ((zeroRequest & 1) && r != 0xFFFF) { setzeNull(chRear, r);  zeroRequest = zeroRequest & ~1; }
+      if ((zeroRequest & 2) && f != 0xFFFF) { setzeNull(chFront, f); zeroRequest = zeroRequest & ~2; }
     }
+    if (tick % 10 == 0) { pruefeRichtung(chRear, !recording); pruefeRichtung(chFront, !recording); }
     // Beschleunigung mit 500 Hz lesen, damit der Bus im 1-ms-Takt nicht zu voll wird
     if (hasIMU && (tick & 1) == 0) mpuRead(ax, ay, az);
     liveRear = r; liveFront = f; liveAx = ax; liveAy = ay; liveAz = az;
@@ -694,8 +748,8 @@ const $=i=>document.getElementById(i),N={front:['Gabel','b','#35c7e2',180],rear:
 $('chs').innerHTML=['front','rear'].map(c=>{const n=N[c];return `<div class="k"><div class="ch"><b class="${n[1]}">${n[0]}</b><div class="v" id="${c}v">–</div><div class="bar"><i id="${c}b" style="background:${n[2]}"></i></div><div class="s" id="${c}s"></div></div>
 <details id="${c}d"><summary>Einrichten</summary><ol>
 <li>Rad entlasten, ${c=='front'?'Gabel':'Dämpfer'} ganz ausgefedert. <div class="row"><button class="p" onclick="post('zero?ch=${c}')">Nullpunkt setzen</button></div></li>
-<li>Einfedern: Der Wert oben muss <b>steigen</b>. Dann bist du fertig, die Rolle ist mit 76,2 mm je Umdrehung schon eingetragen.</li>
-<li>Nur wenn der Wert fällt oder nicht stimmt: kräftig einfedern, halten, ${c=='front'?'am Standrohr':'den Dämpferhub'} den Weg messen und eintragen, solange es eingefedert ist.
+<li>Einmal kräftig einfedern. Der Logger erkennt daran die Drehrichtung. Fertig. <span id="${c}r"></span></li>
+<li>Nur wenn der Wert mehr als 3 mm vom gemessenen Weg abweicht: kräftig einfedern, halten, ${c=='front'?'am Standrohr':'den Dämpferhub'} den Weg messen und eintragen, solange es eingefedert ist.
 <div class="row"><input id="${c}m" inputmode="decimal" placeholder="mm" aria-label="Weg in mm"><button onclick="post('cal?ch=${c}&mm='+encodeURIComponent($('${c}m').value))">Übernehmen</button></div></li></ol>
 <div class="s" id="${c}i"></div><button class="del" onclick="if(confirm('Einrichtung löschen?'))post('reset?ch=${c}')">Einrichtung löschen</button></details></div>`}).join('');
 let mt;function say(t){$('msg').textContent=t;$('msg').style.display='block';clearTimeout(mt);mt=setTimeout(()=>$('msg').style.display='none',5000)}
@@ -710,10 +764,12 @@ $('files').innerHTML=j.files.sort((a,b)=>b.n<a.n?-1:1).map(f=>'<tr><td><a href="
 async function weg(u){say('Wird gelöscht, das kann ein paar Sekunden dauern …');try{const r=await fetch(u,{method:'POST'});say(r.ok?'Gelöscht':await r.text())}catch(e){say('Keine Verbindung zum Logger')}files()}
 function del(n){if(confirm(n.slice(1)+' löschen?'))weg('/del?f='+encodeURIComponent(n))}
 function delall(){if(confirm('Wirklich alle Aufnahmen löschen? Was nicht heruntergeladen ist, ist dann weg.'))weg('/delall')}
-const auf={};
+const auf={},rn={};
 function ch(c,q){const n=N[c];if(q.on&&!q.zero&&!auf[c]){auf[c]=1;$(c+'d').open=true}if(!q.on){$(c+'v').textContent='–';$(c+'b').style.width=0;$(c+'s').textContent=q.st=='nicht angeschlossen'?'Kein Sensor angeschlossen':'Sensor antwortet nicht';return}
 if(q.zero){pk[c]=Math.max(pk[c],q.mm);$(c+'v').innerHTML=q.mm.toFixed(1).replace('.',',')+' <small>mm</small>';$(c+'b').style.width=Math.max(0,Math.min(100,q.mm/n[3]*100))+'%'}
 else{$(c+'v').innerHTML=q.deg.toFixed(1).replace('.',',')+' <small>Grad</small>';$(c+'b').style.width=0}
+if(q.on){if(rn[c]!=null&&q.rn!=rn[c])say(n[0]+': Drehrichtung erkannt');rn[c]=q.rn}
+$(c+'r').innerHTML=!q.zero?'':q.ri?'<span class="ok">Drehrichtung erkannt.</span>':'<span class="bad">Noch nicht erkannt, bitte einfedern.</span>';
 $(c+'s').innerHTML=(q.zero?'Größter Wert: '+pk[c].toFixed(1).replace('.',',')+' mm · ':'<span class="bad">Noch nicht eingerichtet</span> · ')+'Magnet: <span class="'+(q.ok?'ok':'bad')+'">'+q.st+'</span>';
 $(c+'i').textContent=q.per.toFixed(1).replace('.',',')+' mm je Umdrehung · Signalstärke (AGC) '+q.agc+', gut sind etwa 30 bis 100 · Lesefehler '+q.err}
 async function t(once){try{const j=await (await fetch('/live')).json();rec=j.rec;
@@ -760,6 +816,8 @@ static void handleLive() {
     j += ",\"zero\":"; j += c.zeroed ? "true" : "false";
     j += ",\"mm\":"; j += String(channelMm(c), 2);
     j += ",\"per\":"; j += String(c.mmPerTurn, 2);
+    j += ",\"ri\":"; j += c.dirOk ? "1" : "0";            // Drehrichtung steht fest
+    j += ",\"rn\":"; j += String((unsigned)c.erkannt);
     j += ",\"err\":"; j += String((unsigned)c.errors);
     j += ",\"agc\":"; j += String(agc);
     j += ",\"ok\":"; j += (has && statusOk(st)) ? "true" : "false";
@@ -912,13 +970,15 @@ static void handleCal() {
     while ((flipRequest & bit) && millis() - t < 500) delay(2);
   }
   c->mmPerTurn = per;
+  c->dirOk = true;
+  c->pruefe = false;
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
 }
 static void handleReset() {
   uint8_t bit; Channel* c = argChannel(bit);
   if (!c || recording) { server.send(409, "text/plain", "Nicht möglich"); return; }
-  c->zeroed = false; c->dir = -1; c->mmPerTurn = MM_PER_TURN_DEFAULT;
+  c->zeroed = false; c->dir = -1; c->dirOk = true; c->pruefe = false; c->mmPerTurn = MM_PER_TURN_DEFAULT;
   retrack = retrack | bit;
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
@@ -1073,8 +1133,24 @@ void setup() {
   wifiStart();
 }
 
+// Erkannte Drehrichtung sichern. Schreiben in den Flash hält beide Kerne kurz an, deshalb warten, bis die Schnur steht
+static void sichereRichtung() {
+  static uint8_t gesichert[2] = {0, 0};
+  static uint32_t seit[2] = {0, 0};
+  Channel* k[2] = {&chRear, &chFront};
+  for (int i = 0; i < 2; i++) {
+    if (recording || k[i]->erkannt == gesichert[i]) { seit[i] = 0; continue; }
+    if (!seit[i]) seit[i] = millis() | 1;
+    if (millis() - seit[i] < 300 || (fabsf(k[i]->vel) > 0.5f && millis() - seit[i] < 5000)) continue;
+    gesichert[i] = k[i]->erkannt;
+    saveChannel(*k[i]);
+    Serial.printf("%s: Drehrichtung erkannt (%s)\n", i ? "Gabel" : "Dämpfer", k[i]->dir > 0 ? "Winkel steigt beim Einfedern" : "Winkel fällt beim Einfedern");
+  }
+}
+
 void loop() {
   gpsPoll();
+  sichereRichtung();
 
   // Taster: kurz = Start bzw. Pin, 2 s halten = Ende
   static bool stable = HIGH, lastRaw = HIGH;

@@ -4,7 +4,7 @@ Aufruf:  python3 alles.py              alles (braucht g++ und node)
          python3 alles.py taster sd    nur Teile, deren Name eines der Wörter enthält
          FIRMWARE=/pfad/alt.ino python3 alles.py taster    andere Firmware prüfen (Gegenprobe)
 Der Nachbau hat virtuelle Zeit, ein AS5600-Modell und Flash, der nur Bits löschen kann. Befehle stehen in sim.cpp."""
-import itertools, json, os, random, re, subprocess, sys
+import itertools, json, os, random, re, struct, subprocess, sys
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs('/tmp/fw', exist_ok=True)
@@ -49,6 +49,17 @@ def live(o):
     return [json.loads(m) for m in re.findall(r'^live 200 (\{.*\})$', o, re.M)]
 
 
+def nvs(**neu_):
+    """Einstellungsspeicher lesen, dabei Werte ändern (None = löschen)"""
+    b = open(S, 'rb').read(); fl, rest = b[:0x260000], b[0x260000:]; n = struct.unpack('<i', rest[:4])[0]
+    d = {rest[4 + i * 40:36 + i * 40].split(b'\0')[0].decode(): struct.unpack('<d', rest[36 + i * 40:44 + i * 40])[0] for i in range(n)}
+    for k, v in neu_.items():
+        if v is None: d.pop(k, None)
+        else: d[k] = v
+    if neu_: open(S, 'wb').write(fl + struct.pack('<i', len(d)) + b''.join(k.encode().ljust(32, b'\0') + struct.pack('<d', v) for k, v in d.items()))
+    return d
+
+
 def start(o):
     return re.search(r'start .*?/(RUN_\d+\.BIN)', o)[1]
 
@@ -64,13 +75,42 @@ def fahrten():
 
 @teil
 def ausgehaengt():
-    # Schnur beim Einschalten ausgehängt (so weit ist sie eingezogen), danach eingehängt. Box V1 bis 200 mm
-    for dreh, wege in (('11', (186, 190, 194)),):
+    # Schnur beim Einschalten ausgehängt (so weit ist sie eingezogen), danach eingehängt. Box V1 bis 200 mm, V2 bis 290 mm
+    for dreh, wege in (('11', (186, 190, 194)), ('22', (186, 240, 285))):
         neu(); c, o = sim('nullen', 'halt=60', 'halt=0', DREH=dreh)
         for last in wege:
             c, o = sim('live', 'halt=0', 'live', 'fahrt=40', LAST=last, DREH=dreh); n = start(o); sim('dl=/' + n); c2, j = js(n)
             lv = [round(l[k]['mm'], 2) for l in live(o)[1:2] for k in ('front', 'rear')]
             soll(f'Box V{dreh[0]}: Einschalten mit ausgehängter Schnur ({last} mm), dann einhängen: Anzeige {lv}', c == 0 and c2 == 0 and len(lv) == 2 and all(abs(v) < 1 for v in lv), o + j)
+
+
+@teil
+def richtung():
+    name = {'1': 'V1', '2': 'V2'}
+    for d in ('11', '22', '12', '21'):   # hinten, vorne
+        wer = f'hinten {name[d[0]]}, vorne {name[d[1]]}'
+        neu(); c, o = sim('nullen', 'live', 'vorn=60', 'live', 'hinten=25', 'live', 'halt=0', 'live', 'warte=1', DREH=d); l = live(o); e = nvs()
+        ok = [l[0]['front']['ri'], l[0]['rear']['ri']] == [0, 0] and l[1]['front']['ri'] == 1 and l[1]['rear']['ri'] == 0 and l[2]['rear']['ri'] == 1 \
+            and abs(l[1]['front']['mm'] - 60) < .1 and abs(l[2]['rear']['mm'] - 25) < .1 and all(abs(l[3][k]['mm']) < .1 for k in ('front', 'rear')) \
+            and (e['rdir'], e['fdir']) == tuple(-1 if x == '1' else 1 for x in d) and e['rok'] == e['fok'] == 1
+        soll(f'Drehrichtung von selbst erkannt und gespeichert: {wer}', c == 0 and ok, o + str(e))
+        c, o = sim('fahrt=40', DREH=d, LAST=30); n = start(o); sim('dl=/' + n); c2, j = js(n); soll('  nach Neustart mit 30 mm Vorlast stimmt die Fahrt', c == 0 and c2 == 0 and 'Richtung' not in j, o + j)
+    # Einstellungen aus älterer Firmware haben den Eintrag "ok" nicht: Nullpunkt und Richtung bleiben gültig, nichts wird neu erkannt
+    neu(); sim('nullen', 'halt=60', 'halt=0', 'warte=1'); alt = nvs(rok=None, fok=None); c, o = sim('live', 'halt=0', 'halt=70', 'live', 'halt=0', LAST=20); l = live(o); e = nvs()
+    soll('alte Einstellungen ohne Richtungseintrag bleiben gültig', c == 0 and l[0]['front']['ri'] == 1 and abs(l[0]['front']['mm'] - 20) < .1 and abs(l[1]['front']['mm'] - 70) < .1 and l[1]['front']['rn'] == 0 and e['fdir'] == alt['fdir'] == -1, o)
+    for d in ('11', '22'):
+        w = f"Box {name[d[0]]}"
+        neu(); c, o = sim('nullen', *['vorn=6,.1', 'vorn=-6,.1', 'vorn=9,.1', 'vorn=-9,.1'] * 3, 'vorn=0', 'live', 'vorn=50', 'live', DREH=d); l = live(o)
+        soll(f'{w}: Wackeln bis 9 mm nach dem Nullpunkt entscheidet nichts, danach stimmt die Richtung', c == 0 and l[0]['front']['ri'] == 0 and l[1]['front']['ri'] == 1 and abs(l[1]['front']['mm'] - 50) < .1, o)
+        neu(); c, o = sim('halt=18', 'nullen', 'halt=0', 'live', 'halt=70', 'live', 'halt=0', 'warte=1', DREH=d); l = live(o); e = nvs()
+        soll(f'{w}: Nullpunkt bei belastetem Rad gesetzt, die Richtung stimmt nach dem ersten Einfedern trotzdem', c == 0 and abs(l[1]['front']['mm'] - 52) < .1 and e['fdir'] == (-1 if d == '11' else 1), o + str(e))
+        # Strom weg, bevor das Rad bewegt wurde: beim nächsten Mal erkennen. Auch wenn die Schnur dabei noch ausgehängt war
+        for last in (0, 240):
+            neu(); sim('nullen', DREH=d); c, o = sim('live', 'halt=0', 'warte=1', 'live', 'halt=60', 'live', 'halt=0', 'live', DREH=d, LAST=last); l = live(o)
+            soll(f'{w}: Neustart vor der ersten Bewegung, Schnur {"eingehängt" if not last else "erst danach eingehängt"}', c == 0 and l[1]['front']['ri'] == 0 and abs(l[1]['front']['mm']) < .1 and l[2]['front']['ri'] == 1 and abs(l[2]['front']['mm'] - 60) < .1 and abs(l[3]['front']['mm']) < .1, o)
+        # Aufnahme gleich nach dem Nullpunkt: in der Datei darf sich die Richtung nicht mittendrin ändern
+        neu(); c, o = sim('nullen', 'fahrt=40', 'dl=/RUN_0001.BIN', 'warte=1', 'halt=0', 'halt=60', 'live', DREH=d); c2, j = js('RUN_0001.BIN'); l = live(o)
+        soll(f'{w}: Aufnahme direkt nach dem Nullpunkt ist auswertbar, danach ist die Richtung erkannt', c == 0 and c2 == 0 and l[0]['front']['ri'] == 1 and abs(l[0]['front']['mm'] - 60) < .1, o + j)
 
 
 @teil
