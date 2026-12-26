@@ -127,9 +127,12 @@ Die Logger-Seite bewertet das Signal mit „gut“, „grenzwertig“ oder „zu
 
 Der ESP32 spannt ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern). Unter <http://192.168.4.1> kannst du:
 
-- die Aufnahme **starten, Pins setzen und beenden**
-- den Federweg live sehen und beide Seilzug-Boxen **einrichten** (Einbau-Check und Nullpunkt)
+- die Aufnahme **starten** (roter Knopf), Pins setzen und **beenden** (roten Knopf 1 Sekunde halten)
+- den Federweg der letzten 8 Sekunden als Kurve sehen und beide Seilzug-Boxen **einrichten** (Einbau-Check und Nullpunkt)
 - Sag messen: aufsitzen, stillhalten, Ergebnis ablesen
+- die Zugstufe testen: einmal kräftig einfedern, die Seite zeigt, wie schnell beide Seiten zurückkommen und ob sie nachschwingen
+- **automatisch aufnehmen** lassen: Der Logger startet nach drei Hüben über 20 mm in 10 Sekunden und endet nach 2 Minuten Stillstand. Solange die Seite offen ist, startet er nicht von selbst. Ab Werk ist das aus
+- nach der Fahrt Maximum, Mittel, Durchschläge und Hübe ablesen
 - Magnet und Lesefehler prüfen
 - den **Hubzähler** je Achse sehen (Hübe über 20 mm und Schnurweg). Bei der Box V2 erinnert er ab 25.000 Hüben daran, nach der Feder zu sehen
 - eine Aufnahme direkt **auswerten**, ohne Internet

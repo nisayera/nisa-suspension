@@ -504,6 +504,55 @@ def arbeitsspeicher():
 
 
 @teil
+def kurve():
+    """Live-Kurve der Handy-Seite: /live?ab=N liefert lückenlos alles nach Wert N"""
+    def k(o): return [json.loads(m)['k'] for m in re.findall(r'^get /live\S* -> 200 (\{.*\})$', o, re.M)]
+    neu(); c, o = sim('nullen', 'get=/live?ab=0', 'live', DREH='22'); e = k(o)[0]['s']; soll('ohne ab kommt keine Kurve mit', c == 0 and 'k' not in live(o)[0], o)
+    neu(); c, o = sim('nullen', 'halt=50', 'get=/live?ab=0', 'warte=1', 'halt=0', f'get=/live?ab={e}', 'warte=20', f'get=/live?ab={e}', 'get=/live?ab=99999999', 'reset=rear', 'warte=.1', 'get=/live?ab=0', DREH='22', RAUSCH=.7); q = k(o)
+    soll('Kurve: 50 Werte je Sekunde, 1/10 mm, beide Kanäle gleich lang', c == 0 and all(len(x['v']) == len(x['h']) for x in q) and abs(q[0]['v'][-1] - 500) < 8 and abs(q[0]['h'][-1] - 180) < 8 and len(q[0]['v']) == min(q[0]['s'], 252), o)
+    soll('Kurve: höchstens 5 s, auch wenn das Handy lange weg war oder der Logger neu gestartet hat', [len(x['v']) for x in q[2:4]] == [252, 252] and abs(q[2]['s'] - q[1]['s'] - 1000) < 5, [(x['s'], len(x['v'])) for x in q])
+    soll('Kurve: Kanal ohne Nullpunkt ist leer', q[4]['h'][-1] is None and q[4]['v'][-1] is not None, q[4])
+    neu(); c, o = sim('nullen', 'schuettel=20', 'warte=1', 'get=/live?ab=0', DREH='22'); s1 = k(o)[0]
+    neu(); c, o = sim('nullen', 'schuettel=20', 'warte=1', 'get=/live?ab=0', 'warte=1', f'get=/live?ab={s1["s"]}', 'get=/live?ab=0', DREH='22'); q = k(o)
+    soll('Kurve: Häppchen ergeben zusammen dieselbe Kurve', (lambda n: (q[0]['v'] + q[1]['v'])[-190:] == q[2]['v'][:len(q[2]['v']) - n][-190:])(q[2]['s'] - q[1]['s']) and len(q[1]['v']) == q[1]['s'] - q[0]['s'] > 40, o)
+
+
+@teil
+def fahrtwerte():
+    """Kennwerte nach der Aufnahme gegen die wahre Bewegung, mit denselben Regeln wie in der Auswertung"""
+    def wahr(m, hub, ab, bis):
+        w = struct.unpack('<%df' % (os.path.getsize(m) // 4), open(m, 'rb').read())[int(ab * 5000):int(bis * 5000)]; un, drin = 0, False
+        for x in w:
+            if x < .9 * hub: drin = False
+            elif x >= .97 * hub and not drin: drin = True; un += 1
+        return max(w), sum(w) / len(w), un
+    for saat in range(1, 5):
+        neu(); c, o = sim('nullen', 'halt=90', 'halt=0', 'warte=1', 'fahrt=60', 'warte=1', 'live', DREH='22', RAUSCH=.7, SAAT=saat); f = live(o)[0].get('fa') or {}; t0 = float(open('/tmp/fw/wahr.txt').read().split()[1]); raus = []
+        for c2, d, hub in (('front', 'mv', 180), ('rear', 'mh', 65)):
+            g = wahr(f'/tmp/fw/{d}RUN_0001.BIN.f32', hub, t0, 60); w = f.get(c2) or {'max': 0, 'avg': 0, 'un': -1}; raus.append((abs(w['max'] - g[0]) < 1.5 and abs(w['avg'] - g[1]) < .6 and w['un'] == g[2], w, g))
+        soll(f'Fahrtwerte {saat}: Maximum, Mittel und Durchschläge stimmen', c == 0 and f.get('nr') == 1 and abs(f['d'] - 60 + t0) < .5 and all(r[0] for r in raus), raus)
+    neu(); c, o = sim('live', 'nullen', 'reset=rear', 'fahrt=20', 'live', DREH='22'); l = live(o); soll('Fahrtwerte: vor der ersten Fahrt nichts, ohne Nullpunkt kein Wert', 'fa' not in l[0] and l[1]['fa']['rear'] is None and l[1]['fa']['front']['n'] > 0, o)
+
+
+@teil
+def automatik():
+    """Aufnahme startet und endet von selbst"""
+    def liste(o): return [json.loads(m)['files'] for m in re.findall(r'^files 200 (.*)$', o, re.M)][-1]
+    los = ['nullen', 'halt=90', 'halt=0', 'warte=1']
+    neu(); c, o = sim(*los, 'warte=11', 'schuettel=40,5,30', 'warte=60', 'files', DREH='22'); soll('Automatik ist ab Werk aus', c == 0 and liste(o) == [], o)
+    neu(); c, o = sim(*los, 'post=/auto?an=1', 'live', 'warte=11', 'schuettel=40,5,30', 'warte=12', 'live', 'warte=150', 'live', 'warte=1', 'files', DREH='22'); l = live(o); f = liste(o)
+    soll('Automatik: startet beim Fahren, endet nach 2 min Stillstand', c == 0 and [(x['rec'], x['aul'], x['au']) for x in l] == [(False, 0, 1), (True, 1, 1), (False, 0, 1)] and len(f) == 1 and 145 < f[0]['d'] < 165, o)
+    c, o = sim('halt=0', 'warte=3', 'schuettel=40,5,30', 'warte=12', 'live', DREH='22', LAST=30); soll('Automatik: gilt nach dem Ausschalten weiter, auch ohne Handy', c == 0 and live(o)[0]['rec'] and live(o)[0]['aul'] == 1, o)
+    neu(); c, o = sim(*los, 'post=/auto?an=1', 'warte=11', 'live', 'schuettel=30,5,30', *['warte=5', 'live'] * 6, DREH='22'); soll('Automatik: solange die Seite offen ist, startet nichts', c == 0 and not any(x['rec'] for x in live(o)), o)
+    neu(); c, o = sim(*los, 'post=/auto?an=1', 'warte=11', 'halt=60', 'halt=20', 'halt=40', 'halt=20', 'warte=15', 'vorn=60', 'vorn=0', 'warte=20', 'live', DREH='22'); soll('Automatik: Aufsitzen und einmal Einfedern reicht nicht', c == 0 and not live(o)[0]['rec'], o)
+    neu(); c, o = sim(*los, 'post=/auto?an=1', 'warte=11', 'schuettel=60,5,30', 'warte=12', 'taste=0,2300', 'warte=30', 'live', 'files', 'warte=30', 'schuettel=40,6,30', 'warte=12', 'live', DREH='22'); l = live(o)
+    soll('Automatik: von Hand beendet bleibt beendet, bis das Rad stand', c == 0 and [x['rec'] for x in l] == [False, True] and len(liste(o)) == 1, o)
+    neu(); c, o = sim(*los, 'post=/auto?an=1', 'post=/start', 'warte=150', 'live', DREH='22'); soll('Automatik: von Hand gestartet endet auch von Hand', c == 0 and live(o)[0]['rec'] and live(o)[0]['aul'] == 0, o)
+    neu(); c, o = sim('post=/auto?an=1', 'warte=11', 'schuettel=40,5,30', 'warte=30', 'live', DREH='22'); soll('Automatik: ohne Nullpunkt startet nichts', c == 0 and not live(o)[0]['rec'], o)
+    neu(); c, o = sim(*los, 'post=/auto?an=1', 'fahrt=2900', 'warte=11', 'schuettel=300,5,30', 'warte=300', 'files', DREH='22'); soll('Automatik: voller Speicher führt nicht zu lauter Kurzaufnahmen', c == 0 and len(liste(o)) <= 2, liste(o))
+
+
+@teil
 def uebersetzen():
     # Reihenfolge der Typen: die Prototypen stehen vor der ersten Funktion, dort müssen alle Typen aus den Köpfen schon bekannt sein
     d = os.path.dirname(os.path.abspath(FW)) if FW else os.path.abspath('../fahrwerk_logger'); z = '/tmp/fw/arduino.cpp'; n = wie_arduino(z)

@@ -253,18 +253,20 @@ Beim Einschalten misst der Logger alle Leitungen und schreibt im Klartext, was f
 
 ## 8. Einrichten
 
+![Die Seite des Loggers am Handy: Live-Kurve, Aufnahme, Werte nach der Fahrt, Einrichten](docs/img/logger-seite.webp)
+
 1. Handy mit dem WLAN **Fahrwerk-Logger** verbinden (Passwort `federweg123`) und <http://192.168.4.1> öffnen.
-2. Bei Gabel und Dämpfer muss „Magnet: OK“ stehen.
-3. Rad entlasten und für beide **Nullpunkt setzen**.
-4. Einmal kräftig einfedern (Gabel mindestens 72 mm, Dämpfer 26 mm), entlasten und 2 Sekunden stillhalten. Beide Werte müssen dabei steigen und auf etwa 0 zurückgehen. Daran erkennt der Logger die Drehrichtung. Fehlt noch etwas, steht es auf der Seite. Der **Einbau-Check** auf derselben Seite zeigt, ob der Magnet passt und wie viel Schnur noch Reserve ist.
+2. Auf **Einrichten** tippen und für Gabel und Dämpfer die Schritte durchgehen. Der **Einbau-Check** misst dabei die Schnur und sagt, ob die Box in der richtigen Höhe sitzt.
+3. Sitzt die Box schon richtig, reicht: Rad anheben, bis es ganz ausgefedert ist, und **Nur Nullpunkt setzen**.
+4. Nach Schritt 3 einmal kräftig einfedern (Gabel mindestens 72 mm, Dämpfer 26 mm), entlasten und 2 Sekunden stillhalten. Beide Werte müssen dabei steigen und auf etwa 0 zurückgehen. Daran erkennt der Logger die Drehrichtung. Fehlt noch etwas, steht es auf der Seite. Am Ende steht dort „Fertig eingerichtet, Magnet gut“.
 5. In der [Auswertung](https://nisayera.github.io/nisa-suspension/#einst) unter *Einstellungen* Federweg und Dämpferhub deines Rads eintragen.
 
 Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die Schnur eingehängt ist und niemand auf dem Rad sitzt**, sonst kann er sich um eine Umdrehung verzählen. Mehr dazu: [Kalibrierung](docs/kalibrierung.md).
 
 ## 9. Fahren und auswerten
 
-1. Ruhig mit Fahrgewicht aufs Rad stellen, daraus wird der Sag berechnet. Auf der Logger-Seite **Aufnahme starten**.
-2. Abfahren. Pins für Start und Ziel setzt du auf der Seite oder mit der BOOT-Taste am ESP32.
+1. Ruhig mit Fahrgewicht aufs Rad stellen, daraus wird der Sag berechnet. Auf der Logger-Seite den **roten Knopf** tippen. Oder unter *Einrichten, Logger* **Automatisch aufnehmen** einschalten, dann startet und endet der Logger von selbst.
+2. Abfahren. Pins für Start und Ziel setzt du auf der Seite oder mit der BOOT-Taste am ESP32. Zum Beenden den roten Knopf 1 Sekunde halten.
 3. Auf der Logger-Seite **Auswerten** tippen, das geht ohne Internet. Oder die Datei `RUN_xxxx.BIN` herunterladen und in der [Auswertung](https://nisayera.github.io/nisa-suspension/) öffnen. Eine GPX-Datei von Strava oder Komoot lässt sich dazuladen.
 4. Hinweise lesen, **eine** Einstellung ändern, noch einmal fahren, Läufe vergleichen.
 
@@ -277,10 +279,17 @@ Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die 
 - Histogramme für Federweg und Geschwindigkeit, getrennt nach Druck- und Zugstufe
 - Balance zwischen Gabel und Heck, Pack-down, Pogo und Wippen
 - Läufe speichern, vergleichen und mit 0 bis 10 bewerten, Profile für mehrere Räder
-- Hubzähler je Achse auf der Logger-Seite, mit Erinnerung an die Feder der Box V2
 - Tempo, Strecke, Bremsphasen und Karte aus GPS oder GPX
 - CSV-Export, Bericht als PDF, läuft offline und als App auf dem Handy
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen
+
+**Das kann die Seite auf dem Logger:**
+
+- **Live-Kurve** von Gabel und Dämpfer, direkt nach der Fahrt Maximum, Mittel, Durchschläge und Hübe
+- **Sag messen** und **Zugstufe testen**: aufsitzen, die Messung startet von selbst
+- **Automatisch aufnehmen**: startet beim Fahren, endet nach 2 Minuten Stillstand
+- Hubzähler je Achse, mit Erinnerung an die Feder der Box V2
+- Auswertung ohne Internet, helle Darstellung für die Sonne
 
 <details>
 <summary>Bild: Setup-Hinweise und Histogramme</summary>

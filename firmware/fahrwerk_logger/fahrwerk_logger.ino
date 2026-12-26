@@ -62,7 +62,7 @@
 #include "seiten.h"
 
 // ---------- Einstellungen ----------
-static const char*    FW_VERSION     = "2.0, " __DATE__;
+static const char*    FW_VERSION     = "2.1, " __DATE__;
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
 static const char*    AP_SSID        = "Fahrwerk-Logger";
 static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8 Zeichen
@@ -199,6 +199,7 @@ struct Channel {
   int32_t  zTief = 0, zHoch = 0, zWeg = 0;
   uint32_t wegRest = 0;
 };
+struct Fahrtwert { uint32_t n, summe, huebeAb, huebe; float max; uint16_t unten; bool drin; };   // Kennwerte einer Aufnahme, siehe fahrtTakt()
 static Channel chRear, chFront;
 static Preferences prefs;
 static volatile uint8_t zeroRequest = 0;                // Bit0 hinten, Bit1 vorne: Sampler übernimmt den Nullpunkt
@@ -226,6 +227,8 @@ static bool wifiOn = false;
 static char currentFile[20] = "";
 static int64_t uhrVersatz = 0;        // Unix-Millisekunden minus millis(), 0 = noch kein Handy verbunden gewesen
 static uint32_t recStartMs = 0;
+static volatile bool automatik = false, autoLaeuft = false;   // Aufnahme startet und endet von selbst, siehe autoTakt()
+static uint32_t seiteZuletzt = 0;                       // wann das Handy zuletzt nachgefragt hat
 static SemaphoreHandle_t flashSperre = nullptr;         // Liste der Aufnahmen: loop() liest sie, der Schreib-Task ergänzt sie
 
 // ---------- Raddrehzahl ----------
@@ -580,6 +583,32 @@ static uint16_t fileValue(const Channel& c, uint16_t raw) {
   return (uint16_t)constrain(c.counts + POS_OFFSET, (int32_t)0, (int32_t)65534);
 }
 
+// ---------- Live-Kurve und Fahrtwerte für die Seite ----------
+// Beide Wege mit 50 Hz aus den letzten 5 s. Die Seite fragt nur alle 0,1 bis 0,5 s und holt mit /live?ab=... nach, was seitdem dazukam.
+static const uint16_t KURVE_N = 256, KURVE_TAKT = 20;    // Werte, ms
+static const int16_t  KURVE_LEER = -32768;
+static int16_t kurveV[KURVE_N], kurveH[KURVE_N];         // 1/10 mm
+static volatile uint32_t kurveSeq = 0;                   // so viele Werte gab es seit dem Einschalten
+static int16_t kurvenWert(const Channel& c, uint16_t raw) {
+  if (raw == 0xFFFF || !c.zeroed) return KURVE_LEER;
+  return (int16_t)lroundf(constrain(channelMm(c), -999.0f, 999.0f) * 10);
+}
+// Kennwerte der laufenden oder letzten Aufnahme, gleiche Regeln wie in der Auswertung (web/core.js, channelStats): Ein Durchschlag
+// zählt ab 97 % Federweg und erst wieder, wenn der Weg unter 90 % war. Die Auswertung rechnet genauer, das hier ist der schnelle Blick.
+static Fahrtwert fahrtV, fahrtH;
+static volatile uint32_t fahrtMs = 0;
+static volatile uint16_t fahrtNr = 0;                    // 0 = seit dem Einschalten noch keine
+static void fahrtStart(Fahrtwert& f, const Channel& c) { f = Fahrtwert(); f.huebeAb = c.huebe; }
+static void fahrtTakt(Fahrtwert& f, const Channel& c, uint16_t raw, bool mittel) {
+  if (raw == 0xFFFF || !c.zeroed) return;
+  float mm = channelMm(c);
+  if (mm > f.max) f.max = mm;
+  if (mm < 0.9f * c.hub) f.drin = false;
+  else if (!f.drin && mm >= 0.97f * c.hub) { f.drin = true; f.unten++; }
+  if (mittel) { f.n++; f.summe += mm > 0 ? (uint32_t)(mm * 10) : 0; }   // mit 50 Hz reicht das 13 Stunden
+  f.huebe = c.huebe - f.huebeAb;
+}
+
 static Anschlusstest anschluss;
 static bool as5600Setup(Channel& c) {
   c.pointerSet = false;
@@ -864,7 +893,14 @@ static void samplerLoop(void*) {
     if (hasIMU && (tick & 1) == 0) mpuRead(ax, ay, az);
     liveRear = r; liveFront = f; liveAx = ax; liveAy = ay; liveAz = az;
 
+    if (tick % KURVE_TAKT == 0) {
+      uint32_t k = kurveSeq;
+      kurveV[k % KURVE_N] = kurvenWert(chFront, f); kurveH[k % KURVE_N] = kurvenWert(chRear, r);
+      kurveSeq = k + 1;
+    }
+
     if (recording && !wasRecording) {
+      fahrtStart(fahrtV, chFront); fahrtStart(fahrtH, chRear);
       t0 = nowUs;
       curBlock = nullptr;
       wasRecording = true;
@@ -881,6 +917,9 @@ static void samplerLoop(void*) {
       s.ax = ax; s.ay = ay; s.az = az;
       s.wheel = (uint16_t)wheelPulses;
       pushRec(s);
+      bool mittel = tick % KURVE_TAKT == 0;
+      fahrtTakt(fahrtV, chFront, f, mittel); fahrtTakt(fahrtH, chRear, r, mittel);
+      fahrtMs = s.t_us / 1000;
 
       GpsFix g;
       portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
@@ -1213,8 +1252,13 @@ static void handleLive() {
   if (recording && !storeIsFlash) freeCached = sdFreiStart > dateiSoll ? sdFreiStart - dateiSoll : 0;
   else if (!freeAt || millis() - freeAt > 3000) { freeCached = storeFree(); freeAt = millis() | 1; }
   portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
+  seiteZuletzt = millis() | 1;
+  // Kurve: alles nach dem Wert Nummer ab, höchstens was noch im Ring steht. Der älteste könnte gerade überschrieben werden, deshalb 4 Luft
+  uint32_t kEnde = kurveSeq, kAb = server.hasArg("ab") ? strtoul(server.arg("ab").c_str(), nullptr, 10) : kEnde;
+  if (kAb > kEnde) kAb = 0;                             // Logger war aus, die Seite zählt noch von vorher
+  if (kEnde - kAb > KURVE_N - 4) kAb = kEnde < KURVE_N - 4 ? 0 : kEnde - (KURVE_N - 4);
   String j;
-  j.reserve(2000);                                      // sonst wächst der Text in vielen kleinen Schritten
+  j.reserve(2200 + 12 * (kEnde - kAb));                 // sonst wächst der Text in vielen kleinen Schritten
   j = "{";
   j += "\"rec\":"; j += recording ? "true" : "false";
   j += ",\"dur\":"; j += recording ? String((millis() - recStartMs) / 1000.0f, 1) : "0";
@@ -1230,6 +1274,31 @@ static void handleLive() {
   j += ",\"uhr\":"; j += uhrVersatz ? "true" : "false";
   j += ",\"auss\":"; j += String((unsigned)sdAussetzer);
   j += ",\"hin\":\""; j += *startFehler ? startFehler : hinweis; j += "\"";
+  j += ",\"au\":"; j += automatik ? "1" : "0";          // Automatik an, und ob sie diese Aufnahme gestartet hat
+  j += ",\"aul\":"; j += recording && autoLaeuft ? "1" : "0";
+  if (server.hasArg("ab")) {
+    j += ",\"k\":{\"s\":"; j += String((unsigned)kEnde);
+    for (int i = 0; i < 2; i++) {
+      j += i ? "],\"h\":[" : ",\"v\":[";
+      const int16_t* w = i ? kurveH : kurveV;
+      for (uint32_t k = kAb; k < kEnde; k++) { if (k > kAb) j += ","; int16_t x = w[k % KURVE_N]; if (x == KURVE_LEER) j += "null"; else j += String((int)x); }
+    }
+    j += "]}";
+  }
+  if (fahrtNr) {                                        // Kennwerte der laufenden oder letzten Aufnahme
+    j += ",\"fa\":{\"nr\":"; j += String((unsigned)fahrtNr);
+    j += ",\"d\":"; j += String(fahrtMs / 1000.0f, 1);
+    for (int i = 0; i < 2; i++) {
+      const Fahrtwert& w = i ? fahrtH : fahrtV;
+      j += i ? ",\"rear\":" : ",\"front\":";
+      if (!w.n) { j += "null"; continue; }
+      j += "{\"max\":"; j += String(w.max, 1);
+      j += ",\"avg\":"; j += String(w.summe / 10.0f / w.n, 1);
+      j += ",\"un\":"; j += String((unsigned)w.unten);
+      j += ",\"n\":"; j += String((unsigned)w.huebe); j += "}";
+    }
+    j += "}";
+  }
   auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc, bool gabel) {
     Signal sig = signalVon(c, st, agc);
     j += ",\""; j += name; j += "\":{\"on\":"; j += (has && raw != 0xFFFF) ? "true" : "false";
@@ -1497,6 +1566,11 @@ static void handleCal() {
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
 }
+static void handleAuto() {
+  automatik = server.arg("an") == "1";
+  prefs.putBool("auto", automatik);
+  server.send(200, "text/plain", automatik ? "Automatik ist an" : "Automatik ist aus");
+}
 static void handleReset() {
   uint8_t bit; Channel* c = argChannel(bit);
   if (!c || recording) { server.send(409, "text/plain", "Nicht möglich"); return; }
@@ -1529,6 +1603,12 @@ static void sendeSeite(const uint8_t* seite, size_t laenge) {
   server.send_P(200, "text/html", (PGM_P)seite, laenge);
 }
 
+// Schriften und Symbol ändern sich nie, das Handy soll sie nur einmal holen
+static void sendeDatei(const char* typ, const uint8_t* d, size_t laenge) {
+  server.sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+  server.send_P(200, typ, (PGM_P)d, laenge);
+}
+
 static void wifiStart() {
   WiFi.mode(WIFI_AP);
   if (!WiFi.softAP(AP_SSID, AP_PASS)) {
@@ -1556,6 +1636,11 @@ static void wifiStart() {
   server.on("/sd", HTTP_POST, handleSd);
   server.on("/rate", HTTP_POST, handleRate);
   server.on("/zaehler", HTTP_POST, handleZaehler);
+  server.on("/auto", HTTP_POST, handleAuto);
+  server.on("/icon.png", []() { sendeDatei("image/png", SEITE_ICON, SEITE_ICON_LEN); });
+  server.on("/f/b5.woff2", []() { sendeDatei("font/woff2", SCHRIFT_B5, SCHRIFT_B5_LEN); });
+  server.on("/f/b6.woff2", []() { sendeDatei("font/woff2", SCHRIFT_B6, SCHRIFT_B6_LEN); });
+  server.on("/f/c7.woff2", []() { sendeDatei("font/woff2", SCHRIFT_C7, SCHRIFT_C7_LEN); });
   server.on("/stop", HTTP_POST, []() { stopRecording(); server.send(200, "text/plain", "ok"); });
   server.on("/pin", HTTP_POST, []() {
     if (recording) setzePin();
@@ -1580,6 +1665,9 @@ static void startRecording() {
   lateTicks = 0;
   pinCount = 0;
   recStartMs = millis();
+  fahrtNr = fileNr(String(currentFile));
+  fahrtMs = 0;
+  autoLaeuft = false;
   recording = true;
   Serial.printf("Aufnahme läuft: %s (Beschleunigung %s, GPS %s)\n", currentFile, hasIMU ? "ja" : "nein", hasGPS ? "ja" : "nein");
 }
@@ -1640,6 +1728,7 @@ void setup() {
 
   prefs.begin("fahrwerk", false);
   teiler = prefs.getUChar("teiler", 1) == 2 ? 2 : 1;
+  automatik = prefs.getBool("auto", false);
   loadChannel(chRear,  Wire,  "r", 65);
   loadChannel(chFront, Wire1, "f", 180);
   hasRear  = as5600Setup(chRear);
@@ -1733,6 +1822,37 @@ static void sichereZaehler() {
   saveZaehler(chFront);
 }
 
+// Automatik: startet nach 3 Hüben über 20 mm in 10 s und endet, wenn sich 2 Minuten nichts bewegt. Aufsitzen oder Schieben allein
+// reicht dafür nicht. Solange die Seite offen ist, startet nichts: Da wird eingerichtet oder am Knopf gestartet. Wer von Hand beendet,
+// will Ruhe: Dann geht es erst wieder los, wenn das Rad 10 s stand. Was von Hand gestartet wurde, endet auch von Hand.
+static const uint32_t AUTO_ENDE = 120000, AUTO_FENSTER = 10000, AUTO_HUEBE = 3;
+static void autoTakt() {
+  static int32_t h = 0, v = 0;
+  static uint32_t bewegt = 0, fenster = 0, basis = 0;
+  static bool lief = false, gesperrt = false;
+  uint32_t t = millis();
+  int32_t dh = chRear.roh - h, dv = chFront.roh - v;
+  const int32_t REGT = 5 * WEG_AB;                      // 5 mm
+  if (dh > REGT || dh < -REGT || dv > REGT || dv < -REGT) { h = chRear.roh; v = chFront.roh; bewegt = t; }
+  if (lief && !recording) gesperrt = true;
+  lief = recording;
+  if (recording) {
+    if (autoLaeuft && t - bewegt > AUTO_ENDE) { Serial.println("Automatik: 2 Minuten Stillstand"); stopRecording(); }
+    return;
+  }
+  if (gesperrt && t - bewegt > 10000) gesperrt = false;
+  uint32_t summe = chRear.huebe + chFront.huebe;
+  if (t - fenster > AUTO_FENSTER || summe < basis) { fenster = t; basis = summe; }
+  if (!automatik || gesperrt || summe - basis < AUTO_HUEBE || (seiteZuletzt && t - seiteZuletzt < AUTO_FENSTER)) return;
+  fenster = t; basis = summe;
+  for (const Channel* c : {&chRear, &chFront}) if (c->marke) return;
+  bool bereit = (hasRear && chRear.zeroed) || (hasFront && chFront.zeroed);
+  if (!bereit || !aufnahmeOk() || storeFree() / verbrauch() < 120) { gesperrt = true; return; }
+  Serial.println("Automatik startet die Aufnahme");
+  startRecording();
+  if (recording) autoLaeuft = true; else gesperrt = true;
+}
+
 void loop() {
   if (!messTakt) ledTakt(millis());                     // sonst macht das der Messtakt
   gpsPoll();
@@ -1746,6 +1866,7 @@ void loop() {
     knapp = frei / verbrauch() < 120;
   } else if (!recording) knapp = false;
   if (startWunsch) startRecording();
+  autoTakt();
   if (storageFull && recording) {
     hinweis = "Speicher voll. Die Aufnahme wurde beendet und ist gespeichert.";
     Serial.println("Speicher voll, Aufnahme beendet");
