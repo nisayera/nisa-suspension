@@ -64,6 +64,9 @@ teil('null und umdrehung', () => {
   const h = (hub, dazu, vz = 1) => t => dazu + vz * hub * (t < 2 ? .25 : .25 + .04 * Math.sin(t * 11) + .35 * Math.exp(-(t % 1.1) / .06) * Math.min(1, t % 1.1 / .01));   // Sag mit kurzen Schlägen, wie auf dem Trail
   for (const k of [-3, -1, 1, 2, 3]) { r = lauf(30, h(180, k * 76.2), h(65, 0)); let m = 0; for (const x of r.ch.front.mm) m = Math.max(m, x); soll(`${k} Umdrehungen verzählt, Datei ohne Angabe zur Drehrichtung: zurückgerechnet`, nah(m, 104, 6) && r.notes.includes('front:umdrehung') && !r.notes.includes('front'), [m, r.notes]); }
   for (const k of [-3, -1, 1, 2, 3]) { r = lauf(30, f(180, k * 76.2), f(65, 0), CFG, { dir: 0x83 }); let m = 0; for (const x of r.ch.front.mm) m = Math.max(m, x); soll(`${k} Umdrehungen verzählt (Schnur der V2 ist bis 3,8 Umdrehungen lang): zurückgerechnet, auch bei gleichmäßiger Bewegung`, nah(m, 180 * .55, 6) && r.notes.includes('front:umdrehung'), m); }
+  // Richtung am Logger nur vorläufig und falsch herum, dazu Nullpunkt mit Fahrer gesetzt: Die Mitte liegt bei null, nur die Form verrät es
+  r = lauf(30, h(180, 45, -1), h(65, 0), CFG, { dir: 0x81 }); let q = 0; for (const x of r.ch.front.mm) q = Math.max(q, x); soll('vorläufige Richtung falsch, Mitte bei null: trotzdem umgedreht', nah(q, 104 - 45, 6) && r.notes.includes('front'), [q, r.notes]);
+  r = lauf(30, h(180, -45), h(65, 0), CFG, { dir: 0x81 }); q = 0; for (const x of r.ch.front.mm) q = Math.max(q, x); soll('vorläufige Richtung stimmt, Mitte bei null: bleibt', nah(q, 104 - 45, 6) && !r.notes.includes('front'), [q, r.notes]);
   r = lauf(30, h(180, 0, -1), h(65, 0)); let m = 0; for (const x of r.ch.front.mm) m = Math.max(m, x); soll('Drehrichtung der V2, bevor der Logger sie erkannt hat: umgedreht', nah(m, 104, 6) && r.notes.includes('front'), m);
 });
 teil('tempo und bild', () => {

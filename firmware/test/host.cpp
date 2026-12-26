@@ -6,7 +6,7 @@
 #include "WiFi.h"
 #include "Preferences.h"
 #include "esp_partition.h"
-double NOW = 0; int PIN[64]; int AUSSEN[64]; bool SPIPIN[64]; int SPIMISO = -1; Karte KARTE; bool STROMSCHWACH = false; bool LAUT = false;
+double NOW = 0; long HEAPFREI = 1000000000L; int PIN[64]; int AUSSEN[64]; bool SPIPIN[64]; int SPIMISO = -1; Karte KARTE; bool STROMSCHWACH = false; bool LAUT = false;
 std::vector<Druck> DRUCKE; bool PRELL = false; std::vector<std::pair<double, int>> LEDLOG;
 HardwareSerial Serial; TwoWire Wire(0), Wire1(1); SPIClass SPI; SDFS SD; WiFiClass WiFi; long NETZWEG = -1;
 std::map<std::string, SdDatei> SDF; bool SDDA = false, SDOK = false, SDTEIL = false; int SDGEN = 0; double SDWEGAB = 1e18, SDWEGBIS = 0; uint64_t SDGROESSE = 1ull << 33, SDBELEGT = 0;

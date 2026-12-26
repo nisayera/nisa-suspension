@@ -13,8 +13,8 @@
   Gelöscht wird der Speicher nur im Stand, damit der Messtakt während der Fahrt nicht stockt (siehe flashlog.h).
 
   Seilzug: Die Schnur dreht die Rolle mehrmals (Gabel gut 2,3 Umdrehungen). Die Firmware zählt die Umdrehungen mit.
-  Einmal pro Montage auf der Handy-Seite einrichten: ausgefedert "Nullpunkt setzen", dann einmal kräftig einfedern. An dieser
-  ersten Bewegung erkennt der Logger die Drehrichtung (Box V1 und V2 laufen entgegengesetzt).
+  Einmal pro Montage auf der Handy-Seite einrichten: ausgefedert "Nullpunkt setzen", dann einmal kräftig einfedern. Daran
+  erkennt der Logger die Drehrichtung (Box V1 und V2 laufen entgegengesetzt), siehe pruefeRichtung().
   Der Nullpunkt bleibt gespeichert. Beim Einschalten sollte die Schnur eingehängt sein und muss das Rad unbelastet stehen
   (weniger als etwa 55 mm eingefedert),
   sonst kann die Umdrehung nicht eindeutig erkannt werden.
@@ -155,10 +155,11 @@ struct Channel {
   bool     zeroed = false;
   uint16_t zeroRaw = 0;
   int8_t   dir = -1;                                    // Drehrichtung beim Einfedern: Box V1 -1 (Winkel fällt), Box V2 +1
-  bool     dirOk = true;                                // steht fest. false = seit dem Nullpunkt hat sich noch nichts klar bewegt
+  bool     dirOk = true;                                // steht fest: tiefes Einfedern hat sie bestätigt, siehe pruefeRichtung()
   float    mmPerTurn = MM_PER_TURN_DEFAULT;
   float    hub = 0;                                     // Federweg der Gabel bzw. Hub des Dämpfers in mm
   uint8_t  box = 0;                                     // Index in BOXEN
+  float    tief = 0;                                    // so viele mm lässt sich die Schnur weiter ausziehen als am Nullpunkt: Rad war belastet
   float    auszug = 0;                                  // so weit ist die Schnur bei ausgefedertem Rad ausgezogen (Einbau-Check), 0 = nie gemessen
   // Laufzeit (nur Sampler)
   bool     tracking = false;
@@ -180,7 +181,13 @@ struct Channel {
   float    vel = 0;                                     // Tempo in Schritten je ms, nur zum Überbrücken von Lücken
   // Richtung erkennen, siehe pruefeRichtung()
   bool     pruefe = false, scharf = false;
-  uint8_t  ruhe = 0;
+  bool     dirVor = false;                              // vorläufig: es gab eine erste klare Bewegung
+  bool     zuWeit = false;                              // die Schnur lief seit dem Nullpunkt weiter, als der Federweg erlaubt
+  bool     grob = false;                                // Basis ist nur irgendeine Ruhelage
+  bool     nullBasis = false;                           // Basis ist der eben gesetzte Nullpunkt, seitdem ohne Unterbrechung gemessen
+  uint16_t ruhe = 0;                                    // so lange (in 10 ms) steht die Schnur schon bei ruhBei
+  int32_t  ruhBei = 0, basis = 0;
+  uint16_t fernPlus = 0, fernMinus = 0;                 // längste Ruhe weit weg von der Basis
   int32_t  plus = 0, minus = 0, h1 = 0, h2 = 0;
   volatile uint8_t erkannt = 0;                         // zählt Erkennungen, loop() speichert sie und die Seite meldet sie
   // Hubzähler, siehe zaehleHub()
@@ -207,7 +214,10 @@ static bool storeIsFlash = false;
 static volatile bool storageFull = false;
 static volatile uint16_t sdAussetzer = 0;               // so oft wurde die Karte während dieser Aufnahme neu geöffnet
 static const char* volatile hinweis = "";               // steht auf der Seite, bis die nächste Aufnahme startet
+static const char* startFehler = "";                    // Arbeitsspeicher reichte beim Einschalten nicht: steht auf der Seite, bis der Strom weg war
+static bool messTakt = false, wlanFehlt = false;
 static bool storeOk() { return hasSD || flashReady; }
+static bool aufnahmeOk() { return storeOk() && !*startFehler; }
 static volatile bool hasGPS = false;
 static File logFile;
 static TaskHandle_t samplerTask = nullptr, writerTask = nullptr;
@@ -375,8 +385,9 @@ static void as5600Einstellen(Channel& c) {
   c.pointerSet = false;
 }
 // Liegt eine Leitung auf 0 (gequetschtes Kabel), läuft jeder Zugriff in die Zeitgrenze von 20 ms. Der andere Sensor käme dann
-// nur noch auf 50 Werte je Sekunde und würde sich verzählen. Deshalb nach einer Zeitüberschreitung Pause machen: 250 ms, dann
-// doppelt so lang bis 2 s. Nachgefragt wird mit 4 ms Zeitgrenze, so weit kommt das Rad in der Zeit nie (halbe Umdrehung = 38 mm).
+// nur noch auf 50 Werte je Sekunde und würde sich verzählen. Deshalb nach einer Zeitüberschreitung Pause machen: erst 5, 10 und
+// 20 ms, denn meist ist es nur ein kurzer Hänger, dann viermal so lang bis 2 s. Nachgefragt wird mit 4 ms Zeitgrenze, so weit
+// kommt das Rad in der Zeit nie (halbe Umdrehung = 38 mm).
 static uint16_t messe(Channel& c, bool da) {
   if (!da) return 0xFFFF;
   uint32_t t = micros();
@@ -391,7 +402,7 @@ static uint16_t messe(Channel& c, bool da) {
       c.pauseMs = 0;
       if (c.fails > 20) as5600Einstellen(c);            // Strom am Sensor war weg: Filter wieder schnell stellen
     } else if (dauer > 3000) {
-      c.pauseMs = !c.pauseMs ? 250 : c.pauseMs < 1000 ? c.pauseMs * 2 : 2000;
+      c.pauseMs = !c.pauseMs ? 5 : c.pauseMs < 20 ? c.pauseMs * 2 : c.pauseMs < 500 ? c.pauseMs * 4 : 2000;
       c.pauseBis = micros() + c.pauseMs * 1000UL;
     }
   }
@@ -405,7 +416,16 @@ static int32_t wrapDiff(int32_t d) { d &= 0x0FFF; return d >= 2048 ? d - 4096 : 
 // Umdrehungen mitzählen. Beim ersten gültigen Wert wird die Umdrehung so gewählt, dass die Position
 // zwischen -1/4 und +3/4 Umdrehung ab Nullpunkt liegt (Rad steht unbelastet). Solange die Drehrichtung nicht feststeht,
 // sagt das Vorzeichen nichts: dann die nächstgelegene Umdrehung.
-// Fehlen Werte (Wackelkontakt, Stillstand), hilft das letzte Tempo, die richtige Umdrehung zu finden.
+// Fehlen Werte (Wackelkontakt, Stillstand), hilft das letzte Tempo, die richtige Umdrehung zu finden. Lange taugt das nicht, ein
+// Hub dauert nur etwa 100 ms. Nachgerechnet an simulierten harten Fahrten mit bis zu 5,4 m/s an der Gabel: Bei 20 ms Lücke liegt
+// die Umdrehung in 1 % der Fälle falsch, bei 40 ms in 3 %, bei 60 ms in 11 %, ab etwa 120 ms ist die nächstgelegene besser als
+// das Tempo. Ab 20 ms gilt sie deshalb als unsicher, und es kommen nur Umdrehungen in Frage, die in den Federweg passen.
+static const float LUECKE_SICHER = 20, LUECKE_TEMPO = 120;                  // ms
+static void unsicher(Channel& c) {
+  c.fresh = c.zeroed;
+  if (!c.pruefe) return;
+  if (c.dirOk) c.pruefe = false; else { c.scharf = false; c.ruhe = 0; }     // was vorher gemessen wurde, zählt nicht mehr
+}
 static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
   if (raw == 0xFFFF) return;
   if (!c.tracking) {
@@ -426,8 +446,19 @@ static void trackPosition(Channel& c, uint16_t raw, uint32_t us) {
     if (ms < 0.2f) ms = 0.2f;
     if (ms < 3.0f && (d > 800 || d < -800) && c.spruenge < 60000) c.spruenge = c.spruenge + 1;   // 15 mm in 1 ms gibt es nicht
     if (ms > 6.0f) {
-      if (ms < 300.0f) d += 4096 * (int32_t)lroundf((c.vel * ms * 0.75f - d) / 4096.0f);
-      else { c.fresh = c.zeroed; c.marke = false; }     // so lange weg: Umdrehung so unsicher wie nach dem Einschalten
+      bool ruhig = ms < 300 && c.vel < 1 && c.vel > -1 && d < 110 && d > -110;   // stand vorher und nachher still
+      if (!ruhig) {
+        if (ms < LUECKE_TEMPO) d += 4096 * (int32_t)lroundf((c.vel * ms * 0.75f - d) / 4096.0f);
+        if (ms > LUECKE_SICHER) {
+          if (c.zeroed && c.dirOk) {
+            int32_t rand = 806, voll = (int32_t)(c.hub / c.mmPerTurn * 4096) + rand;       // 15 mm Luft
+            while (c.counts + d < -rand) d += 4096;
+            while (c.counts + d > voll) d -= 4096;
+          }
+          unsicher(c);
+          c.marke = false;
+        }
+      }
       c.vel = d / ms;
     } else {
       c.vel += (d / ms - c.vel) * 0.25f;
@@ -455,35 +486,66 @@ static void fixUnhooked(Channel& c) {
 static void dreheUm(Channel& c) {
   c.dir = -c.dir; c.counts = -c.counts; c.vel = -c.vel;
   int32_t p = c.plus; c.plus = c.minus; c.minus = p;
-  c.h1 = -c.h1; c.h2 = -c.h2;
+  c.h1 = -c.h1; c.h2 = -c.h2; c.basis = -c.basis; c.ruhBei = -c.ruhBei;
+  uint16_t f = c.fernPlus; c.fernPlus = c.fernMinus; c.fernMinus = f;
 }
-static void starteRichtung(Channel& c, bool sofort) { c.pruefe = true; c.scharf = sofort; c.ruhe = 0; c.plus = c.minus = c.h1 = c.h2 = 0; }
-// Am Nullpunkt ist das Rad ausgefedert, die Schnur kann also nur noch eingezogen werden. Die Seite mit dem klar größeren
-// Ausschlag ist deshalb "Einfedern". Ein Ausschlag zählt, wenn er drei Prüfungen (30 ms) anhält, und erst ab 12 mm:
-// Wackeln direkt nach dem Nullpunkt entscheidet nichts. War das Rad beim Nullpunkt noch belastet, geht der erste Ausschlag
-// in die falsche Richtung. Der größere danach stellt es richtig. Ab 40 mm steht die Richtung fest.
-// Nach einem Neustart (scharf = false) erst zählen, wenn die Schnur ruhig am Nullpunkt steht. Sonst würde das Einhängen
-// einer ausgehängten Schnur wie Einfedern aussehen.
-static const int32_t RICHTUNG_AB = 645, RICHTUNG_FEST = 2150;   // 12 und 40 mm in Sensorschritten
-static void pruefeRichtung(Channel& c, bool darfDrehen) {         // alle 10 ms
+// Ab hier zählen Ausschläge, gemessen ab basis. grob = die Basis ist irgendeine Ruhelage, nicht der Nullpunkt
+static void schaerfe(Channel& c, int32_t basis, bool grob) {
+  c.pruefe = c.scharf = true; c.basis = basis; c.grob = grob;
+  c.plus = c.minus = c.h1 = c.h2 = 0; c.fernPlus = c.fernMinus = 0; c.nullBasis = false;
+}
+// Welche Seite ist "Einfedern"? Box V1 und V2 laufen entgegengesetzt. Nach dem Nullpunkt gibt der erste klare Ausschlag (12 mm,
+// 30 ms gehalten) die Richtung vorläufig vor (dirVor), der klar größere stellt sie um. Das reicht für die Anzeige.
+// Sicher ist das nicht: War das Rad beim Nullpunkt belastet, ist der erste Ausschlag das Anheben. Fest (dirOk) wird die Richtung
+// deshalb erst, wenn das Rad um 40 % des Federwegs eingefedert ist und danach wieder oben zur Ruhe kommt. So tief steht es unter
+// dem Fahrer nie (Ziel-Sag bis 32 %), ein Anheben reicht also nicht. Oben ruht es doppelt so lang wie unten, sonst wäre auch
+// denkbar, dass die Basis selbst tief eingefedert war (Rad gehalten, verzurrt, Schnur in der Hand). Nur eine feste Richtung gilt über das Ausschalten hinaus
+// und steht so im Kopf der Aufnahme. Bis dahin wird weiter geprüft, danach auch noch, solange die Messung nicht abreißt.
+// Nach dem Einschalten ist offen, wo das Rad gerade steht, und die Schnur kann noch ausgehängt sein. Ruht sie nahe am Nullpunkt,
+// geht es weiter wie nach dem Nullsetzen, nur muss das Rad zur Bestätigung 2 s ruhen. Sonst zählt die Ruhelage als Basis, dann
+// entscheidet nur noch tiefes Einfedern.
+// Läuft die Schnur weiter, als der Federweg lang ist, wird sie ein- oder ausgehängt. Das sagt nichts über die Richtung, danach muss
+// sie länger ruhen, denn beim Einhängen hält man sie auch mal kurz in der Hand.
+static const int32_t RICHTUNG_AB = 645, RUHE_BAND = 161;         // 12 und 3 mm in Sensorschritten
+static const float RICHTUNG_FEST = 0.4f;                         // Anteil am Federweg
+static int32_t schritte(const Channel& c, float mm) { return (int32_t)(mm / c.mmPerTurn * 4096); }
+static void pruefeRichtung(Channel& c, bool leerlauf) {           // alle 10 ms
   if (!c.pruefe || !c.tracking || !c.zeroed) return;
-  int32_t x = c.counts;
+  int32_t x = c.counts, d = x - c.ruhBei;
+  if (d > RUHE_BAND || d < -RUHE_BAND) { c.ruhBei = x; c.ruhe = 0; } else if (c.ruhe < 60000) c.ruhe++;
   if (!c.scharf) {
-    int32_t nah = wrapDiff(x);
-    if (nah > -430 && nah < 430) { if (++c.ruhe >= 50) { c.counts = nah; starteRichtung(c, true); } }
-    else c.ruhe = 0;
+    int32_t nah = wrapDiff(x), da = wrapDiff(c.ruhBei);
+    if (leerlauf && c.ruhe >= (c.zuWeit ? 200 : 50) && nah > -430 && nah < 430 && da > -430 && da < 430) { c.counts = nah; c.ruhBei += nah - x; schaerfe(c, 0, false); }   // 8 mm
+    else if (c.ruhe >= (c.zuWeit ? 500 : 200)) schaerfe(c, x, true);
     return;
   }
+  if (leerlauf && !c.dirOk && c.ruhe >= 200) {          // steht seit 2 s eine oder mehrere ganze Umdrehungen neben null
+    int32_t nah = wrapDiff(x);
+    if (nah != x && nah > -430 && nah < 430) { c.counts = nah; c.ruhBei += nah - x; schaerfe(c, 0, false); return; }
+  }
+  x -= c.basis;
   auto kl = [](int32_t a, int32_t b, int32_t d) { int32_t m = a < b ? a : b; return m < d ? m : d; };
   if (x > 0 && c.h1 > 0 && c.h2 > 0) { int32_t m = kl(x, c.h1, c.h2);    if (m > c.plus)  c.plus  = m; }
   if (x < 0 && c.h1 < 0 && c.h2 < 0) { int32_t m = kl(-x, -c.h1, -c.h2); if (m > c.minus) c.minus = m; }
   c.h2 = c.h1; c.h1 = x;
-  if (c.minus > RICHTUNG_AB && c.minus > c.plus + RICHTUNG_AB) {
-    if (!darfDrehen) return;                            // mitten in der Aufnahme nicht umdrehen, das macht die Auswertung
+  int32_t weit = schritte(c, c.hub + 8), fest = schritte(c, c.hub * RICHTUNG_FEST);
+  if (c.plus + c.minus > weit) {
+    if (c.dirOk) c.pruefe = false; else { c.scharf = false; c.ruhe = 0; c.zuWeit = true; }
+    return;
+  }
+  if (x > fest * 9 / 10 && c.ruhe > c.fernPlus) c.fernPlus = c.ruhe;
+  if (x < -fest * 9 / 10 && c.ruhe > c.fernMinus) c.fernMinus = c.ruhe;
+  bool um = c.minus > c.plus + RICHTUNG_AB, tiefGenug = um ? c.minus > fest : c.plus > fest && c.plus > c.minus + RICHTUNG_AB;
+  int32_t oben = um ? -x : x;
+  bool bestaetigt = tiefGenug && c.ruhe >= (c.nullBasis ? 50 : 200) && c.ruhe > 2 * (um ? c.fernMinus : c.fernPlus) && oben < fest / 2 && oben > -fest;
+  if (um && (!c.grob || bestaetigt)) {                  // minus ist hier immer über 12 mm
+    if (!leerlauf) return;                              // mitten in der Aufnahme nicht umdrehen, das macht die Auswertung
     dreheUm(c);
-    c.dirOk = true; c.erkannt = c.erkannt + 1;
-  } else if (!c.dirOk && c.plus > RICHTUNG_AB) { c.dirOk = true; c.erkannt = c.erkannt + 1; }
-  if (c.dirOk && c.plus > RICHTUNG_FEST) c.pruefe = false;
+    c.dirOk = false; c.dirVor = true; c.erkannt = c.erkannt + 1;
+  } else if (!um && !c.grob && !c.dirVor && c.plus > RICHTUNG_AB) { c.dirVor = true; c.erkannt = c.erkannt + 1; }
+  if (!c.dirOk && bestaetigt) { c.dirOk = c.dirVor = true; c.zuWeit = false; c.erkannt = c.erkannt + 1; }
+  float tief = c.minus / 4096.0f * c.mmPerTurn;
+  if (c.dirOk && !c.grob && !c.fresh && tief > 8 && tief > c.tief + 1) { c.tief = tief; c.erkannt = c.erkannt + 1; }
 }
 // ---------- Hubzähler ----------
 // Die Feder der Box ist ein Verschleißteil. Gezählt wird jedes Mal, wenn die Schnur um mehr als 20 mm hin und wieder um mehr als
@@ -544,6 +606,8 @@ static void loadChannel(Channel& c, TwoWire& w, const char* key, float hubVorgab
   if (c.box >= BOX_ANZAHL) c.box = 0;
   c.auszug    = prefs.getFloat((k + "aus").c_str(), 0);
   if (!(c.auszug > 0 && c.auszug < 600)) c.auszug = 0;
+  c.tief      = prefs.getFloat((k + "tf").c_str(), 0);
+  if (!(c.tief > 0 && c.tief < 200)) c.tief = 0;
   c.huebe     = c.huebeFest = prefs.getUInt((k + "hz").c_str(), 0);
   c.wegM      = c.wegFest   = prefs.getUInt((k + "wg").c_str(), 0);
   c.geprueft  = prefs.getUInt((k + "gp").c_str(), 0);
@@ -565,6 +629,7 @@ static void saveChannel(const Channel& c) {
   prefs.putFloat((k + "hub").c_str(), c.hub);
   prefs.putUChar((k + "box").c_str(), c.box);
   prefs.putFloat((k + "aus").c_str(), c.auszug);
+  prefs.putFloat((k + "tf").c_str(), c.tief);
 }
 
 // ---------- Magnet ----------
@@ -685,7 +750,7 @@ static void tastenTakt(uint32_t ms) {
   }
 }
 static bool fehlerstand() {
-  return !storeOk() || (hasRear && !statusOk(rearStatus, rearAgc)) || (hasFront && !statusOk(frontStatus, frontAgc)) || (!hasRear && !hasFront);
+  return !aufnahmeOk() || wlanFehlt || (hasRear && !statusOk(rearStatus, rearAgc)) || (hasFront && !statusOk(frontStatus, frontAgc)) || (!hasRear && !hasFront);
 }
 static volatile bool knapp = false;                     // Speicher reicht keine 2 Minuten mehr, setzt loop()
 static void ledTakt(uint32_t ms) {
@@ -717,14 +782,18 @@ static void pushRec(const Rec& r) {
 static void setzeNull(Channel& c, uint16_t raw) {
   int32_t vorher = c.zeroed ? c.dir * wrapDiff((int32_t)raw - (int32_t)c.zeroRaw) : 0;   // neuer gegen alten Nullpunkt
   bool alt = c.zeroed && c.dirOk;
+  // Nach dem Einschalten kann eine andere Box dran sein, dann muss die Richtung neu bestätigt werden. Ohne Unterbrechung seit der
+  // letzten Bestätigung bleibt sie gültig, wird aber weiter geprüft
+  c.dirOk = alt && !c.fresh;
+  c.dirVor = c.dirOk; c.zuWeit = false; c.tief = 0;
   c.zeroRaw = raw; c.counts = 0; c.zeroed = true; c.fresh = false;
-  c.dirOk = false;                                      // jede neue Montage kann eine andere Box sein
-  starteRichtung(c, true);
+  schaerfe(c, 0, false);
+  c.nullBasis = true; c.ruhe = 0; c.ruhBei = 0;
   if (c.marke) {                                        // Einbau-Check: von ganz eingezogen bis hier wurde nur ausgezogen
     int32_t w = c.roh - c.rohMarke;
     c.auszug = fabsf(w / 4096.0f * c.mmPerTurn);
     c.dir = w > 0 ? -1 : 1;                             // Einfedern läuft andersherum
-    c.dirOk = true; c.pruefe = false; c.erkannt = c.erkannt + 1;
+    c.dirOk = c.dirVor = true; c.pruefe = false; c.erkannt = c.erkannt + 1;
     c.marke = false;
   } else if (alt && vorher > -270 && vorher < 270) {    // gleiche Montage, nur bis 5 mm nachgestellt
     if (c.auszug > 0) c.auszug -= vorher / 4096.0f * c.mmPerTurn;
@@ -1120,6 +1189,20 @@ static void uebernimmUhr() {
   if (v > 1600000000000LL && !recording) uhrVersatz = v - (int64_t)millis();
 }
 
+// Was beim Einrichten noch fehlt. Leer = fertig
+static String richtungRat(const Channel& c, bool gabel) {
+  if (!c.zeroed || c.marke) return "";
+  auto mm = [&c](float schritte) -> String { return String((int)lroundf(schritte / 4096.0f * c.mmPerTurn)) + " mm"; };
+  if (c.dirOk) return c.tief > 0 ? "Beim Nullsetzen war das Rad belastet, der Nullpunkt liegt " + String((int)lroundf(c.tief)) + " mm zu tief. Rad anheben, bis es ganz ausgefedert ist, und den Nullpunkt neu setzen." : String("");
+  if (c.zuWeit && (!c.scharf || c.grob)) return "Die Schnur lief weiter, als der Federweg lang ist. Ist er richtig eingetragen? Dann Schnur einhängen, Rad anheben und den Nullpunkt neu setzen.";
+  String ziel = String((int)lroundf(c.hub * RICHTUNG_FEST)) + " mm";
+  String was = gabel ? "einmal kräftig auf den Lenker drücken, mindestens " + ziel + " einfedern" : "aufsitzen und einmal kräftig einfedern, mindestens " + ziel;
+  if (c.pruefe && (!c.scharf || c.grob)) return "Fast fertig: Rad kurz stillhalten, dann " + was + ", entlasten und 2 Sekunden stillhalten.";
+  int32_t bisher = c.plus > c.minus ? c.plus : c.minus;
+  if (bisher > schritte(c, c.hub * RICHTUNG_FEST)) return "Gut. Jetzt entlasten und 2 Sekunden stillhalten.";
+  return "Jetzt " + was + (bisher > RICHTUNG_AB ? ". Bisher waren es " + mm(bisher) + "." : ".");
+}
+
 static void handleLive() {
   uebernimmUhr();
   uint16_t r = liveRear, f = liveFront;
@@ -1131,14 +1214,14 @@ static void handleLive() {
   else if (!freeAt || millis() - freeAt > 3000) { freeCached = storeFree(); freeAt = millis() | 1; }
   portENTER_CRITICAL(&gpsMux); g = gps; portEXIT_CRITICAL(&gpsMux);
   String j;
-  j.reserve(1700);                                      // sonst wächst der Text in vielen kleinen Schritten
+  j.reserve(2000);                                      // sonst wächst der Text in vielen kleinen Schritten
   j = "{";
   j += "\"rec\":"; j += recording ? "true" : "false";
   j += ",\"dur\":"; j += recording ? String((millis() - recStartMs) / 1000.0f, 1) : "0";
   j += ",\"file\":\""; j += currentFile; j += "\"";
   j += ",\"pins\":"; j += String(pinCount);
   j += ",\"dropped\":"; j += String((unsigned)droppedSamples);
-  j += ",\"sdok\":"; j += storeOk() ? "true" : "false";
+  j += ",\"sdok\":"; j += aufnahmeOk() ? "true" : "false";
   j += ",\"store\":\""; j += storeName(); j += "\"";
   j += ",\"free\":"; j += String((double)freeCached, 0);
   j += ",\"perSec\":"; j += String((unsigned)verbrauch());
@@ -1146,7 +1229,7 @@ static void handleLive() {
   j += ",\"late\":"; j += String((unsigned)lateTicks);
   j += ",\"uhr\":"; j += uhrVersatz ? "true" : "false";
   j += ",\"auss\":"; j += String((unsigned)sdAussetzer);
-  j += ",\"hin\":\""; j += hinweis; j += "\"";
+  j += ",\"hin\":\""; j += *startFehler ? startFehler : hinweis; j += "\"";
   auto chJson = [&j](const char* name, const Channel& c, bool has, uint16_t raw, int st, int agc, bool gabel) {
     Signal sig = signalVon(c, st, agc);
     j += ",\""; j += name; j += "\":{\"on\":"; j += (has && raw != 0xFFFF) ? "true" : "false";
@@ -1160,7 +1243,8 @@ static void handleLive() {
     j += ",\"n\":"; j += String((unsigned)c.huebe);       // Hubzähler
     j += ",\"weg\":"; j += String((unsigned)c.wegM);
     j += ",\"fp\":"; j += federFaellig(c) ? "1" : "0";
-    j += ",\"ri\":"; j += c.dirOk ? "1" : "0";            // Drehrichtung steht fest
+    j += ",\"ri\":"; j += c.dirOk ? "2" : c.dirVor ? "1" : "0";   // Drehrichtung: 2 steht fest, 1 vorläufig, 0 unbekannt
+    j += ",\"rt\":\""; j += richtungRat(c, gabel); j += "\"";
     j += ",\"rn\":"; j += String((unsigned)c.erkannt);
     j += ",\"err\":"; j += String((unsigned)c.errors);
     j += ",\"agc\":"; j += String(agc);
@@ -1272,7 +1356,7 @@ static void handleDownload() {
     return;
   }
   Block* b = nullptr;
-  if (xQueueReceive(freeQ, &b, pdMS_TO_TICKS(500)) != pdTRUE) { server.send(503, "text/plain", "Gerade beschäftigt"); return; }
+  if (xQueueReceive(freeQ, &b, pdMS_TO_TICKS(500)) != pdTRUE) { server.send(503, "text/plain", *startFehler ? startFehler : "Gerade beschäftigt"); return; }
   uint8_t* puffer = (uint8_t*)b->r;
   if (teil) server.sendHeader("Content-Range", String("bytes ") + String((unsigned long)von) + "-" + String((unsigned long)bis) + "/" + String((unsigned long)groesse));
   server.sendHeader("Accept-Ranges", "bytes");
@@ -1313,7 +1397,7 @@ static void handleDeleteAll() {
 
 static void handleStart() {
   if (recording) { server.send(200, "text/plain", "läuft schon"); return; }
-  if (!storeOk()) { server.send(503, "text/plain", "Kein Speicher"); return; }
+  if (!aufnahmeOk()) { server.send(503, "text/plain", *startFehler ? startFehler : "Kein Speicher"); return; }
   uebernimmUhr();
   startRecording();
   server.send(recording ? 200 : 500, "text/plain", recording ? "ok" : "Interner Speicher voll. Aufnahmen herunterladen und löschen.");
@@ -1408,7 +1492,7 @@ static void handleCal() {
     while ((flipRequest & bit) && millis() - t < 500) delay(2);
   }
   c->mmPerTurn = per;
-  c->dirOk = true;
+  c->dirOk = c->dirVor = true;
   c->pruefe = false;
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
@@ -1416,7 +1500,7 @@ static void handleCal() {
 static void handleReset() {
   uint8_t bit; Channel* c = argChannel(bit);
   if (!c || recording) { server.send(409, "text/plain", "Nicht möglich"); return; }
-  c->zeroed = false; c->dir = -1; c->dirOk = true; c->pruefe = false; c->mmPerTurn = MM_PER_TURN_DEFAULT; c->auszug = 0; c->marke = false;
+  c->zeroed = false; c->dir = -1; c->dirOk = true; c->pruefe = false; c->mmPerTurn = MM_PER_TURN_DEFAULT; c->auszug = 0; c->tief = 0; c->marke = false; c->dirVor = c->zuWeit = false;
   retrack = retrack | bit;
   saveChannel(*c);
   server.send(200, "text/plain", "ok");
@@ -1447,7 +1531,11 @@ static void sendeSeite(const uint8_t* seite, size_t laenge) {
 
 static void wifiStart() {
   WiFi.mode(WIFI_AP);
-  WiFi.softAP(AP_SSID, AP_PASS);
+  if (!WiFi.softAP(AP_SSID, AP_PASS)) {
+    wlanFehlt = true;
+    Serial.printf("WLAN lässt sich nicht starten, %u Byte Arbeitsspeicher frei. Der Taster geht trotzdem. Logger kurz vom Strom nehmen.\n", (unsigned)ESP.getFreeHeap());
+    return;
+  }
   WiFi.setSleep(false);
   server.on("/", []() { sendeSeite(SEITE_LOGGER, SEITE_LOGGER_LEN); });
   server.on("/auswertung", []() { sendeSeite(SEITE_AUSWERTUNG, SEITE_AUSWERTUNG_LEN); });
@@ -1483,7 +1571,7 @@ static void wifiStart() {
 static void startRecording() {
   startWunsch = false;
   if (recording || fileOpen) return;
-  if (!storeOk()) { ledFehlerBis = millis() + 4000; Serial.println("Kein Speicher, Aufnahme nicht möglich"); return; }
+  if (!aufnahmeOk()) { ledFehlerBis = millis() + 4000; Serial.println(*startFehler ? startFehler : "Kein Speicher, Aufnahme nicht möglich"); return; }
   storageFull = false;
   hinweis = "";
   if (!openNewLogFile()) { ledFehlerBis = millis() + 4000; Serial.println("Datei konnte nicht angelegt werden"); return; }
@@ -1592,18 +1680,24 @@ void setup() {
   if (flashReady) Serial.printf("Interner Speicher: %u Aufnahmen, frei für ca. %u min\n", (unsigned)flashLog.dateien().size(), (unsigned)(flashLog.frei() / verbrauch() / 60));
   else Serial.println("Interner Speicher: FEHLER. Partitionstabelle prüfen (partitions.csv).");
 
+  // Reihenfolge mit Absicht: erst was unverzichtbar ist, dann das WLAN, die Aufnahmepuffer nehmen den Rest. Sie kommen vom Heap, weil
+  // sie fest angelegt nicht mehr neben alles andere in den statischen Speicher des ESP32 passen. Jeder überbrückt eine halbe Sekunde.
   flashSperre = xSemaphoreCreateMutex();
   freeQ = xQueueCreate(NUM_BLOCKS, sizeof(Block*));
   fullQ = xQueueCreate(NUM_BLOCKS + 1, sizeof(Block*));
-  // Die 64 KB kommen vom Heap: Fest angelegt passen sie nicht mehr neben alles andere in den statischen Speicher des ESP32
+  bool ok = flashSperre && freeQ && fullQ;
   size_t bloecke = 0;
-  for (; bloecke < NUM_BLOCKS; bloecke++) { Block* b = (Block*)malloc(sizeof(Block)); if (!b) break; b->n = 0; xQueueSend(freeQ, &b, 0); }
+  if (ok) {
+    messTakt = xTaskCreatePinnedToCore(samplerLoop, "sampler", 4096, nullptr, configMAX_PRIORITIES - 2, &samplerTask, 1) == pdPASS;
+    ok = xTaskCreatePinnedToCore(writerLoop, "writer", 8192, nullptr, 5, &writerTask, 0) == pdPASS && messTakt;   // öffnet nach einem SD-Aussetzer auch Dateien
+    wifiStart();
+    for (; bloecke < NUM_BLOCKS; bloecke++) { Block* b = (Block*)malloc(sizeof(Block)); if (!b) break; b->n = 0; xQueueSend(freeQ, &b, 0); }
+  }
   Serial.printf("Puffer: %u von %u Blöcken, danach %u Byte frei\n", (unsigned)bloecke, (unsigned)NUM_BLOCKS, (unsigned)ESP.getFreeHeap());
-
-  xTaskCreatePinnedToCore(samplerLoop, "sampler", 4096, nullptr, configMAX_PRIORITIES - 2, &samplerTask, 1);
-  xTaskCreatePinnedToCore(writerLoop,  "writer",  8192, nullptr, 5, &writerTask, 0);   // öffnet nach einem SD-Aussetzer auch Dateien
-
-  wifiStart();
+  if (!ok || bloecke < 2) {
+    startFehler = "Zu wenig Arbeitsspeicher beim Einschalten, Aufnahmen sind nicht möglich. Logger kurz vom Strom nehmen. Kommt das wieder, die Firmware neu aufspielen.";
+    Serial.println(startFehler);
+  }
 }
 
 // Erkannte Drehrichtung sichern. Schreiben in den Flash hält beide Kerne kurz an, deshalb warten, bis die Schnur steht
@@ -1617,7 +1711,7 @@ static void sichereRichtung() {
     if (millis() - seit[i] < 300 || (fabsf(k[i]->vel) > 2.0f && millis() - seit[i] < 5000)) continue;
     gesichert[i] = k[i]->erkannt;
     saveChannel(*k[i]);
-    Serial.printf("%s: Drehrichtung erkannt (%s)\n", i ? "Gabel" : "Dämpfer", k[i]->dir > 0 ? "Winkel steigt beim Einfedern" : "Winkel fällt beim Einfedern");
+    Serial.printf("%s: Drehrichtung %s (%s)\n", i ? "Gabel" : "Dämpfer", k[i]->dirOk ? "bestätigt" : "vorläufig erkannt", k[i]->dir > 0 ? "Winkel steigt beim Einfedern" : "Winkel fällt beim Einfedern");
   }
 }
 
@@ -1640,6 +1734,7 @@ static void sichereZaehler() {
 }
 
 void loop() {
+  if (!messTakt) ledTakt(millis());                     // sonst macht das der Messtakt
   gpsPoll();
   sichereRichtung();
   sichereZaehler();

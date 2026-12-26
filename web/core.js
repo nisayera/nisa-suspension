@@ -22,7 +22,7 @@ function parseBin(buf) {
   // was am Logger eingetragen ist: Federweg bzw. Dämpferhub und die ausgezogene Schnurlänge aus dem Einbau-Check (0 = unbekannt)
   const geo = { front: { hub: zehntel(21), aus: zehntel(25) }, rear: { hub: zehntel(23), aus: zehntel(27) } };
   const es0 = ver >= 2 ? dv.getUint32(9, true) : 0, startEpoch = es0 ? es0 * 1000 + dv.getUint16(13, true) : null;
-  const r30 = ver >= 3 ? dv.getUint8(30) : 0, dir = { rear: r30 >> 7 && r30 & 1, front: r30 >> 7 && r30 >> 1 & 1 };   // Drehrichtung stand am Logger schon fest
+  const r30 = ver >= 3 ? dv.getUint8(30) : 0, dir = r30 >> 7 ? { rear: !!(r30 & 1), front: !!(r30 & 2) } : {};   // Drehrichtung stand am Logger schon fest. Ältere Aufnahmen: unbekannt
   const kopf = { rate, mask, ver, pos, geo, dir, startEpoch }, art = ver >= 3 ? dv.getUint8(20) : 0;
   const p = art ? parseStuecke(dv, buf, kopf) : parseSaetze(buf, kopf);
   // Lücken zählen: mehr als zwei fehlende Werte am Stück, in beiden Kanälen
@@ -225,11 +225,12 @@ function posToMm(raw, per, lim, rate, fwd, fest) {
   for (let i = 0; i < n; i++) h[raw[i]]++;
   valid = n - h[INV]; if (valid < 10) return null;
   // Werte unter null: Entweder ist die Drehrichtung noch nicht eingerichtet, oder es fehlt nur eine Umdrehung (siehe fixTurns). Schläge
-  // gehen immer weit in eine Richtung, daran erkennt man, wo „eingefedert“ ist. Kannte der Logger die Richtung schon, muss es eindeutig sein.
+  // gehen immer weit in eine Richtung, daran erkennt man, wo „eingefedert“ ist. Stand die Richtung am Logger schon fest, muss es
+  // eindeutig sein. War sie nur vorläufig, zählt die Form auch dann, wenn die Mitte bei null liegt (Nullpunkt mit Fahrer gesetzt).
   let sum = 0, med = 0, acc = 0; for (let q = 0; q < INV; q++) if (h[q]) { sum += q * h[q]; if (acc <= valid / 2 && acc + h[q] > valid / 2) med = q; acc += h[q]; }
   const avg = sum / valid; let schief = 0, quad = 0; for (let q = 0; q < INV; q++) if (h[q]) { const d = q - avg; quad += h[q] * d * d; schief += h[q] * d ** 3; }
   schief /= valid * (quad / valid) ** 1.5 || 1;
-  const flipped = (med - POS_OFFSET) / COUNTS * per < -4 && schief <= (fest ? -1 : 0), sgn = flipped ? -1 : 1;
+  const flipped = (med - POS_OFFSET) / COUNTS * per < -4 && schief <= (fest ? -1 : 0) || fest === false && schief < -0.3, sgn = flipped ? -1 : 1;
   const segs = fixTurns(raw, sgn, per, lim, rate), turns = segs.filter(s => s[2]).length, mm = new Float32Array(n), f = sgn * per / COUNTS;
   let p = -1;
   for (const [von, bis, k] of segs) for (let i = von; i <= bis; i++) {

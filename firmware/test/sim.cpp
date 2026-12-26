@@ -79,7 +79,8 @@ static std::string ruf(const std::string& p, std::map<std::string, std::string> 
   return std::to_string(server.code) + " " + server.body;
 }
 static std::string rufUrl(const std::string& u, int art, std::map<std::string, std::string> kopf = {}) { auto q = u.find('?'); return ruf(u.substr(0, q), q == std::string::npos ? std::map<std::string, std::string>() : teile(u.substr(q + 1)), kopf, art); }
-static void setupTask(void*) { setup(); for (;;) loop(); }
+static bool FERTIG = false;
+static void setupTask(void*) { setup(); FERTIG = true; for (;;) loop(); }
 
 // ---------- Zustand ----------
 static void lade(const char* f) { FILE* h = fopen(f, "rb"); if (!h) return; if (fread(FL.data(), 1, FL.size(), h) != FL.size()) abort(); char k[32]; double v; int n; if (fread(&n, 4, 1, h) != 1) n = 0; while (n--) { if (fread(k, 32, 1, h) != 1 || fread(&v, 8, 1, h) != 1) abort(); NVS[k] = v; } fclose(h); }
@@ -164,10 +165,11 @@ static void dienst() {
 int main(int c, char** v) {
   const char* st = v[1]; lade(st); srand(1); LAUT = getenv("LAUT"); SDDA = getenv("MITSD") != nullptr;
   double start = getenv("LAST") ? atof(getenv("LAST")) : 0; MV.assign(2, start); MH.assign(2, getenv("LASTH") ? atof(getenv("LASTH")) : start * .36);
+  if (getenv("HEAP")) HEAPFREI = atol(getenv("HEAP"));
   verdrahte(); hostTask(setupTask, "loop", 1);
   if (getenv("WEG")) STROMWEG = atof(getenv("WEG")) * 1e6;
   double bis = NOW; bool ok = true;
-  while (!wifiOn && ok) { ok = hostRun(bis += 1e6); if (bis > 300e6) { printf("startet nicht\n"); return 4; } }
+  while (!FERTIG && ok) { ok = hostRun(bis += 1e6); if (bis > 300e6) { printf("startet nicht\n"); return 4; } }
   if (ok) { printf("bereit nach %.1f s, geloescht %.1f s\n", NOW / 1e6, LOESCHZEIT / 1e6); hostRun(NOW + 1.5e6); }
   if (c > 2 && std::string(v[2]) == "dienst") { fflush(stdout); dienst(); }
   else for (int i = 2; i < c && ok; i++) ok = befehl(v[i]);

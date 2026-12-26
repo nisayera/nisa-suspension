@@ -74,15 +74,20 @@ void hostWait(double until, HQ* rx = nullptr, HQ* tx = nullptr);
 inline void delay(uint32_t ms) { hostWait(NOW + ms * 1000.0); }
 inline TickType_t xTaskGetTickCount() { return millis(); }
 inline void vTaskDelayUntil(TickType_t* l, TickType_t p) { *l += p; double t = *l * 1000.0; hostWait(t > NOW ? t : NOW); }
-inline QueueHandle_t xQueueCreate(size_t n, size_t s) { return new HQ{n, s, {}}; }
+// Arbeitsspeicher: HEAP=Bytes begrenzt ihn, jede Anforderung zieht etwas ab. Ohne Angabe reicht er immer
+extern long HEAPFREI; inline bool hostHeap(long n) { if (HEAPFREI < n) return false; HEAPFREI -= n; return true; }
+inline void* hostMalloc(size_t n) { return hostHeap((long)n) ? malloc(n) : nullptr; }
+inline void hostFree(void* p, size_t n) { free(p); HEAPFREI += n; }
+#define pdPASS 1
+inline QueueHandle_t xQueueCreate(size_t n, size_t s) { if (!hostHeap(100 + (long)(n * s))) return nullptr; return new HQ{n, s, {}}; }
 inline BaseType_t xQueueSend(QueueHandle_t q, const void* p, uint32_t w) { while (q->d.size() >= q->cap) { if (!w) return 0; hostWait(1e18, nullptr, q); } const uint8_t* b = (const uint8_t*)p; q->d.emplace_back(b, b + q->sz); return 1; }
 inline BaseType_t xQueueReceive(QueueHandle_t q, void* p, uint32_t w) { while (q->d.empty()) { if (!w) return 0; hostWait(1e18, q); } memcpy(p, q->d.front().data(), q->sz); q->d.pop_front(); return 1; }
 // Mutex: eine Marke in einer Warteschlange. Wer sie hat, darf.
-inline SemaphoreHandle_t xSemaphoreCreateMutex() { HQ* q = new HQ{1, 1, {}}; q->d.push_back({1}); return q; }
+inline SemaphoreHandle_t xSemaphoreCreateMutex() { if (!hostHeap(100)) return nullptr; HQ* q = new HQ{1, 1, {}}; q->d.push_back({1}); return q; }
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t q, uint32_t w) { uint8_t b; return xQueueReceive(q, &b, w); }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t q) { uint8_t b = 1; return xQueueSend(q, &b, 0); }
 void hostTask(void (*f)(void*), const char* n, int prio);
-inline BaseType_t xTaskCreatePinnedToCore(void (*f)(void*), const char* n, int, void*, int prio, TaskHandle_t*, int) { hostTask(f, n, prio); return 1; }
+inline BaseType_t xTaskCreatePinnedToCore(void (*f)(void*), const char* n, int stapel, void*, int prio, TaskHandle_t*, int) { if (!hostHeap(stapel + 400)) return -1; hostTask(f, n, prio); return pdPASS; }
 struct portMUX_TYPE {};
 #define portMUX_INITIALIZER_UNLOCKED {}
 #define portENTER_CRITICAL(x)
@@ -127,6 +132,6 @@ struct HardwareSerial {
 };
 extern HardwareSerial Serial;
 
-// freier Speicher: im Nachbau nur ein fester Wert
-struct EspClass { uint32_t getFreeHeap() { return 100000; } };
+struct EspClass { uint32_t getFreeHeap() { return HEAPFREI > 200000 ? 200000 : (uint32_t)HEAPFREI; } };
 static EspClass ESP;
+#define malloc(n) hostMalloc(n)

@@ -12,5 +12,5 @@ struct WiFiClient {
   }
   uint8_t connected() { return verbunden; }
 };
-struct WiFiClass { void mode(int) {} bool softAP(const char*, const char* p) { if (strlen(p) < 8) abort(); return true; } void setSleep(bool) {} IPAddress softAPIP() { return {}; } int softAPgetStationNum() { return 1; } };
+struct WiFiClass { void mode(int) {} bool softAP(const char*, const char* p) { if (strlen(p) < 8) abort(); return hostHeap(45000); } void setSleep(bool) {} IPAddress softAPIP() { return {}; } int softAPgetStationNum() { return 1; } };
 extern WiFiClass WiFi;

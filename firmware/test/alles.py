@@ -84,7 +84,10 @@ def fahrten():
 def ausgehaengt():
     # Schnur beim Einschalten ausgehängt (so weit ist sie eingezogen), danach eingehängt. Box V1 bis 200 mm, V2 bis 290 mm
     for dreh, wege in (('11', (186, 190, 194)), ('22', (186, 240, 285))):
-        neu(); c, o = sim('nullen', 'halt=60', 'halt=0', DREH=dreh)
+        # Richtung noch nicht bestätigt (nur 60 mm eingefedert): Nach dem Einhängen muss die Anzeige trotzdem stimmen, sobald das Rad kurz steht
+        neu(); sim('nullen', 'halt=60', 'halt=0', 'warte=1', DREH=dreh); c, o = sim('halt=0', 'warte=2.5', 'live', 'fahrt=40', 'dl=/RUN_0001.BIN', 'halt=0', 'warte=2.5', 'live', LAST=wege[-1], DREH=dreh); l = live(o); c2, j = js('RUN_0001.BIN')
+        soll(f'Box V{dreh[0]}: Richtung noch vorläufig, mit ausgehängter Schnur ({wege[-1]} mm) eingeschaltet, eingehängt: Anzeige und Fahrt stimmen, danach steht sie fest', c == c2 == 0 and all(abs(x[k]['mm']) < 1 for x in l for k in ('front', 'rear')) and l[1]['front']['ri'] == l[1]['rear']['ri'] == 2, o + j)
+        neu(); c, o = sim('nullen', 'halt=90', 'halt=0', 'warte=1', DREH=dreh)
         for last in wege:
             c, o = sim('live', 'halt=0', 'live', 'fahrt=40', LAST=last, DREH=dreh); n = start(o); sim('dl=/' + n); c2, j = js(n)
             lv = [round(l[k]['mm'], 2) for l in live(o)[1:2] for k in ('front', 'rear')]
@@ -99,17 +102,17 @@ def richtung():
     name = {'1': 'V1', '2': 'V2'}
     for d in ('11', '22', '12', '21'):   # hinten, vorne
         wer = f'hinten {name[d[0]]}, vorne {name[d[1]]}'
-        neu(); c, o = sim('nullen', 'live', 'vorn=60', 'live', 'hinten=25', 'live', 'halt=0', 'live', 'warte=1', DREH=d); l = live(o); e = nvs()
+        neu(); c, o = sim('nullen', 'live', 'vorn=60', 'live', 'hinten=25', 'live', 'halt=0', 'live', 'halt=90', 'halt=0', 'warte=1', 'live', DREH=d); l = live(o); e = nvs()
         ok = [l[0]['front']['ri'], l[0]['rear']['ri']] == [0, 0] and l[1]['front']['ri'] == 1 and l[1]['rear']['ri'] == 0 and l[2]['rear']['ri'] == 1 \
             and abs(l[1]['front']['mm'] - 60) < .1 and abs(l[2]['rear']['mm'] - 25) < .1 and all(abs(l[3][k]['mm']) < .1 for k in ('front', 'rear')) \
-            and (e['rdir'], e['fdir']) == tuple(-1 if x == '1' else 1 for x in d) and e['rok'] == e['fok'] == 1
+            and (e['rdir'], e['fdir']) == tuple(-1 if x == '1' else 1 for x in d) and e['rok'] == e['fok'] == 1 and l[4]['front']['ri'] == l[4]['rear']['ri'] == 2
         soll(f'Drehrichtung von selbst erkannt und gespeichert: {wer}', c == 0 and ok, o + str(e))
         c, o = sim('fahrt=40', DREH=d, LAST=30); n = start(o); sim('dl=/' + n); c2, j = js(n); soll('  nach Neustart mit 30 mm Vorlast stimmt die Fahrt', c == 0 and c2 == 0 and 'Richtung' not in j, o + j)
         neu(); c, o = sim('nullen', 'warte=20', 'live', 'vorn=60', 'hinten=25', 'live', 'halt=0', 'warte=1', DREH=d, RAUSCH=.7); c1, o1 = sim('halt=0', 'warte=1', 'halt=60', 'live', DREH=d, RAUSCH=.7); l = live(o) + live(o1)
         soll('  auch mit Sensorrauschen', c == c1 == 0 and l[0]['front']['ri'] == l[0]['rear']['ri'] == 0 and l[1]['front']['ri'] == l[1]['rear']['ri'] == 1 and all(abs(x['front']['mm'] - 60) < .2 for x in l[1:]) and abs(l[1]['rear']['mm'] - 25) < .2, o + o1)
     # Einstellungen aus älterer Firmware haben den Eintrag "ok" nicht: Nullpunkt und Richtung bleiben gültig, nichts wird neu erkannt
     neu(); sim('nullen', 'halt=60', 'halt=0', 'warte=1'); alt = nvs(rok=None, fok=None); c, o = sim('live', 'halt=0', 'halt=70', 'live', 'halt=0', LAST=20); l = live(o); e = nvs()
-    soll('alte Einstellungen ohne Richtungseintrag bleiben gültig', c == 0 and l[0]['front']['ri'] == 1 and abs(l[0]['front']['mm'] - 20) < .1 and abs(l[1]['front']['mm'] - 70) < .1 and l[1]['front']['rn'] == 0 and e['fdir'] == alt['fdir'] == -1, o)
+    soll('alte Einstellungen ohne Richtungseintrag bleiben gültig', c == 0 and l[0]['front']['ri'] == 2 and abs(l[0]['front']['mm'] - 20) < .1 and abs(l[1]['front']['mm'] - 70) < .1 and l[1]['front']['rn'] == 0 and e['fdir'] == alt['fdir'] == -1, o)
     for d in ('11', '22'):
         w = f"Box {name[d[0]]}"
         neu(); c, o = sim('nullen', *['vorn=6,.1', 'vorn=-6,.1', 'vorn=9,.1', 'vorn=-9,.1'] * 3, 'vorn=0', 'live', 'vorn=50', 'live', DREH=d); l = live(o)
@@ -122,7 +125,73 @@ def richtung():
             soll(f'{w}: Neustart vor der ersten Bewegung, Schnur {"eingehängt" if not last else "erst danach eingehängt"}', c == 0 and l[1]['front']['ri'] == 0 and abs(l[1]['front']['mm']) < .1 and l[2]['front']['ri'] == 1 and abs(l[2]['front']['mm'] - 60) < .1 and abs(l[3]['front']['mm']) < .1, o)
         # Aufnahme gleich nach dem Nullpunkt: in der Datei darf sich die Richtung nicht mittendrin ändern
         neu(); c, o = sim('nullen', 'fahrt=40', 'dl=/RUN_0001.BIN', 'warte=1', 'halt=0', 'halt=60', 'live', DREH=d); c2, j = js('RUN_0001.BIN'); l = live(o)
-        soll(f'{w}: Aufnahme direkt nach dem Nullpunkt ist auswertbar, danach ist die Richtung erkannt', c == 0 and c2 == 0 and l[0]['front']['ri'] == 1 and abs(l[0]['front']['mm'] - 60) < .1, o + j)
+        soll(f'{w}: Aufnahme direkt nach dem Nullpunkt ist auswertbar, danach ist die Richtung erkannt', c == 0 and c2 == 0 and l[0]['front']['ri'] == 2 and abs(l[0]['front']['mm'] - 60) < .1, o + j)
+
+
+@teil
+def richtung_belastet():
+    # Nullpunkt am stehenden oder sogar besetzten Rad, dann anheben: Das sieht aus wie Einfedern. Fest darf die Richtung erst nach tiefem Einfedern sein
+    for d in ('11', '22'):
+        w, soll_dir = f'Box V{d[0]}', -1 if d == '11' else 1
+        for s in (13, 20, 30, 45):
+            neu(); c, o = sim(f'halt={s}', 'nullen', 'halt=0', 'warte=2', 'live', DREH=d); l = live(o)[0]; e = nvs()
+            soll(f'{w}: Nullpunkt mit {s} mm Sag, angehoben: noch nicht fest gespeichert, die Seite sagt, was fehlt', c == 0 and l['front']['ri'] == 1 and e['fok'] == 0 and 'einfedern' in l['front'].get('rt', ''), o + str(e))
+            for wie, last in (('stehend', s), ('angehoben', 0)) if s < 40 else ():
+                st = open(S, 'rb').read(); c, o = sim('live', 'fahrt=60', 'warte=1', 'live', 'dl=/RUN_0001.BIN', 'halt=0', 'warte=2.5', 'halt=90', 'halt=0', 'warte=2.5', DREH=d, LAST=last)
+                r = subprocess.run(['node', 'pruef.js', 'RUN_0001.BIN'] if s <= 20 else ['true'], capture_output=True, text=True, env={**os.environ, 'VERSATZ': str(s)}); e = nvs()
+                soll(f'{w}: danach aus und {wie} wieder ein, 60 s Fahrt: {"Auswertung stimmt, " if s <= 20 else ""}Richtung danach richtig gespeichert', c == 0 and r.returncode == 0 and e['fdir'] == soll_dir and e['fok'] == 1, r.stdout + str(e) + o)
+                open(S, 'wb').write(st)
+        # Löschen setzt die Verfolgung zurück wie ein Neustart
+        neu(); c, o = sim('halt=20', 'nullen', 'halt=0', 'warte=1', 'delall', 'halt=20', 'warte=2.5', 'halt=100', 'halt=20', 'warte=2.5', 'halt=60', 'live', DREH=d); l = live(o)[0]
+        soll(f'{w}: Aufnahmen löschen zwischendurch schadet nicht', c == 0 and l['front']['ri'] == 2 and abs(l['front']['mm'] - 40) < .2 and nvs()['fdir'] == soll_dir, o)
+        # In einem Rutsch, ohne Neustart
+        neu(); c, o = sim('halt=20', 'nullen', 'halt=0', 'warte=1', 'halt=100', 'halt=0', 'warte=1', 'live', DREH=d); l = live(o)[0]
+        soll(f'{w}: nach tiefem Einfedern steht sie fest, und die Seite meldet den zu tiefen Nullpunkt: {l["front"].get("rt")}', c == 0 and l['front']['ri'] == 2 and '20 mm' in l['front'].get('rt', '') and nvs()['fdir'] == soll_dir, o)
+        c, o = sim('live', 'nullen', 'halt=100', 'halt=0', 'warte=1', 'live', DREH=d); l = live(o); soll(f'{w}:   der Hinweis bleibt nach dem Neustart und verschwindet mit dem neuen Nullpunkt', c == 0 and '20 mm' in l[0]['front'].get('rt', '') and l[1]['front'].get('rt') == '' and l[1]['front']['ri'] == 2, o)
+        # Wer nie tief einfedert: Anzeige stimmt, die Seite nennt den fehlenden Weg, auch nach dem Neustart. Einmal kräftig reicht dann
+        neu(); c, o = sim('nullen', 'live', 'halt=30', 'halt=0', 'warte=1', 'live', DREH=d); c2, o2 = sim('live', 'warte=1', 'halt=25', 'live', 'halt=0', 'halt=90', 'live', 'halt=0', 'warte=2.5', 'live', DREH=d); l = live(o); m = live(o2)
+        soll(f'{w}: nur 30 mm eingefedert: „{l[1]["front"].get("rt")}“', c == c2 == 0 and l[0]['front']['ri'] == 0 and l[1]['front']['ri'] == 1 and '30' in l[1]['front'].get('rt', '') and '72 mm' in l[1]['front'].get('rt', '') and '26 mm' in l[1]['rear'].get('rt', ''), o)
+        soll(f'{w}:   nach dem Neustart stimmt die Anzeige, der Hinweis steht noch da, nach einmal kräftig ist er weg', m[0]['front'].get('rt') and abs(m[1]['front']['mm'] - 25) < .2 and m[1]['front'].get('rt') and m[3]['front']['ri'] == m[3]['rear']['ri'] == 2 and not m[3]['front']['rt'], o2)
+        # Nullpunkt bei ausgehängter, ganz eingezogener Schnur gesetzt, dann eingehängt
+        neu(); c, o = sim('halt=240', 'nullen', 'halt=0', 'warte=1', 'halt=60', 'halt=0', 'warte=1', 'live', DREH=d); l = live(o)[0]
+        soll(f'{w}: Nullpunkt bei ausgehängter Schnur: nichts wird fest, Hinweis „{l["front"].get("rt")}“', c == 0 and l['front']['ri'] < 2 and nvs()['fok'] == 0 and 'einhängen' in l['front'].get('rt', ''), o)
+        # Nullpunkt in derselben Sitzung nachgesetzt: nicht noch einmal einfedern müssen
+        neu(); c, o = sim('nullen', 'halt=90', 'halt=0', 'warte=1', 'nullen', 'warte=1', 'live', DREH=d); l = live(o)[0]; soll(f'{w}: Nullpunkt nachgesetzt, Richtung bleibt fest', c == 0 and l['front']['ri'] == 2 and l['front']['rt'] == '' and nvs()['fok'] == 1, o)
+
+    for d in ('11', '22'):
+        w, soll_dir = f'Box V{d[0]}', -1 if d == '11' else 1
+        # Beim Einschalten verzurrt (100 mm eingefedert), Richtung noch offen. Losmachen sieht dann aus wie Einfedern in die Gegenrichtung
+        neu(); sim('nullen', DREH=d); c, o = sim('warte=3', 'halt=0', 'warte=5', 'halt=100', 'warte=2.5', 'halt=0', 'warte=1', DREH=d, LAST=100); e = nvs()
+        soll(f'{w}: verzurrt eingeschaltet, losgemacht, noch einmal tief gehalten: nichts Falsches gespeichert', c == 0 and not (e['fok'] == 1 and e['fdir'] != soll_dir) and not (e['rok'] == 1 and e['rdir'] != soll_dir), o + str(e))
+        neu(); sim('nullen', DREH=d); c, o = sim('warte=3', 'halt=0', 'halt=175', 'warte=3', DREH=d, LAST=100); e = nvs(); soll(f'{w}:   losgemacht und gleich voll eingefedert gehalten: auch nicht', c == 0 and not (e['fok'] == 1 and e['fdir'] != soll_dir), o + str(e))
+        neu(); sim('nullen', DREH=d); c, o = sim('delall', 'halt=76', 'warte=.8', 'halt=0', 'halt=76', 'warte=.8', 'halt=0', 'warte=1', DREH=d); e = nvs(); soll(f'{w}: nach dem Löschen zweimal genau eine Umdrehung tief gehalten: auch nicht', c == 0 and not (e['fok'] == 1 and e['fdir'] != soll_dir), o + str(e))
+        # Sensor fällt aus, während das Rad einfedert: Danach fehlt eine Umdrehung, und was vorher gemessen wurde, zählt nicht mehr
+        neu(); c, o = sim('nullen', 'stoer=0,.15', 'vorn=60,.12', 'warte=.2', 'halt=0', 'warte=1', 'halt=45', 'warte=3', 'live', DREH=d); e = nvs(); soll(f'{w}: Gabelsensor beim ersten Einfedern kurz weg: nichts Falsches gespeichert', c == 0 and not (e['fok'] == 1 and e['fdir'] != soll_dir), o + str(e))
+        # Andere Box angebaut, neuer Nullpunkt: die alte Richtung gilt nicht mehr
+        neu(); sim('nullen', 'halt=90', 'halt=0', 'warte=1', DREH=d); alt = nvs(); c, o = sim('nullen', 'warte=1', 'live', DREH={'11': '22', '22': '11'}[d]); e = nvs(); c2, o2 = sim('halt=0', 'warte=2.5', 'halt=90', 'halt=0', 'warte=2.5', DREH={'11': '22', '22': '11'}[d]); f = nvs()
+        soll(f'{w} gegen die andere getauscht: nach dem neuen Nullpunkt wieder offen, nach dem Einfedern richtig', c == c2 == 0 and alt['fok'] == 1 and alt['fdir'] == soll_dir and e['fok'] == 0 and f['fok'] == 1 and f['fdir'] == -soll_dir, o + o2 + str(f))
+    # Zufällige Bedienung: anheben, aufsitzen, einfedern, tief gehalten, fahren, aus- und einhängen mit der Schnur in der Hand, löschen, Bus-Hänger,
+    # ausschalten. Was dabei fest gespeichert wird, muss stimmen
+    fest = offen = 0; schlimm = []
+    for lauf in range(int(os.environ.get('ZUFALL', 150))):
+        R = random.Random(lauf); d = R.choice(('11', '22', '12', '21')); wahr = {'f': -1 if d[1] == '1' else 1, 'r': -1 if d[0] == '1' else 1}; neu(); last = R.choice((0, 0, 5, 10, 13, 16, 20, 30, 45)); alles = []
+        ein = lambda: [f'vorn={R.randint(40, 150)}', f'hinten={R.randint(20, 60)}', f'warte={R.choice((0, .6, 1.5))}'][:3 * (R.random() < .4)] + ['halt=0', f'warte={R.choice((0, 1, 3, 7))}']
+        for sitzung in range(R.randint(2, 4)):
+            a = ein() if last == 240 else []
+            if not sitzung or R.random() < .15: a += ['nullen']
+            for _ in range(R.randint(1, 7)):
+                w = R.random()
+                if w < .35: a += [f'halt={R.choice((0, 0, 5, 10, 15, 20, 30, 36, 45))}', f'warte={R.choice((0, .3, 1, 2, 4))}']
+                elif w < .6: a += [f'halt={R.choice((40, 60, 76, 80, 100, 130, 170))}', f'warte={R.choice((0, 0, .2, .8, 1.2))}', f'halt={R.choice((0, 10, 20, 36))}', f'warte={R.choice((0, .5, 1, 3))}']
+                elif w < .75: a += [f'{R.choice(("fahrt", "sanft"))}={R.randint(8, 30)}', f'warte={R.choice((0, 1, 2))}']
+                elif w < .85: a += [f'vorn={R.choice((190, 200, 215, 240, 280))}', f'hinten={R.choice((76, 90, 120, 200, 280))}', f'warte={R.choice((0, 1, 8))}'] + ein()
+                elif w < .9: a += ['delall']
+                else: a += [f'haengt={R.choice("vh")},{R.random() * 3:.2f},{R.choice((.01, .05, .4, 2))}']
+            c, o = sim(*a, f'warte={R.choice((0, .5, 2))}', DREH=d, LAST=last, RAUSCH=.7); e = nvs(); alles.append((last, a)); last = R.choice((0, 5, 20, 36, 240))
+            for k in 'fr':
+                fest += e[k + 'ok'] == 1; offen += e[k + 'ok'] != 1
+                if c or e[k + 'ok'] == 1 and e[k + 'dir'] != wahr[k]: schlimm.append((lauf, sitzung, k, alles[:]))
+    soll(f'zufällige Bedienung: {fest} Mal fest gespeichert, {len(schlimm)}x falsch, {offen} Mal noch offen', not schlimm and fest > 100, schlimm[:1])
 
 
 @teil
@@ -313,7 +382,7 @@ def einbau():
         soll(f'Einbau-Check Box {"V2" if box == 0 else "V1"}, {laenge} mm ausgezogen: {f["eint"][:46]}', c == 0 and l[0]['front']['mark'] and l[0]['front']['aus'] == 0 and abs(l[1]['front']['aus'] - laenge) < .2 and l[1]['front']['eint'].startswith(muss) and abs(f['aus'] - laenge) < .2 and f['eint'].startswith(muss) and f['ein'] == muss.startswith('Passt') and not f['mark'], o)
     for dreh in ('11', '22', '12', '21'):   # die Richtung steht nach dem Check ohne Einfedern fest, auch nach einem Neustart
         c, o, l = ablauf(240, 150, 'vorn=50', 'hinten=20', 'live', dreh=dreh); c1, o1 = sim('live', 'halt=50', 'live', DREH=dreh); n = live(o1)
-        soll(f'nach dem Einbau-Check steht die Drehrichtung fest (hinten V{dreh[0]}, vorne V{dreh[1]}), Ergebnis bleibt gespeichert', c == c1 == 0 and l[2]['front']['ri'] == l[2]['rear']['ri'] == 1 and abs(l[3]['front']['mm'] - 50) < .1 and abs(l[3]['rear']['mm'] - 20) < .1
+        soll(f'nach dem Einbau-Check steht die Drehrichtung fest (hinten V{dreh[0]}, vorne V{dreh[1]}), Ergebnis bleibt gespeichert', c == c1 == 0 and l[2]['front']['ri'] == l[2]['rear']['ri'] == 2 and abs(l[3]['front']['mm'] - 50) < .1 and abs(l[3]['rear']['mm'] - 20) < .1
              and abs(n[0]['front']['aus'] - 240) < .2 and abs(n[0]['rear']['aus'] - 150) < .2 and abs(n[1]['front']['mm'] - 50) < .1, o + o1)
     c, o, l = ablauf(240, 60); soll('Dämpfer zu kurz ausgezogen: ' + l[2]['rear']['eint'], 'Box 15 mm weiter weg vom Einhängepunkt setzen oder die Schnur 15 mm kürzer' in l[2]['rear']['eint'], o)
     neu(); c, o = sim('vorn=240', 'post=/marke?ch=front', 'post=/zero?ch=front', 'live'); soll('Nullpunkt bei noch eingezogener Schnur wird abgelehnt', '409 Die Schnur ist noch eingezogen' in o and not live(o)[0]['front']['zero'], o)
@@ -405,6 +474,33 @@ def hubzaehler():
     c, o = sim('post=/start', 'warte=1', 'post=/zaehler?ch=rear', 'post=/stop', 'post=/zaehler?ch=quatsch'); soll('  während der Aufnahme und mit falschem Namen abgelehnt', len(re.findall(r'zaehler\S+ -> 409', o)) == 2, o)
     # springende Werte (DIR offen) sind keine Hübe
     neu(); c, o = sim('halt=30', 'warte=600', 'live', DIRLOSE=1); l = live(o)[0]; soll(f'springender Sensor zählt keine Hübe: {l["front"]["n"]}', l['front']['n'] <= 5, o)
+
+
+@teil
+def bus_haenger():
+    # Datenleitung kurz blockiert, mitten in der Fahrt. Danach am entlasteten Rad muss null stehen, und die Auswertung muss stimmen
+    for x, wer in (('v', 'Gabel'), ('h', 'Dämpfer')):
+        for dauer in (.002, .01, .03, .1):
+            falsch = schlecht = 0; n = 12
+            for k in range(n):
+                neu(); c, o = sim('nullen', 'halt=90', 'halt=0', 'warte=1', f'haengt={x},{6 + k * 1.37:.2f},{dauer}', 'fahrt=25', 'live', 'halt=0', 'warte=3', 'live', 'dl=/RUN_0001.BIN', SAAT=k, RAUSCH=.7); l = live(o)[-1]
+                falsch += any(abs(l[q]['mm']) > .5 for q in ('front', 'rear')); schlecht += max(float(m) for m in re.findall(r'max ([\d.]+)', js('RUN_0001.BIN')[1])) > 3   # außerhalb der Lücke. In ihr ist die Bewegung nur überbrückt
+            soll(f'{wer}-Kabel {dauer * 1000:.0f} ms blockiert, {n} Fahrten: Anzeige danach {falsch}x falsch, Auswertung {schlecht}x falsch', falsch == 0 and schlecht == 0)
+    # Kein Fehlalarm: ruhige und wilde Fahrt ohne Aussetzer, und Aussetzer ohne Bus-Hänger
+    neu(); c, o = sim('nullen', 'halt=90', 'halt=0', 'warte=1', 'fahrt=120', 'halt=0', 'live', 'dl=/RUN_0001.BIN'); l = live(o)[0]; c2, j = js('RUN_0001.BIN'); soll('ohne Störung 120 s hart gefahren: sofort null, nichts korrigiert', c == c2 == 0 and abs(l['front']['mm']) < .1 and abs(l['rear']['mm']) < .1, o + j)
+
+
+@teil
+def arbeitsspeicher():
+    # Speichermangel beim Einschalten darf nicht still bleiben. Reihenfolge der Anforderungen: Warteschlangen, Tasks, Puffer, WLAN
+    neu(); c, o = sim('nullen', 'fahrt=20', 'live', 'dl=/RUN_0001.BIN', HEAP=150000); soll('genug Speicher: keine Meldung, Fahrt geht', c == 0 and live(o)[0]['hin'] == '' and js('RUN_0001.BIN')[0] == 0, o)
+    neu(); c, o = sim('live', 'post=/start', 'taste=0,150', 'warte=1', 'live', 'led=2', 'files', HEAP=70000, LAUT=1); l = live(o)
+    soll('nur ein Puffer frei: keine Aufnahme, Klartext auf der Seite und seriell, LED blinkt schnell', c == 0 and len(l) == 2 and all('Arbeitsspeicher' in x['hin'] and not x['sdok'] and not x['rec'] for x in l) and re.search(r'/start -> 5\d\d .*Arbeitsspeicher', o) and re.search(r'\[ESP32\].*Arbeitsspeicher', o) and int(re.search(r'wechsel (\d+)', o)[1]) >= 15, o)
+    neu(); c, o = sim('nullen', 'fahrt=20', 'live', 'dl=/RUN_0001.BIN', HEAP=95000); l = live(o)[0]; soll('vier von acht Puffern: Aufnahme geht und stimmt', c == 0 and l['hin'] == '' and l['dropped'] == 0 and js('RUN_0001.BIN')[0] == 0, o)
+    for h, was in ((250, 'Warteschlangen'), (3000, 'Mess-Task'), (9000, 'Schreib-Task')):
+        neu(); c, o = sim('taste=0,150', 'warte=1', 'led=2', HEAP=h, LAUT=1); soll(f'schon die {was} passen nicht: kein Absturz, Meldung seriell, LED blinkt schnell', c == 0 and re.search(r'\[ESP32\].*Arbeitsspeicher', o) and int(re.search(r'wechsel (\d+)', o)[1]) >= 15, o)
+    neu(); c, o = sim('led=2', 'taste=0,150', 'warte=5', 'led=1', 'taste=0,2300', 'warte=1', HEAP=50000, LAUT=1)
+    soll('WLAN startet nicht: Meldung seriell, LED blinkt im Leerlauf, Aufnahme am Taster geht trotzdem', c == 0 and re.search(r'\[ESP32\].*WLAN.*nicht', o) and int(re.search(r'wechsel (\d+)', o)[1]) >= 15 and 'Aufnahme beendet' in o, o)
 
 
 @teil

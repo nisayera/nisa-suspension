@@ -256,7 +256,7 @@ Beim Einschalten misst der Logger alle Leitungen und schreibt im Klartext, was f
 1. Handy mit dem WLAN **Fahrwerk-Logger** verbinden (Passwort `federweg123`) und <http://192.168.4.1> öffnen.
 2. Bei Gabel und Dämpfer muss „Magnet: OK“ stehen.
 3. Rad entlasten und für beide **Nullpunkt setzen**.
-4. Einfedern: Beide Werte müssen steigen und beim Ausfedern auf etwa 0 zurückgehen. Die Drehrichtung merkt sich der Logger bei der ersten Bewegung selbst. Der **Einbau-Check** auf derselben Seite zeigt, ob der Magnet passt und wie viel Schnur noch Reserve ist.
+4. Einmal kräftig einfedern (Gabel mindestens 72 mm, Dämpfer 26 mm), entlasten und 2 Sekunden stillhalten. Beide Werte müssen dabei steigen und auf etwa 0 zurückgehen. Daran erkennt der Logger die Drehrichtung. Fehlt noch etwas, steht es auf der Seite. Der **Einbau-Check** auf derselben Seite zeigt, ob der Magnet passt und wie viel Schnur noch Reserve ist.
 5. In der [Auswertung](https://nisayera.github.io/nisa-suspension/#einst) unter *Einstellungen* Federweg und Dämpferhub deines Rads eintragen.
 
 Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die Schnur eingehängt ist und niemand auf dem Rad sitzt**, sonst kann er sich um eine Umdrehung verzählen. Mehr dazu: [Kalibrierung](docs/kalibrierung.md).
