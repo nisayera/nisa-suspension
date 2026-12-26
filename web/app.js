@@ -34,8 +34,10 @@ function sizeCanvas(cv) {
 const alpha = (c, a) => c.replace(/^rgb\(([^)]+)\)$/, `rgba($1,${a})`);
 
 // ---------- Konfiguration ----------
-const calText = pts => (pts || []).map(p => p.join(', ')).join('\n');
-const calParse = s => { const pts = s.split(/\n/).map(l => l.replace(/;/g, ',').split(/[,\t ]+/).filter(Boolean).map(x => parseFloat(x.replace(',', '.')))).filter(p => p.length >= 2 && isFinite(p[0]) && isFinite(p[1])).map(p => [p[0], p[1]]); return pts.length >= 2 ? pts : null; };
+const calText = pts => (pts || []).map(p => p.map(x => String(x).replace('.', ',')).join('; ')).join('\n');
+// Eine Zeile „Wert; Wert“. Getrennt wird an Semikolon oder Tab, sonst an Leerzeichen, erst zuletzt am Komma: „15,5; 42“ und „15,5 42“ sind 15,5 und 42
+const calZeile = l => { l = l.trim(); let t = l.split(/[;\t]+/); if (t.length < 2) t = l.split(/,?\s+/); if (t.length < 2) { t = l.split(','); if (t.length === 4) t = [t[0] + ',' + t[1], t[2] + ',' + t[3]]; else if (t.length !== 2) return []; } return t.filter(x => x.trim()).map(x => parseFloat(x.trim().replace(',', '.'))); };
+const calParse = s => { const pts = s.split(/\n/).map(calZeile).filter(p => p.length >= 2 && isFinite(p[0]) && isFinite(p[1])).map(p => [p[0], p[1]]); return pts.length >= 2 ? pts : null; };
 function curveInfo() {
   const S = parseFloat($('#c_stroke').value) || 65, cu = rearCurve(calParse($('#c_rcurve').value), S), hub = parseFloat($('#c_rhub').value) || 160, el = $('#curveinfo'), z = x => x.toFixed(1).replace('.', ',');
   el.style.color = '';
@@ -78,19 +80,24 @@ function addRun(parsed, name, demo) {
   runs = runs.filter(x => x.name !== name && (demo || !x.demo)).concat(r);
   select(r);
 }
+const alles = r => [r.t.t0, r.t.ende];
 function select(r) {
   cur = r;
-  sel = [r.t[0], r.t[r.t.length - 1]];
+  sel = alles(r);
   $('#runs').innerHTML = runs.map((x, i) => `<button data-i="${i}" aria-pressed="${x === cur}">${esc(x.name)}</button>`).join('');
   refresh();
 }
 $('#runs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) select(runs[+b.dataset.i]); });
 $('#demo').addEventListener('click', () => addRun(makeDemo(Math.floor(Math.random() * 1e6)), 'Demo-Lauf', true));
 async function loadFiles(files) {
+  const schief = []; let gut = 0;
   for (const f of files) {
-    try { addRun(parseBin(await f.arrayBuffer()), f.name, false); }
-    catch (err) { $('#warnline').textContent = `${f.name}: ${err.message}`; }
+    status(`${f.name} wird ausgewertet …`); await new Promise(r => setTimeout(r, 30));   // kurz zeichnen lassen, eine Stunde Aufnahme rechnet am Handy ein paar Sekunden
+    try { if (!f.size) throw new Error('Die Datei ist leer'); addRun(parseBin(await f.arrayBuffer()), f.name, false); gut++; }
+    catch (err) { schief.push(`${f.name}: ${err.message}`); }
   }
+  status(schief.join(' · '), schief.length > 0);
+  if (schief.length) $('#msg').scrollIntoView({ block: 'center' }); else if (gut) $('#verlauf').scrollIntoView();
 }
 $('#file').addEventListener('change', e => { loadFiles([...e.target.files]); e.target.value = ''; });
 let dragN = 0;
@@ -111,12 +118,11 @@ function drawSeries(g, x0, y0, w, h, a, b, dense) {
     g.beginPath();
     const Y = mm => y0 + h - Math.max(0, Math.min(1.05, mm / ch.hub)) * h / 1.05;
     if (per <= 2) {
-      for (let i = i0; i <= i1; i++) { const x = x0 + (t[i] - a) / span * w, y = Y(ch.mm[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      for (let i = i0; i <= i1; i++) { const x = x0 + (t.von(i) - a) / span * w, y = Y(ch.mm[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
     } else {
       for (let px = 0; px < w; px++) {
         const s = i0 + Math.floor(px * per), e = Math.min(i1, i0 + Math.floor((px + 1) * per));
-        let lo = Infinity, hi = -Infinity;
-        for (let i = s; i <= e; i++) { const v = ch.mm[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        const [lo, hi] = spanne(ch, s, e + 1);
         g.moveTo(x0 + px + 0.5, Y(lo)); g.lineTo(x0 + px + 0.5, Y(hi));
       }
     }
@@ -151,17 +157,21 @@ function drawTL() {
     if (q.t < sel[0] || q.t > sel[1]) continue;
     const x = PAD.l + (q.t - sel[0]) / (sel[1] - sel[0]) * pw;
     g.strokeStyle = C.ink; g.setLineDash([4, 3]); g.lineWidth = 1; g.beginPath(); g.moveTo(x + .5, PAD.t); g.lineTo(x + .5, PAD.t + ph); g.stroke(); g.setLineDash([]);
-    g.fillStyle = C.ink; g.textAlign = 'left'; g.textBaseline = 'top'; g.fillText('Pin ' + q.n, x + 4, PAD.t + 2);
+    const rechts = x > w - 60; g.fillStyle = C.ink; g.textAlign = rechts ? 'right' : 'left'; g.textBaseline = 'top'; g.fillText('Pin ' + q.n, x + (rechts ? -4 : 4), PAD.t + 2);
   }
   g.restore();
 }
 const niceStep = x => { const p = 10 ** Math.floor(Math.log10(x)), m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
-const fmtT = (s, st) => st >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : (st < 1 ? s.toFixed(1) : Math.round(s)) + ' s';
+// Zeiten: kurze Aufnahmen in Sekunden, ab drei Minuten als 12:34
+const uhr = (s, nk = 0) => { const f = 10 ** nk, x = Math.max(0, Math.round(s * f)), m = Math.floor(x / 60 / f); return m + ':' + ((x - m * 60 * f) / f).toFixed(nk).replace('.', ',').padStart(nk ? 3 + nk : 2, '0'); };
+const lang = () => cur && cur.t.ende - cur.t.t0 > 180;
+const zeit = (s, nk = 1) => lang() ? uhr(s, nk) : KOMMA(s, nk) + ' s';
+const fmtT = (s, st) => zeit(s, st < 1 ? 1 : 0);
 function drawOV() {
   const { g, w, h } = sizeCanvas(ov);
   if (!cur) return;
   g.fillStyle = C.card; g.fillRect(0, 0, w, h);
-  const T0 = cur.t[0], T1 = cur.t[cur.t.length - 1];
+  const [T0, T1] = alles(cur);
   drawSeries(g, 0, 4, w, h - 8, T0, T1, false);
   const xa = (sel[0] - T0) / (T1 - T0) * w, xb = (sel[1] - T0) / (T1 - T0) * w;
   g.fillStyle = alpha(C.ink, 0.12); g.fillRect(0, 0, xa, h); g.fillRect(xb, 0, w - xb, h);
@@ -178,7 +188,7 @@ function readout(x) {
   if (!cur) return;
   const t = xToT(x), i = idxAt(cur.t, t);
   const parts = KEYS.filter(k => cur.ch[k]).map(k => { const c = cur.ch[k]; return `<span class="${k === 'front' ? 'vo' : 'hi'}">${NAME[k]} ${Math.round(c.mm[i])} mm (${P(c.mm[i] / c.hub)}) · ${Math.round(c.v[i])} mm/s</span>`; });
-  $('#read').innerHTML = `${t.toFixed(2)} s · ${parts.join(' · ')}`;
+  $('#read').innerHTML = `${zeit(t, 2)} · ${parts.join(' · ')}`;
 }
 let dragX = null;
 tlo.addEventListener('pointerdown', e => { if (!cur) return; dragX = e.offsetX; tlo.setPointerCapture(e.pointerId); });
@@ -192,13 +202,13 @@ tlo.addEventListener('pointerup', e => {
 });
 tlo.addEventListener('pointerleave', () => { if (dragX == null) overlay(null); });
 tlo.addEventListener('pointercancel', () => { dragX = null; overlay(null); });
-tlo.addEventListener('dblclick', () => { if (cur) { sel = [cur.t[0], cur.t[cur.t.length - 1]]; refresh(); } });
+tlo.addEventListener('dblclick', () => { if (cur) { sel = alles(cur); refresh(); } });
 let ovDrag = null;
-const ovT = e => { const r = ov.getBoundingClientRect(), T0 = cur.t[0], T1 = cur.t[cur.t.length - 1]; return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); };
+const ovT = e => { const r = ov.getBoundingClientRect(), [T0, T1] = alles(cur); return T0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (T1 - T0); };
 ov.addEventListener('pointerdown', e => { if (!cur) return; ovDrag = ovT(e); ov.setPointerCapture(e.pointerId); });
 ov.addEventListener('pointermove', e => { if (ovDrag == null) return; const t = ovT(e); if (Math.abs(t - ovDrag) > 1) { sel = [Math.min(t, ovDrag), Math.max(t, ovDrag)]; drawTL(); drawOV(); } });
 ov.addEventListener('pointerup', () => { if (ovDrag != null) { ovDrag = null; refresh(); } });
-$('#all').addEventListener('click', () => { if (cur) { sel = [cur.t[0], cur.t[cur.t.length - 1]]; refresh(); } });
+$('#all').addEventListener('click', () => { if (cur) { sel = alles(cur); refresh(); } });
 $('#trim').addEventListener('click', () => {
   if (!cur) return;
   const t = cur.t, n = t.length, w = cur.rate;
@@ -206,14 +216,14 @@ $('#trim').addEventListener('click', () => {
   let a = 0, b = n - 1;
   for (let i = 0; i < n; i += w / 10) if (moving(i | 0)) { a = Math.max(0, (i | 0) - w); break; }
   for (let i = n - 1; i > 0; i -= w / 10) if (moving(i | 0)) { b = Math.min(n - 1, (i | 0) + w); break; }
-  if (t[b] - t[a] > 2) { sel = [t[a], t[b]]; refresh(); }
+  if (b - a > 2 * w) { sel = [t.von(a), t.von(b)]; refresh(); }
 });
 
 // ---------- Kennzahlen ----------
 function renderFigs() {
   $('#figs').innerHTML = KEYS.filter(k => stats[k]).map(k => {
     const s = stats[k], c = k === 'front' ? 'var(--bl)' : 'var(--or)', tgt = cfg[k].sag;
-    const n = [[P(s.maxP), 'max. Federweg'], [P(s.avgP), 'Ø Federweg'], [P(s.p95P), '95 %-Wert'], ...(k === 'rear' && s.shaftMax != null ? [[s.shaftMax.toFixed(1).replace('.', ','), 'mm Dämpferhub max.']] : []), [s.bottoms, 'Durchschläge'], [P(s.sag), `Stand-Sag (Ziel ${tgt[0]}–${tgt[1]} %)`], [s.jumps + (s.landAvg ? ` <small style="font-size:16px">· ${P(s.landAvg)}</small>` : ''), 'Sprünge · Ø Landung']];
+    const n = [[P(s.maxP), 'max. Federweg'], [P(s.avgP), 'Ø Federweg'], [P(s.p95P), '95 %-Wert'], ...(k === 'rear' && s.shaftMax != null ? [[s.shaftMax.toFixed(1).replace('.', ','), 'mm Dämpferhub max.']] : []), [s.calibrated ? s.bottoms : '–', 'Durchschläge'], [s.calibrated ? P(s.sag) : '–', `Stand-Sag (Ziel ${tgt[0]}–${tgt[1]} %)`], [s.jumps + (s.landAvg && s.calibrated ? ` <small style="font-size:16px">· ${P(s.landAvg)}</small>` : ''), 'Sprünge · Ø Landung']];
     return `<div class="fig"><h3 style="color:${c}">${NAME[k]}${s.calibrated ? '' : ' <span class="mut small">· unkalibriert</span>'}</h3>
       <div class="nums">${n.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
       <div class="bar" title="Ø und max. Federweg"><i style="width:${Math.min(100, s.maxP * 100)}%;background:${c};opacity:.35"></i><i style="width:${Math.min(100, s.avgP * 100)}%;background:${c}"></i><em style="left:calc(${tgt[0]}% - 1px)"></em><em style="left:calc(${tgt[1]}% - 1px)"></em></div>
@@ -230,9 +240,9 @@ function renderIdeal() {
     const cls = it.ch === 'front' ? 'F' : 'R';
     const chg = it.to !== null && it.now !== null
       ? `<span>${esc(val(it.now))}</span><span class="ar">→</span><span class="${it.ch === 'front' ? 'vo' : 'hi'}">${esc(val(it.to))}</span>${it.unit ? `<small>${esc(it.unit)}</small>` : ''}`
-      : `<span>${esc(it.rel)}</span>`;
+      : `<span>${esc(it.rel)}</span>`, nurText = it.to === null || it.now === null;
     const hint = it.to === null || it.now === null ? ' Aktuellen Wert oben eintragen, dann steht hier der Zielwert.' : '';
-    return `<li class="${cls}"><div><div class="nm">${esc(it.label)}</div></div><div class="chg">${chg}</div><p class="why">${esc(it.rel)}. ${esc(it.why)}${esc(hint)}</p></li>`;
+    return `<li class="${cls}"><div><div class="nm">${esc(it.label)}</div></div><div class="chg${nurText ? ' txt' : ''}">${chg}</div><p class="why">${nurText ? '' : esc(it.rel) + '. '}${esc(it.why)}${esc(hint)}</p></li>`;
   };
   const list = a => `<ul class="stp">${a.map(item).join('')}</ul>`;
   const total = pl.gauges.length, good = total - pl.open;
@@ -326,14 +336,11 @@ function drawHeat(cv, hm, color) {
   }
   g.font = '11px Barlow, sans-serif'; g.fillStyle = C.mut; g.textAlign = 'right'; g.textBaseline = 'middle';
   for (const p of [0, 50, 100]) g.fillText(p + ' %', pl - 4, pt + ph - p / 100 * ph);
-  g.textBaseline = 'top'; g.textAlign = 'left'; g.fillText(hm.t0.toFixed(0) + ' s', pl, h - pb + 3); g.textAlign = 'right'; g.fillText(hm.t1.toFixed(0) + ' s', pl + pw, h - pb + 3);
+  g.textBaseline = 'top'; g.textAlign = 'left'; g.fillText(zeit(hm.t0, 0), pl, h - pb + 3); g.textAlign = 'right'; g.fillText(zeit(hm.t1, 0), pl + pw, h - pb + 3);
   g.strokeStyle = C.line; g.strokeRect(pl + .5, pt + .5, pw, ph);
 }
 function drawCalCurves() {
-  const cv = $('#calc'); if (!cv) return;
-  const { g, w, h } = sizeCanvas(cv);
-  const pl = 44, pb = 24, pt = 8, pr = 10, pw = w - pl - pr, ph = h - pb - pt;
-  const curves = [];
+  const cv = $('#calc'), curves = []; if (!cv) return;
   for (const k of ['front', 'rear']) {
     const cal = cfg[k].cal || (cur?.demo ? DEMO_CAL[k] : null); if (!cal || cal.length < 2) continue;
     const pts = cal.map(q => [q[0], q[1]]).sort((a, b) => a[1] - b[1]);
@@ -343,7 +350,10 @@ function drawCalCurves() {
     const mono = u.every((a, i) => i === 0 || Math.sign(a - u[i - 1]) === Math.sign(u[1] - u[0]) && a !== u[i - 1]);
     curves.push({ k, pts: pts.map((q, i) => [rel[i], q[1]]), mono });
   }
-  if (!curves.length) { g.fillStyle = C.mut; g.font = '14px Barlow, sans-serif'; g.textAlign = 'left'; g.fillText('Keine Kalibrierung eingetragen. Für die Seilzug-Box brauchst du keine.', 12, 28); return; }
+  cv.hidden = !curves.length;
+  if (!curves.length) { $('#calnote').textContent = 'Keine Kalibrierung eingetragen. Für die Seilzug-Box brauchst du keine.'; return; }
+  const { g, w, h } = sizeCanvas(cv);
+  const pl = 44, pb = 24, pt = 8, pr = 10, pw = w - pl - pr, ph = h - pb - pt;
   const mxA = Math.max(...curves.flatMap(c => c.pts.map(q => q[0])), 1), mxM = Math.max(...curves.flatMap(c => c.pts.map(q => q[1])), 1);
   const X = a => pl + a / mxA * pw, Y = m => pt + ph - m / mxM * ph;
   g.font = '12px Barlow, sans-serif'; g.fillStyle = C.mut; g.strokeStyle = C.line; g.lineWidth = 1;
@@ -436,16 +446,19 @@ function renderStrokes() {
   const R = x => Math.round(x);
   const rows = [['Druckhübe', k => S[k].comp.n], ['Zughübe', k => S[k].reb.n], ['Druckhübe je Minute', k => R(S[k].comp.perMin)], ['Ø Hublänge Druck (mm)', k => R(S[k].comp.lenAvg)], ['Ø Hublänge Zug (mm)', k => R(S[k].reb.lenAvg)], ['Ø Geschwindigkeit Druck (mm/s)', k => R(S[k].comp.vAvg)], ['Ø Geschwindigkeit Zug (mm/s)', k => R(S[k].reb.vAvg)], ['Max. Geschwindigkeit Druck (mm/s)', k => R(S[k].comp.vMax)], ['Max. Geschwindigkeit Zug (mm/s)', k => R(S[k].reb.vMax)]];
   $('#sttab').innerHTML = `<thead><tr><th></th>${ks.map(k => `<th class="${k === 'front' ? 'vo' : 'hi'}">${NAME[k]}</th>`).join('')}</tr></thead><tbody>${rows.map(([l, f]) => `<tr><td>${l}</td>${ks.map(k => `<td>${f(k)}</td>`).join('')}</tr>`).join('')}</tbody>`;
-  const times = a => a.length ? `<div class="tt">${a.slice(0, 10).map(t => `<button class="ghost" data-t="${t.toFixed(2)}">${t.toFixed(1).replace('.', ',')} s</button>`).join('')}${a.length > 10 ? `<span class="mut small">und ${a.length - 10} weitere</span>` : ''}</div>` : '';
-  $('#dets').innerHTML = ks.map(k => { const q = S[k];
+  const times = a => a.length ? `<div class="tt">${a.slice(0, 10).map(t => `<button class="ghost" data-t="${t.toFixed(2)}">${zeit(t)}</button>`).join('')}${a.length > 10 ? `<span class="mut small">und ${a.length - 10} weitere</span>` : ''}</div>` : '';
+  const luft = stats.luft || [], mal = (n, schlimm) => `<b class="${schlimm ? 'bad' : ''}">${n}×</b>`, Z = { front: 'Gabel zuerst', rear: 'Hinterrad zuerst', beide: 'beide zugleich' };
+  $('#dets').innerHTML = (luft.length ? `<div class="det"><h4>Sprünge</h4><p class="mut small" style="margin:0 0 6px">Zeit in der Luft und welches Rad zuerst landet</p><div class="tt">${luft.slice(0, 20).map(l => `<button class="ghost" data-t="${l.t.toFixed(2)}">${zeit(l.t)} · ${KOMMA(l.dur, 2)} s Luft${l.zuerst ? ', ' + Z[l.zuerst] : ''}</button>`).join('')}</div></div>` : '') + ks.map(k => { const q = S[k], s = stats[k];
     return `<div class="det"><h4 class="${k === 'front' ? 'vo' : 'hi'}">${NAME[k]}</h4>
+      ${s?.calibrated ? `<div class="row2"><span>Durchschläge</span>${mal(s.unten.length, s.unten.length > 2)}</div>${times(s.unten)}
+      <div class="row2"><span>Harter Anschlag beim Ausfedern</span>${mal(s.top.length)}</div>${times(s.top.map(x => x.t))}` : ''}
       <div class="row2"><span>Pack-down</span><b class="${q.packdown.length ? 'bad' : ''}">${q.packdown.length}×</b></div>${times(q.packdown)}
       <div class="row2"><span>Pogo</span><b class="${q.pogo.length ? 'bad' : ''}">${q.pogo.length}×</b></div>${times(q.pogo)}
       ${q.bob != null ? `<div class="row2"><span>Wippen im Pedaltakt</span><b class="${q.bob >= 0.1 ? 'bad' : ''}">${P(q.bob)} der Zeit</b></div>` : ''}</div>`; }).join('');
 }
 $('#dets').addEventListener('click', e => {
   const t = +e.target.dataset.t; if (!cur || !isFinite(t)) return;
-  sel = [Math.max(cur.t[0], t - 3), Math.min(cur.t[cur.t.length - 1], t + 3)]; refresh();
+  const [T0, T1] = alles(cur); sel = [Math.max(T0, t - 3), Math.min(T1, t + 3)]; refresh();
   $('#verlauf').scrollIntoView({ behavior: 'smooth' });
 });
 
@@ -454,12 +467,12 @@ $('#gpxin').addEventListener('change', async e => {
   if (!f || !cur) return;
   try {
     if (f.size > 50e6) throw new Error('Datei zu groß');
-    const T1 = cur.t[cur.t.length - 1];
+    const T1 = cur.t.ende;
     const { gps, aligned } = gpxToTrack(await f.text(), cur.parsed.startEpoch, T1);
     cur.parsed.gps = gps; cur.parsed.gpsSrc = 'Handy-GPS';
     const name = cur.name; runs = runs.map(x => x.name === name ? rebuild(x) : x); cur = runs.find(x => x.name === name);
     refresh();
-    say(aligned ? `${gps.length} GPS-Punkte über die Uhrzeit zugeordnet.` : `${gps.length} GPS-Punkte zugeordnet, aber ohne Uhrzeit vom Logger: Anfang der GPX = Anfang der Aufnahme. Für genaue Zuordnung die Aufnahme über die Logger-Seite am Handy starten.`);
+    say(aligned ? `${gps.length} GPS-Punkte über die Uhrzeit zugeordnet.` : `${gps.length} GPS-Punkte zugeordnet, aber ohne Uhrzeit vom Logger: Anfang der GPX = Anfang der Aufnahme. Für die genaue Zuordnung vor der Fahrt einmal die Logger-Seite am Handy öffnen.`);
     $('#fahrt').scrollIntoView({ behavior: 'smooth' });
   } catch (err) { say('GPX zuordnen fehlgeschlagen: ' + err.message); }
 });
@@ -469,9 +482,9 @@ const kmh = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
 function renderPins() {
   const pins = cur?.ride?.pins || [], bar = $('#pinbar');
   if (!pins.length) { bar.innerHTML = ''; return; }
-  const T0 = cur.t[0], T1 = cur.t[cur.t.length - 1], edges = [{ t: T0, l: 'Start' }, ...pins.map(q => ({ t: q.t, l: 'Pin ' + q.n })), { t: T1, l: 'Ende' }];
+  const [T0, T1] = alles(cur), edges = [{ t: T0, l: 'Start' }, ...pins.map(q => ({ t: q.t, l: 'Pin ' + q.n })), { t: T1, l: 'Ende' }];
   const segs = []; for (let j = 0; j + 1 < edges.length; j++) if (edges[j + 1].t - edges[j].t > 2) segs.push([edges[j], edges[j + 1]]);
-  bar.innerHTML = '<span class="mut small" style="align-self:center">Abschnitt zwischen Pins:</span>' + segs.map(([a, b]) => `<button class="ghost" data-a="${a.t.toFixed(3)}" data-b="${b.t.toFixed(3)}">${a.l} bis ${b.l} (${Math.round(b.t - a.t)} s)</button>`).join('');
+  bar.innerHTML = '<span class="mut small" style="align-self:center">Abschnitt zwischen Pins:</span>' + segs.map(([a, b]) => `<button class="ghost" data-a="${a.t.toFixed(3)}" data-b="${b.t.toFixed(3)}">${a.l} bis ${b.l} (${zeit(b.t - a.t, 0)})</button>`).join('');
 }
 $('#pinbar').addEventListener('click', e => { const a = +e.target.dataset.a, b = +e.target.dataset.b; if (isFinite(a) && isFinite(b)) { sel = [a, b]; refresh(); } });
 function renderRide() {
@@ -526,7 +539,7 @@ $('#gpx').addEventListener('click', () => {
   const xe = s => String(s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
   const trk = pts.map(q => `<trkpt lat="${q.lat.toFixed(7)}" lon="${q.lon.toFixed(7)}"><time>${new Date(start + (q.t - pts[0].t) * 1000).toISOString()}</time></trkpt>`).join('\n');
   download(`${cur.name.replace(/\.[^.]*$/, '').replace(/[^\w.-]+/g, '_')}.gpx`, `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="nisa-suspension" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xe(cur.name)}</name><trkseg>\n${trk}\n</trkseg></trk></gpx>\n`, 'application/gpx+xml');
-  say(se ? 'GPX gespeichert.' : 'GPX gespeichert. Die Uhrzeiten sind geschätzt, weil die Aufnahme am Taster gestartet wurde.');
+  say(se ? 'GPX gespeichert.' : 'GPX gespeichert. Die Uhrzeiten sind geschätzt, weil vor der Fahrt kein Handy mit dem Logger verbunden war.');
 });
 
 function renderHist() {
@@ -546,15 +559,17 @@ function refresh() {
   if (!cur) { drawTL(); drawOV(); return; }
   stats = analyze(cur, sel, cfg);
   exs = extras(cur, sel, cfg);
-  const dur = cur.t[cur.t.length - 1] - cur.t[0];
+  const dur = cur.t.ende - cur.t.t0;
   $('#title').textContent = cur.name;
-  $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${cur.parsed?.startEpoch ? new Date(cur.parsed.startEpoch).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' : ''}${Math.round(dur)} s Aufnahme · ${cur.rate} Hz · Abschnitt ${sel[0].toFixed(1)}–${sel[1].toFixed(1)} s (${(sel[1] - sel[0]).toFixed(1)} s)`;
+  $('#sub').textContent = `${cur.demo ? 'Simulierte Beispieldaten · ' : ''}${cur.parsed?.startEpoch ? new Date(cur.parsed.startEpoch).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) + ' · ' : ''}${lang() ? uhr(dur) + ' min' : Math.round(dur) + ' s'} Aufnahme, ${cur.rate} Hz · ${sel[1] - sel[0] > dur - 0.01 ? 'ganz ausgewertet' : `Abschnitt ${zeit(sel[0])} bis ${zeit(sel[1])} (${zeit(sel[1] - sel[0])})`}`;
   const w = [];
-  const kompakt = cur.parsed?.rate === 500;
-  if (cur.gaps) w.push(kompakt ? `${cur.gaps} kurze Lücken überbrückt. Mit der neuen Firmware treten sie nicht mehr auf` : `${cur.gaps} Zeitlücken in der Aufnahme (SD-Karte zu langsam?)`);
+  if (cur.gaps) w.push(`${cur.gaps === 1 ? '1 Lücke' : cur.gaps + ' Lücken'} in der Aufnahme, geradlinig überbrückt`);
+  if (cur.parsed?.kaputt) w.push(`${cur.parsed.kaputt === 1 ? '1 beschädigter Block' : cur.parsed.kaputt + ' beschädigte Blöcke'} ausgelassen, der Rest ist in Ordnung`);
   for (const k of KEYS) if (cur.notes?.includes(k + ':umdrehung')) w.push(`${NAME[k]}: Um eine Rollenumdrehung verzählt, automatisch korrigiert. Beim Einschalten sollte niemand auf dem Rad sitzen`);
-  for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung umgekehrt. Auf der Logger-Seite unter „Einrichten“ den gemessenen Weg eintragen`);
-  if (!kompakt || !cur.gaps) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
+  for (const k of KEYS) if (cur.notes?.includes(k)) w.push(`${NAME[k]}: Drehrichtung war am Logger noch nicht erkannt, hier umgedreht. Nach dem Nullsetzen einmal kräftig einfedern`);
+  for (const k of KEYS) if (cur.ch[k]?.versatz) w.push(`${NAME[k]}: Nullpunkt lag ${KOMMA(Math.abs(cur.ch[k].versatz))} mm daneben, aus den Sprüngen nachgestellt`);
+  for (const k of KEYS) if (cur.ch[k]?.boxAmEnde) w.push(`${NAME[k]}: Schnur war ganz eingezogen, die Box hat den Weg begrenzt. Einbau-Check am Logger wiederholen`);
+  if (!cur.gaps) for (const k of KEYS) if (cur.ch[k]?.bad) w.push(`${NAME[k]}: ${cur.ch[k].bad} ungültige Messwerte interpoliert`);
   const mmz = x => x.toFixed(0) + ' mm', FC = cur.ch.front, RC = cur.ch.rear;
   if (FC?.string && FC.peak > FC.hub * 1.03) w.push(`Gabel: ${mmz(FC.peak)} gemessen, in den Einstellungen stehen aber nur ${mmz(FC.hub)} Federweg`);
   if (RC?.string && RC.shaftMax > (cfg.rear.stroke || 65) * 1.04) w.push(`Dämpfer: ${mmz(RC.shaftMax)} Hub gemessen, in den Einstellungen stehen aber nur ${mmz(cfg.rear.stroke || 65)}`);
@@ -675,7 +690,9 @@ const cEntry = e => {
 };
 const cCal = c => { const p = Array.isArray(c) ? c.slice(0, 60).map(q => [fin(q?.[0], NaN), fin(q?.[1], NaN)]).filter(q => isFinite(q[0]) && isFinite(q[1])) : []; return p.length >= 2 ? p : null; };
 const cSide = (o, d, extra) => ({ hub: Math.max(1, fin(o?.hub, d.hub)), sag: [fin(o?.sag?.[0], d.sag[0]), fin(o?.sag?.[1], d.sag[1])], cal: cCal(o?.cal), ...extra });
-const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), minLen: Math.max(1, fin(c?.minLen, 10)), wheel: { circ: Math.max(100, fin(c?.wheel?.circ, 2300)), magnets: Math.max(1, Math.round(fin(c?.wheel?.magnets, 1))) }, minDur: Math.max(0, fin(c?.minDur, 20)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil', stroke: Math.max(10, fin(c?.rear?.stroke, 65)), prog: Math.max(0, Math.min(60, fin(c?.rear?.prog, 20))) }) });
+const cCfg = c => ({ hs: Math.max(1, fin(c?.hs, DEF.hs)), minLen: Math.max(1, fin(c?.minLen, 10)), wheel: { circ: Math.max(100, fin(c?.wheel?.circ, 2300)), magnets: Math.max(1, Math.round(fin(c?.wheel?.magnets, 1))) }, minDur: Math.max(0, fin(c?.minDur, 20)), front: cSide(c?.front, DEF.front, {}), rear: cSide(c?.rear, DEF.rear, { spring: c?.rear?.spring === 'air' ? 'air' : 'coil', stroke: Math.max(10, fin(c?.rear?.stroke, 65)), prog: Math.max(0, Math.min(60, fin(c?.rear?.prog, 20))), curve: cCal(c?.rear?.curve) }) });
+const cBike = (x, id) => { const setup = {}; for (const [f] of [...FORK, ...SHOCK]) setup[f] = txt(x?.setup?.[f], 40); return { id, name: txt(x?.name, 60) || 'Bike', cfg: cCfg(x?.cfg), setup }; };
+const bikeInhalt = b => { const x = cBike(b, ''); return JSON.stringify([x.cfg, x.setup]); };
 
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -688,22 +705,24 @@ $('#imp').addEventListener('change', async e => {
     const have = new Set(history.map(h => h.id));
     const fresh = ok.filter(r => !have.has(r.id));
     history = history.concat(fresh); lsSet(LS.runs, history);
-    if (Array.isArray(j.bikes)) {
-      const haveB = new Set(bikes.list.map(x => x.id));
-      for (const x of j.bikes.slice(0, 30)) {
-        if (!x || typeof x.id !== 'string' || !/^b\d+$/.test(x.id) || haveB.has(x.id)) continue;
-        const su = {}; for (const [id] of [...FORK, ...SHOCK]) su[id] = txt(x.setup?.[id], 40);
-        bikes.list.push({ id: x.id, name: txt(x.name, 60) || 'Bike', cfg: cCfg(x.cfg), setup: su });
-      }
-      lsSet(LSB, bikes); renderBikes();
+    // Räder: Nichts überschreiben. Ein gleichnamiges Rad mit anderen Werten kommt als zweites dazu. Nur ein unberührtes „Mein Bike“ auf
+    // einem neuen Gerät wird durch die Sicherung ersetzt. Sehr alte Sicherungen haben keine Räder, nur eine Einstellung
+    const b = j.bikes, quelle = (Array.isArray(b?.list) ? b.list : Array.isArray(b) ? b : j.config ? [{ name: 'Aus Sicherung', cfg: j.config }] : []).slice(0, 30);
+    saveBike();
+    const unberuehrt = bikes.list.length === 1 && bikeInhalt(bikes.list[0]) === bikeInhalt({ cfg: DEF });
+    let nr = Date.now(), neu = 0, aktiv = null;
+    if (unberuehrt && quelle.length) bikes.list = [];
+    for (const x of quelle) {
+      if (!x || typeof x !== 'object') continue;
+      const da = bikes.list.find(y => y.name === (txt(x.name, 60) || 'Bike') && bikeInhalt(y) === bikeInhalt(x));
+      const rad = da || cBike(x, 'b' + nr++);
+      if (!da) { if (bikes.list.some(y => y.name === rad.name)) rad.name = (rad.name + ' (Sicherung)').slice(0, 60); bikes.list.push(rad); neu++; }
+      if (x.id === b?.active || quelle.length === 1) aktiv = rad;
     }
-    if (j.config) {
-      cfg = cCfg(j.config); lsSet(LS.cfg, cfg); fillCfg(); saveBike();
-      const curName = cur?.name; runs = runs.map(rebuild); cur = runs.find(r => r.name === curName) || runs[0] || null;
-      refresh();
-    }
+    if (!bikes.list.length) bikes.list = [{ id: 'b1', name: 'Mein Bike', cfg: structuredClone(DEF), setup: {} }];
+    if (unberuehrt) loadBike((aktiv || bikes.list[0]).id); else { lsSet(LSB, bikes); renderBikes(); }
     renderHistory();
-    say(`${fresh.length === 1 ? '1 neuer Lauf' : fresh.length + ' neue Läufe'} geladen${ok.length - fresh.length ? `, ${ok.length - fresh.length} schon vorhanden` : ''}${j.config ? ', Einstellungen übernommen' : ''}`);
+    say(`${fresh.length === 1 ? '1 neuer Lauf' : fresh.length + ' neue Läufe'} geladen${ok.length - fresh.length ? `, ${ok.length - fresh.length} schon vorhanden` : ''}${neu ? `, ${neu === 1 ? '1 Rad' : neu + ' Räder'} dazu (Auswahl unter Einstellungen)` : ''}`);
   } catch (err) { say('Laden fehlgeschlagen: ' + err.message); }
 });
 
@@ -712,13 +731,58 @@ $('#csv').addEventListener('click', () => {
   const i0 = idxAt(cur.t, sel[0]), i1 = Math.min(cur.t.length - 1, idxAt(cur.t, sel[1]) + 1), step = Math.max(1, Math.round(cur.rate / 200));
   const ks = KEYS.filter(k => cur.ch[k]), nm = { front: 'gabel', rear: 'daempfer' };
   const rows = [['zeit_s', ...ks.flatMap(k => [nm[k] + '_mm', nm[k] + '_mm_pro_s'])].join(';')];
-  for (let i = i0; i <= i1; i += step) rows.push([cur.t[i].toFixed(3), ...ks.flatMap(k => [cur.ch[k].mm[i].toFixed(2), cur.ch[k].v[i].toFixed(1)])].join(';').replace(/\./g, ','));
+  for (let i = i0; i <= i1; i += step) rows.push([cur.t.von(i).toFixed(3), ...ks.flatMap(k => [cur.ch[k].mm[i].toFixed(2), cur.ch[k].v[i].toFixed(1)])].join(';').replace(/\./g, ','));
   download(`${cur.name.replace(/\.[^.]*$/, '').replace(/[^\w.-]+/g, '_')}_${sel[0].toFixed(0)}-${sel[1].toFixed(0)}s.csv`, rows.join('\r\n'), 'text/csv');
   say(`CSV mit ${rows.length - 1} Zeilen (200 Hz, Dezimalkomma, Semikolon) gespeichert`);
 });
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!window.LOGGER && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 document.fonts?.ready.then(() => { if (cur) refresh(); });
+
+// ---------- Auswertung direkt auf dem Logger (Seite /auswertung, siehe tools/seiten_bauen.py) ----------
+// Lädt in einem Rutsch und macht nach einem Funkabriss an derselben Stelle weiter.
+async function ladeStueckweise(url, melde) {
+  let teile = [], da = 0, ganz = 0, fehl = 0;
+  const pause = ms => new Promise(r => setTimeout(r, ms)), ende = t => Object.assign(new Error(t), { ende: true });
+  while (!ganz || da < ganz) {
+    const a = new AbortController(); let uhr = setTimeout(() => a.abort(), 12000);
+    try {
+      const r = await fetch(url, { headers: da ? { Range: `bytes=${da}-` } : {}, signal: a.signal, cache: 'no-store' });
+      if (r.status === 409) throw ende('Am Logger läuft gerade eine Aufnahme. Erst beenden.');
+      if (r.status === 404) throw ende('Diese Aufnahme gibt es auf dem Logger nicht mehr.');
+      if (!r.ok) throw new Error();
+      if (da && r.status !== 206) { teile = []; da = 0; }
+      const cr = r.headers.get('Content-Range'); ganz = cr ? +cr.split('/')[1] : +r.headers.get('Content-Length');
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        teile.push(value); da += value.length; fehl = 0; melde(da, ganz);
+        clearTimeout(uhr); uhr = setTimeout(() => a.abort(), 12000);
+      }
+    } catch (e) { if (e.ende) throw e; } finally { clearTimeout(uhr); }
+    if (!ganz || da < ganz) { if (++fehl > 10) throw new Error('Verbindung zum Logger abgerissen. Näher herangehen und noch einmal versuchen.'); melde(da, ganz, true); await pause(300 * fehl); }
+  }
+  const aus = new Uint8Array(da); let o = 0; for (const x of teile) { aus.set(x, o); o += x.length; }
+  return aus.buffer;
+}
+async function vomLogger(name) {
+  try {
+    const buf = await ladeStueckweise('/dl?f=/' + encodeURIComponent(name), (da, ganz, abriss) => status(`${name} wird geladen: ${ganz ? Math.floor(da / ganz * 100) + ' %' : ''}${abriss ? ', Verbindung stockt …' : ''}`));
+    status('Wird ausgewertet …'); await new Promise(r => setTimeout(r, 30));
+    addRun(parseBin(buf), name, false); status('');
+    $('#verlauf').scrollIntoView();
+  } catch (err) { status(err.message, true); }
+}
+const status = (t, fehler) => { const m = $('#msg'); clearTimeout(say.t); m.textContent = t; m.classList.toggle('fehler', !!fehler); };
+async function startLogger() {
+  document.body.classList.add('logger');
+  try {   // Federweg und Dämpferhub stehen am Logger, solange hier noch nichts eingestellt wurde
+    const j = await (await fetch('/live')).json();
+    if (!localStorage.getItem(LS.cfg)) { if (j.front?.hub) cfg.front.hub = j.front.hub; if (j.rear?.hub) cfg.rear.stroke = j.rear.hub; fillCfg(); }
+  } catch (e) {}
+  const f = new URLSearchParams(location.search).get('f');
+  if (f && /^RUN_\d{4}\.BIN$/.test(f)) vomLogger(f); else status('Keine Aufnahme gewählt. Zurück zum Logger und dort auf „Auswerten“ tippen.');
+}
 
 // ---------- Start ----------
 let lastW = 0;
@@ -728,6 +792,6 @@ const mq = matchMedia('(prefers-color-scheme: dark)');
 mq.addEventListener?.('change', refresh);
 new MutationObserver(refresh).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 readColors();
-addRun(makeDemo(7), 'Demo-Lauf', true);
+if (window.LOGGER) startLogger(); else addRun(makeDemo(7), 'Demo-Lauf', true);
 renderHistory();
 }

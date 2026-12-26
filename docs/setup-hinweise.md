@@ -6,10 +6,12 @@ Die Hinweise auf der Webseite sind **regelbasiert**. Es gibt kein Modell und kei
 
 | Kennzahl | Berechnung |
 |---|---|
-| Stand-Sag | Mittlerer Federweg der **ersten 2 Sekunden** der Aufnahme, nur wenn dort Ruhe herrscht. Also: Aufnahme starten, ruhig mit Fahrgewicht auf dem Bike stehen, dann losfahren |
+| Stand-Sag | Mittelwert der längsten ruhigen Stelle (ab 1,5 s) in den ersten zwei Minuten. Also: Aufnahme starten, aufsitzen, kurz stillhalten, losfahren. Hinten zählt der **Dämpferhub**, wie am Sag-Ring und in den Vorgaben der Hersteller, nicht der Radweg |
 | Durchschlag | Federweg erreicht 97 % und fällt danach wieder unter 90 % |
 | Zeit über 90 % | Anteil der Aufnahme in den letzten 10 % des Federwegs |
-| Sprung | Mindestens 120 ms lang unter 3 % Federweg. Die Landung ist der größte Federweg in den folgenden 600 ms |
+| Sprung | Gabel und Dämpfer gleichzeitig mindestens 150 ms unter 4 % Federweg. Die Landung ist der größte Federweg in den folgenden 600 ms. Dabei steht auch, welches Rad zuerst landet |
+| Harter Anschlag beim Ausfedern | Das Fahrwerk kommt mit mehr als 0,8 m/s ganz oben an |
+| Nullpunkt | Beim Springen federt das Fahrwerk bis zum oberen Anschlag aus. Steht es dort mehrmals am selben Wert, gilt dieser als null, bis 12 mm neben dem eingestellten Nullpunkt. Die Seite meldet das |
 | Druck- und Zugstufe | Bewegungsgeschwindigkeit der Radachse. Unter 20 mm/s zählt als Stillstand |
 | Low/High-Speed | Grenze einstellbar, Vorgabe 200 mm/s |
 
@@ -18,7 +20,7 @@ Die Hinweise auf der Webseite sind **regelbasiert**. Es gibt kein Modell und kei
 | Hinweis | Auslöser |
 |---|---|
 | Sag zu klein oder zu groß | Mehr als 2 Prozentpunkte außerhalb des eingestellten Ziels (Vorgabe Gabel 15 bis 20 %, Dämpfer 25 bis 32 %) |
-| Durchschläge | Mindestens 3 Durchschläge oder mehr als 3 % der Zeit über 90 %. Ob mehr Highspeed- oder Lowspeed-Druckstufe vorgeschlagen wird, hängt davon ab, ob mehr als 35 % der Druckbewegungen im Highspeed liegen |
+| Durchschläge (nur kalibriert oder Seilzug-Box) | Mindestens 3 Durchschläge oder mehr als 3 % der Zeit über 90 %. Ob mehr Highspeed- oder Lowspeed-Druckstufe vorgeschlagen wird, hängt davon ab, ob mehr als 35 % der Druckbewegungen im Highspeed liegen |
 | Zu wenig Federweg genutzt | Maximum unter 78 % bei mindestens 20 s Auswertung |
 | Sitzt tief im Federweg | Mittelwert über 42 % |
 | Arbeitet kaum | Mittelwert unter 15 % bei mindestens 20 s Auswertung |
@@ -36,8 +38,8 @@ Die konkreten Vorschläge („HSC 1 bis 2 Klicks zu“) sind bewusst klein gehal
 Der Bereich „Zum Ideal“ rechnet aus den Messwerten **und deinem eingetragenen Setup** konkrete neue Werte aus. Er arbeitet in dieser Reihenfolge:
 
 1. **Sag zuerst.** Liegt der Stand-Sag mehr als 0,5 Punkte außerhalb des Zielbereichs, gibt es nur Schritte für Feder oder Luftdruck. Dämpfung wird erst danach angefasst, weil ein falscher Sag alle anderen Messwerte verfälscht.
-   - Luft (Gabel, Luftdämpfer): neuer Druck = Druck × (1 + 0,85 × (Ist-Sag ÷ Ziel-Sag − 1)), höchstens ±10 psi pro Schritt.
-   - Stahlfeder: neue Rate = Rate × Ist-Sag ÷ Ziel-Sag, auf 25 lb gerundet, höchstens ±75 lb pro Schritt. Ist die Abweichung kleiner als ein Federschritt, wird 0,5 Umdrehung Vorspannung vorgeschlagen.
+   - Luft (Gabel, Luftdämpfer): neuer Druck = Druck × (1 + 0,85 × (Ist-Sag ÷ Ziel-Sag − 1)), höchstens ±10 psi oder 10 % pro Schritt.
+   - Stahlfeder: neue Rate = Rate × Ist-Sag ÷ Ziel-Sag, auf 25 lb gerundet, höchstens ±75 lb pro Schritt. Ist die Abweichung kleiner als ein Federschritt, wird 0,5 Umdrehung Vorspannung vorgeschlagen. Ist die Feder nicht eingetragen, steht dort nur das Verhältnis, zum Beispiel „etwa 20 % härtere Feder“.
 2. **Dämpfung danach**, höchstens drei Schritte auf einmal: Durchschläge (HSC oder LSC zu), zu wenig Federwegnutzung (HSC auf), zu tiefer oder zu flacher Mittelwert (LSC), Zugstufe (LSR, bei vielen schnellen Bewegungen auch HSR) und die Balance zwischen Gabel und Dämpfer. Pro Regler gibt es nur einen Vorschlag.
 3. **Tokens** gibt es nur bei passendem Sag, als zweiter Schritt hinter dem Klick-Regler.
 

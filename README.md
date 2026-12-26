@@ -10,10 +10,29 @@ Zwei gedruckte Boxen messen über eine Schnur den Federweg von Gabel und Dämpfe
 
 **So misst die Box:** Federt die Gabel ein, zieht ein Gummi die rote Schnur ein und die Rolle dreht sich. Auf der Rolle sitzt ein Magnet, darüber ein Winkelsensor (AS5600). Eine Umdrehung sind 76,2 mm Federweg, die Firmware zählt die Umdrehungen mit. Im Inneren braucht das nur 34 mm Platz für 200 mm Schnur, deshalb bleibt die Box kurz.
 
+## Neu: Box V2
+
+![Links die alte und die neue Box im gleichen Maßstab, in der Mitte die neue Box, rechts am Dämpfer](docs/img/v2-titel.webp)
+
+Gleiche Messung, gut ein Drittel vom Platz. Eine Feder aus einem Rollmaßband ersetzt Gummi, Schlitten und Umlenkrolle, zwei Kugellager MR128ZZ tragen den Rotor, drei Schrauben halten alles.
+
+**[Aufbau in 3D, Schritt für Schritt](https://nisayera.github.io/nisa-suspension/v2/)** · [Einkaufsliste und Druckplatten](https://nisayera.github.io/nisa-suspension/v2/#liste) · [Konstruktion](hardware/box-v2/)
+
+| Gabel | V1 | V2 |
+|---|---|---|
+| Höhe am Tauchrohr | 138 mm | 55 mm |
+| Platz (kleinster Quader) | 194 cm³ | 68 cm³ |
+| Gedruckte Teile | 14 | 6 |
+| Schrauben und Gewindeeinsätze pro Box | 15 und 13 | 3 und 3 |
+
+**Noch nicht gedruckt und nicht gefahren.** Maße, Druckbarkeit und Festigkeit sind am Rechner geprüft, die Federkraft ist geschätzt. Die Maßbandfeder ist ein Verschleißteil. Firmware, Logger und Webseite sind für beide Boxen gleich, die Drehrichtung erkennt der Logger selbst. Die Anleitung ab hier beschreibt V1, die schon läuft.
+
+![Die Box V2 zerlegt: Schrauben, Deckel, Feder, Lager, Rotor, Gehäuse, Platine und Sattel](docs/img/v2-explosion.webp)
+
 | Auf einen Blick | |
 |---|---|
 | Messung | 1000 Hz, Gabel und Dämpfer gleichzeitig |
-| Speicher | knapp 20 Minuten im ESP32 (500 Hz), mit microSD-Karte viele Stunden (1000 Hz) |
+| Speicher | rund 50 Minuten im ESP32, mit microSD-Karte viele Stunden, beides mit 1000 Hz |
 | Federweg | Gabel bis 180 mm, Dämpfer bis 65 mm Hub |
 | Bedienung | Handy über das WLAN des Loggers, keine App nötig |
 | Druck | ohne Stützen, jede Platte passt auf 256 × 256 mm |
@@ -234,19 +253,21 @@ Beim Einschalten misst der Logger alle Leitungen und schreibt im Klartext, was f
 
 ## 8. Einrichten
 
+![Die Seite des Loggers am Handy: Live-Kurve, Aufnahme, Werte nach der Fahrt, Einrichten](docs/img/logger-seite.webp)
+
 1. Handy mit dem WLAN **Fahrwerk-Logger** verbinden (Passwort `federweg123`) und <http://192.168.4.1> öffnen.
-2. Bei Gabel und Dämpfer muss „Magnet: OK“ stehen.
-3. Rad entlasten und für beide **Nullpunkt setzen**.
-4. Einfedern: Beide Werte müssen steigen und beim Ausfedern auf etwa 0 zurückgehen. Fertig.
+2. Auf **Einrichten** tippen und für Gabel und Dämpfer die Schritte durchgehen. Der **Einbau-Check** misst dabei die Schnur und sagt, ob die Box in der richtigen Höhe sitzt.
+3. Sitzt die Box schon richtig, reicht: Rad anheben, bis es ganz ausgefedert ist, und **Nur Nullpunkt setzen**.
+4. Nach Schritt 3 einmal kräftig einfedern (Gabel mindestens 72 mm, Dämpfer 26 mm), entlasten und 2 Sekunden stillhalten. Beide Werte müssen dabei steigen und auf etwa 0 zurückgehen. Daran erkennt der Logger die Drehrichtung. Fehlt noch etwas, steht es auf der Seite. Am Ende steht dort „Fertig eingerichtet, Magnet gut“.
 5. In der [Auswertung](https://nisayera.github.io/nisa-suspension/#einst) unter *Einstellungen* Federweg und Dämpferhub deines Rads eintragen.
 
 Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die Schnur eingehängt ist und niemand auf dem Rad sitzt**, sonst kann er sich um eine Umdrehung verzählen. Mehr dazu: [Kalibrierung](docs/kalibrierung.md).
 
 ## 9. Fahren und auswerten
 
-1. Ruhig mit Fahrgewicht aufs Rad stellen, daraus wird der Sag berechnet. Auf der Logger-Seite **Aufnahme starten**.
-2. Abfahren. Pins für Start und Ziel setzt du auf der Seite oder mit dem Taster.
-3. Datei `RUN_xxxx.BIN` herunterladen und in der [Auswertung](https://nisayera.github.io/nisa-suspension/) öffnen. Eine GPX-Datei von Strava oder Komoot lässt sich dazuladen.
+1. Ruhig mit Fahrgewicht aufs Rad stellen, daraus wird der Sag berechnet. Auf der Logger-Seite den **roten Knopf** tippen. Oder unter *Einrichten, Logger* **Automatisch aufnehmen** einschalten, dann startet und endet der Logger von selbst.
+2. Abfahren. Pins für Start und Ziel setzt du auf der Seite oder mit der BOOT-Taste am ESP32. Zum Beenden den roten Knopf 1 Sekunde halten.
+3. Auf der Logger-Seite **Auswerten** tippen, das geht ohne Internet. Oder die Datei `RUN_xxxx.BIN` herunterladen und in der [Auswertung](https://nisayera.github.io/nisa-suspension/) öffnen. Eine GPX-Datei von Strava oder Komoot lässt sich dazuladen.
 4. Hinweise lesen, **eine** Einstellung ändern, noch einmal fahren, Läufe vergleichen.
 
 ![Verlauf und Kennzahlen in der Auswertung](docs/img/auswertung-verlauf.png)
@@ -261,6 +282,14 @@ Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die 
 - Tempo, Strecke, Bremsphasen und Karte aus GPS oder GPX
 - CSV-Export, Bericht als PDF, läuft offline und als App auf dem Handy
 - Alle Daten bleiben im Browser, es wird nichts hochgeladen
+
+**Das kann die Seite auf dem Logger:**
+
+- **Live-Kurve** von Gabel und Dämpfer, direkt nach der Fahrt Maximum, Mittel, Durchschläge und Hübe
+- **Sag messen** und **Zugstufe testen**: aufsitzen, die Messung startet von selbst
+- **Automatisch aufnehmen**: startet beim Fahren, endet nach 2 Minuten Stillstand
+- Hubzähler je Achse, mit Erinnerung an die Feder der Box V2
+- Auswertung ohne Internet, helle Darstellung für die Sonne
 
 <details>
 <summary>Bild: Setup-Hinweise und Histogramme</summary>
@@ -301,7 +330,7 @@ Das Projekt ist im Aufbau. Ehrlich, was geprüft ist und was nicht:
 ```
 firmware/   ESP32-Firmware (Arduino) und ein Test, der sie am Rechner laufen lässt
 web/        Auswertung, Flash-Seite, Monitor, Bauanleitung und Druckplatten (ohne Build-Schritt)
-hardware/   Seilzug-Box: parametrisches Modell, STEP, STL
+hardware/   Seilzug-Box V1 (seilzug) und V2 (box-v2): parametrisches Modell, STEP, STL
 docs/       Verkabelung, Kalibrierung, Dateiformat, Setup-Hinweise
 tools/      auswertung.py für die Kommandozeile
 beispiel/   Beispielaufnahme

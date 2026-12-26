@@ -13,12 +13,12 @@ Stand: Dezember 2026. Verglichen habe ich mit der Anleitung von MotionIQ (Motion
 | Federweg-Nutzung über die Zeit („Stack View“) | BYB | ja, als Heatmap |
 | Automatische Setup-Vorschläge | BYB: Auto Tuning (Sag, Durchschlag, LS/HS Druck und Zug); MotionIQ: keine, nur Zielwerte im Leitfaden | ja, „Zum Ideal“ mit Zielwerten aus deinem Setup |
 | Durchschläge und Sprünge | ShockWiz: Sprungzähler; MotionIQ: über maximale Position | ja, mit Landetiefe |
-| Statischer und dynamischer Sag | MotionIQ | ja, Stand-Sag aus den ersten 2 Sekunden |
+| Statischer und dynamischer Sag | MotionIQ | ja, Stand-Sag aus der längsten ruhigen Stelle am Anfang der Aufnahme, dazu live am Logger |
 | Läufe vergleichen (A/B) | MotionIQ, BYB | ja, mit Setup-Änderungen |
 | Notizen, Setup, Bewertung 0 bis 10, Stichwörter | MotionIQ | ja, mit Filter (ohne Diktat) |
 | Hebelverhältnis des Hinterbaus | MotionIQ rechnet mit Geometrie und Leverage | aus gemessenen Punkten (Dämpferhub zu Radweg) oder geschätzter Progression, mit Kurvenansicht |
 | Rohdaten-Export | BYB: nur in der Pro-Version | ja, CSV und alle Läufe als JSON |
-| Abtastrate | BYB: 500 Hz (V3), 1000 Hz (V3 Pro) | 500 Hz im internen Speicher, 1000 Hz mit SD-Karte (dazu 500 Hz Beschleunigung, 5 Hz GPS) |
+| Abtastrate | BYB: 500 Hz (V3), 1000 Hz (V3 Pro) | 1000 Hz, auch ohne SD-Karte (mit Karte dazu 500 Hz Beschleunigung, 5 Hz GPS) |
 | Pins setzen und Abschnitt zwischen Pins auswerten | MotionIQ (per App oder Lenkertaste) | ja, auf der Logger-Seite am Handy oder per Taster |
 | Bericht drucken oder als PDF | – | ja |
 | GPS, Karte, Geschwindigkeit | MotionIQ (mit Export als GPX, KML, Strava) | ja, mit GPS-Modul oder Radsensor; Karte ohne Kartenhintergrund, Export als GPX |

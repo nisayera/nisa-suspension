@@ -76,7 +76,7 @@ Auf der Webseite unter *Einstellungen* den Radumfang und die Anzahl der Magnete 
 
 ## microSD-Modul (SPI), optional
 
-Ohne Karte nimmt der Logger kompakt in den internen Speicher auf (500 Hz, nur Federwege, knapp 20 Minuten). Das reicht, du brauchst kein Modul. Mit Karte: 1000 Hz, dazu Beschleunigung, GPS und Radsensor.
+Ohne Karte nimmt der Logger verlustfrei gepackt in den internen Speicher auf: 1000 Hz, nur Federwege, rund 50 Minuten (mit 500 Hz rund 80, umstellbar auf der Logger-Seite). Das reicht, du brauchst kein Modul. Eine Karte ist nur für Beschleunigung, GPS und Radsensor nötig.
 
 | Modul | ESP32 |
 |---|---|
@@ -99,37 +99,47 @@ Vertauschte Datenkabel am SD-Modul (CS, CLK, MISO, MOSI) erkennt der Logger selb
 
 | Bauteil | ESP32 |
 |---|---|
-| Taster | GPIO 4 gegen GND (interner Pull-up, kein Widerstand nötig) |
+| Taster | **BOOT** auf dem DevKit (GPIO 0), nichts anzulöten |
+| Zweiter Taster, freiwillig | GPIO 4 gegen GND (interner Pull-up, kein Widerstand nötig) |
 | LED | GPIO 2 (Onboard-LED bei den meisten Boards) |
 
-Taster:
+Beide Taster können dasselbe:
 
 - **im Leerlauf kurz drücken:** Aufnahme starten
 - **während der Aufnahme kurz drücken:** Pin setzen, z. B. oben am Start und unten im Ziel. Auf der Webseite lässt sich dann mit einem Klick der Abschnitt zwischen zwei Pins auswählen.
 - **während der Aufnahme 2 Sekunden halten:** Aufnahme beenden
 
+BOOT nicht beim Einschalten gedrückt halten. Der ESP32 wartet dann auf neue Firmware und der Logger startet nicht.
+
 LED-Zustände:
 
-- **aus:** bereit, WLAN ist an
+- **kurzer Blitz alle 3 Sekunden:** bereit, WLAN ist an
 - **an:** Aufnahme läuft (kurz aus: Pin gesetzt)
-- **schnelles Blinken:** Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher)
+- **an, flackert jede Sekunde:** Aufnahme läuft, aber der Speicher reicht keine 2 Minuten mehr oder ein Sensor liefert nichts
+- **schnelles Blinken:** Fehler (kein Sensor gefunden, Magnet fehlt oder sitzt falsch, kein Speicher). Einige Sekunden schnelles Blinken nach dem Drücken: Die Aufnahme konnte nicht starten, meist ist der Speicher voll.
 
 ## Magnet und Abstand
 
 Der Magnet sitzt in der Rolle der Seilzug-Box, der Sensor außen am Gehäuse genau darüber, mit **0,5 bis 3 mm Luftspalt**. Der gedruckte Abstandsrahmen ergibt rund 1,3 mm.
-Die Live-Seite zeigt den Magnetstatus: „kein Magnet“, „zu schwach (zu weit weg)“ oder „zu stark (zu nah)“. Erst bei „OK“ aufnehmen.
+Die Logger-Seite bewertet das Signal mit „gut“, „grenzwertig“ oder „zu schwach / zu stark“ und sagt, was zu tun ist. „Grenzwertig“ misst noch richtig, hat aber wenig Reserve. Stahl-Kugellager direkt neben dem Magneten schwächen das Feld etwas, dafür ist die Bewertung mit Absicht nicht zu streng.
 
 ## Bedienung übers Handy
 
 Der ESP32 spannt ein eigenes WLAN **Fahrwerk-Logger** auf (Passwort `federweg123`, bitte in der Firmware ändern). Unter <http://192.168.4.1> kannst du:
 
-- die Aufnahme **starten, Pins setzen und beenden**
-- den Federweg live sehen und beide Seilzug-Boxen **einrichten** (Nullpunkt setzen, fertig)
+- die Aufnahme **starten** (roter Knopf), Pins setzen und **beenden** (roten Knopf 1 Sekunde halten)
+- den Federweg der letzten 8 Sekunden als Kurve sehen und beide Seilzug-Boxen **einrichten** (Einbau-Check und Nullpunkt)
+- Sag messen: aufsitzen, stillhalten, Ergebnis ablesen
+- die Zugstufe testen: einmal kräftig einfedern, die Seite zeigt, wie schnell beide Seiten zurückkommen und ob sie nachschwingen
+- **automatisch aufnehmen** lassen: Der Logger startet nach drei Hüben über 20 mm in 10 Sekunden und endet nach 2 Minuten Stillstand. Solange die Seite offen ist, startet er nicht von selbst. Ab Werk ist das aus
+- nach der Fahrt Maximum, Mittel, Durchschläge und Hübe ablesen
 - Magnet und Lesefehler prüfen
+- den **Hubzähler** je Achse sehen (Hübe über 20 mm und Schnurweg). Bei der Box V2 erinnert er ab 25.000 Hüben daran, nach der Feder zu sehen
+- eine Aufnahme direkt **auswerten**, ohne Internet
 - die Aufnahmen **herunterladen oder löschen**
 
 Das WLAN bleibt während der Aufnahme an. Der Messtakt läuft auf dem zweiten Prozessorkern mit hoher Priorität und wird davon nicht gebremst. Ob trotzdem Messwerte fehlen, zeigt die Seite während der Aufnahme als „verlorene Messwerte“.
 
 ## GPS vom Handy
 
-Ein GPS-Modul ist nicht nötig. Nimm die Fahrt parallel mit einer Handy-App auf, die GPX exportieren kann (Strava, Komoot oder eine GPS-Logger-App). Starte die Aufnahme dabei **über die Logger-Seite am Handy**: Dann schickt das Handy die Uhrzeit mit, und die Auswertung kann die GPX-Datei sekundengenau zuordnen („GPS vom Handy (GPX) zuordnen“ im Verlauf). Wurde am Taster gestartet, legt die Auswertung den Anfang der GPX auf den Anfang der Aufnahme. Das ist dann nur ungefähr richtig.
+Ein GPS-Modul ist nicht nötig. Nimm die Fahrt parallel mit einer Handy-App auf, die GPX exportieren kann (Strava, Komoot oder eine GPS-Logger-App). **Öffne nach dem Einschalten einmal die Logger-Seite am Handy**: Dabei übernimmt der Logger die Uhrzeit und behält sie, bis er aus ist. Danach kannst du über die Seite oder am Taster starten, und die Auswertung ordnet die GPX-Datei sekundengenau zu („GPS vom Handy (GPX) zuordnen“ im Verlauf). War kein Handy verbunden, legt die Auswertung den Anfang der GPX auf den Anfang der Aufnahme. Das ist dann nur ungefähr richtig.
