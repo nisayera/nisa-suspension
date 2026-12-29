@@ -114,16 +114,22 @@ function drawSeries(g, x0, y0, w, h, a, b, dense) {
     const ch = cur.ch[key]; if (!ch) continue;
     const t = cur.t, i0 = idxAt(t, a), i1 = Math.min(t.length - 1, idxAt(t, b) + 1);
     const span = b - a, per = (i1 - i0) / w;
-    g.strokeStyle = key === 'front' ? C.bl : C.or; g.lineWidth = dense ? 1.4 : 1;
+    g.strokeStyle = key === 'front' ? C.bl : C.or; 
+    // weit herausgezoomt dünner (viele Ausschläge nebeneinander), hineingezoomt kräftig
+    g.lineWidth = dense ? Math.max(1.6, Math.min(2.6, 3.4 - 0.45 * Math.log10(Math.max(1, per * 6)))) : 1.4; g.lineJoin = g.lineCap = 'round';
     g.beginPath();
     const Y = mm => y0 + h - Math.max(0, Math.min(1.05, mm / ch.hub)) * h / 1.05;
     if (per <= 2) {
       for (let i = i0; i <= i1; i++) { const x = x0 + (t.von(i) - a) / span * w, y = Y(ch.mm[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
     } else {
-      for (let px = 0; px < w; px++) {
-        const s = i0 + Math.floor(px * per), e = Math.min(i1, i0 + Math.floor((px + 1) * per));
-        const [lo, hi] = spanne(ch, s, e + 1);
-        g.moveTo(x0 + px + 0.5, Y(lo)); g.lineTo(x0 + px + 0.5, Y(hi));
+      // Durchgehende Linie: je halbem Bildpunkt Anfang, Tiefst-, Höchst- und Endwert. Einzelne Striche von Tiefst- bis Höchstwert
+      // wären bei ruhigem Verlauf null Pixel hoch und damit unsichtbar.
+      const n = Math.max(1, Math.min(Math.ceil(w * 2), i1 - i0));
+      for (let k = 0; k < n; k++) {
+        const s = i0 + Math.floor(k * (i1 - i0) / n), e = Math.max(s, Math.min(i1, i0 + Math.floor((k + 1) * (i1 - i0) / n) - 1));
+        const [lo, hi] = spanne(ch, s, e + 1), x = x0 + (k + 0.5) / n * w, A = ch.mm[s], B = ch.mm[e];
+        k ? g.lineTo(x, Y(A)) : g.moveTo(x, Y(A));
+        if (Math.abs(Y(lo) - Y(hi)) > 0.5) { if (A <= B) { g.lineTo(x, Y(lo)); g.lineTo(x, Y(hi)); } else { g.lineTo(x, Y(hi)); g.lineTo(x, Y(lo)); } g.lineTo(x, Y(B)); }
       }
     }
     g.stroke();

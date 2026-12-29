@@ -1,6 +1,6 @@
 // Offline-Fähigkeit: erst das Netz versuchen (damit Updates ankommen), sonst den Zwischenspeicher nehmen. Im WLAN des Loggers gibt es
 // kein Internet, Anfragen laufen dort lange ins Leere. Deshalb nach 2 s ohne Antwort die gespeicherte Seite zeigen.
-const V = 'nisa-suspension-v21';
+const V = 'nisa-suspension-v22';
 const FILES = [
   './', 'index.html', 'app.js', 'core.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
