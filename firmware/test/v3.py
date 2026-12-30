@@ -60,6 +60,7 @@ for prell in ({}, {'PRELL': 1}):
 neu(); c, o = sim('nullen', 'taste=0,150', 'warte=1', 'taste=0,9000', 'warte=2', 'live'); soll('Beenden und einfach weiter halten schaltet nicht aus', 'SCHLAF' not in o and not live(o)[0]['rec'], o)
 neu(); c, o = sim('live', 'taste=0,4000', 'warte=5'); m = re.search(r'SCHLAF bei ([\d.]+) s, weckt GPIO (-?\d+), Sensorstrom (\d) (\d), LED (\d)', o)
 soll('3 s halten schaltet aus: Taste weckt, Sensoren stromlos, LED aus', m and m[2] == '0' and m[3] == m[4] == '0' and m[5] == '0', o)
+m = re.search(r'abgetrennt(.*)', o); soll('Tiefschlaf: alle Leitungen nach außen abgetrennt und beim Einschalten wieder freigegeben', m and m[1].split() == ['1', '4', '5', '6', '7', '8', '9', '21'], o)
 neu(); c, o = sim('taste=0,2500', 'warte=2', 'live'); soll('2,5 s im Leerlauf: weder Start noch Aus', 'SCHLAF' not in o and not live(o)[0]['rec'], o)
 neu(); c, o = sim('taste=0,60000', 'warte=1'); m = re.search(r'weckt GPIO (-?\d+)', o); soll('Taste klemmt: geht trotzdem aus, ohne sich dauernd zu wecken', m and m[1] == '-1', o)
 neu(); c, o = sim('warte=2', 'test', 'live', 'taste=0,150', 'warte=.5', 'live', TASTE='0,0,1500'); l = live(o)

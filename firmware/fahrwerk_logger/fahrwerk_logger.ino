@@ -83,7 +83,7 @@
 #include "seiten.h"
 
 // ---------- Einstellungen ----------
-static const char*    FW_VERSION     = "2.2, " __DATE__;
+static const char*    FW_VERSION     = "2.3, " __DATE__;
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
 static const char*    AP_SSID        = "Fahrwerk-Logger";
 static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8 Zeichen
@@ -1779,6 +1779,16 @@ static void wifiStart() {
 #if LOGGER_V3
 static const char* AUS_WORT[] = {"", "von Hand", "nach der eingestellten Zeit ohne Bewegung", "Akku leer"};
 // Tiefschlaf statt Schalter: Der ESP32 braucht dann nur noch Mikroampere, die Sensoren gar nichts. Laden geht auch so.
+// Tiefer geht es per Software nicht: Der 3,3-V-Wandler des Boards hat keinen Ausschalter, an 3V3 bleibt also Spannung.
+// Diese Pins gehen nach außen. Im Schlaf sind sie ganz abgetrennt, sonst fließt über halb offene Eingänge etwas Strom,
+// vor allem an D0, das zwischen den zwei Widerständen auf halber Akkuspannung liegt.
+static const int NACH_AUSSEN[] = {PIN_VCC0, PIN_SDA0, PIN_SCL0, PIN_VCC1, PIN_SDA1, PIN_SCL1, PIN_AKKU, PIN_LED};
+static void pinsAbtrennen() { for (int p : NACH_AUSSEN) { rtc_gpio_init((gpio_num_t)p); rtc_gpio_isolate((gpio_num_t)p); } }
+static void pinsFreigeben() {                           // die Sperre bleibt über das Aufwachen hinaus bestehen
+  for (int p : NACH_AUSSEN) { rtc_gpio_hold_dis((gpio_num_t)p); rtc_gpio_deinit((gpio_num_t)p); }
+  rtc_gpio_hold_dis((gpio_num_t)PIN_BOOT);
+  rtc_gpio_deinit((gpio_num_t)PIN_BOOT);
+}
 static void ausschalten(uint8_t grund) {
   if (recording || fileOpen) { ausWunsch = false; return; }
   ausWunsch = true;
@@ -1798,10 +1808,13 @@ static void ausschalten(uint8_t grund) {
   delay(5);
   for (int p : {PIN_SDA0, PIN_SCL0, PIN_SDA1, PIN_SCL1, PIN_VCC0, PIN_VCC1}) pinMode(p, INPUT);
   for (int i = 0; i < 3; i++) { led(true); delay(80); led(false); delay(120); }   // dreimal kurz: ist aus
-  if (!klemmt) {
+  pinsAbtrennen();
+  if (!klemmt) {                                        // EXT1 statt EXT0: Dafür darf auch der Bereich mit den RTC-Pins aus sein
+    rtc_gpio_init((gpio_num_t)PIN_BOOT);
+    rtc_gpio_set_direction((gpio_num_t)PIN_BOOT, RTC_GPIO_MODE_INPUT_ONLY);
     rtc_gpio_pulldown_dis((gpio_num_t)PIN_BOOT);
     rtc_gpio_pullup_en((gpio_num_t)PIN_BOOT);
-    esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BOOT, 0);
+    esp_sleep_enable_ext1_wakeup_io(1ULL << PIN_BOOT, ESP_EXT1_WAKEUP_ANY_LOW);
   }
   esp_deep_sleep_start();
 }
@@ -1931,12 +1944,11 @@ void setup() {
 #endif
   Serial.begin(115200);
   delay(200);
+#if LOGGER_V3
+  pinsFreigeben();                                      // nach dem Tiefschlaf sind die Pins noch gesperrt
+#endif
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_BOOT, INPUT_PULLUP);
-#if LOGGER_V3
-  rtc_gpio_deinit((gpio_num_t)PIN_BOOT);                // nach dem Tiefschlaf gehört die Taste noch dem Weckteil
-  pinMode(PIN_BOOT, INPUT_PULLUP);
-#endif
   led(false);
   if (PIN_BTN >= 0) pinMode(PIN_BTN, INPUT_PULLUP);
   if (PIN_WHEEL >= 0) { pinMode(PIN_WHEEL, INPUT_PULLUP); attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING); }

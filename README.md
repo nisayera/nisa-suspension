@@ -30,7 +30,7 @@ Zwei gedruckte Boxen messen den Federweg von Gabel und Dämpfer. Ein kleiner Log
 | Speicher bei 1000 Hz | rund 2 Stunden | rund 50 Minuten | rund 50 Minuten |
 
 > [!NOTE]
-> V3 ist gedruckt, aber noch nicht zusammengebaut und nicht gefahren. Die Firmware dafür ist am Rechner geprüft. Gefahren ist bisher der V2-Logger mit zwei Sensorboxen V2. Mehr unter [Stand des Projekts](#stand-des-projekts).
+> Die Elektronik von V3 läuft mit Akku auf dem Tisch. Im Gehäuse und auf dem Rad war V3 noch nicht. Gefahren ist bisher der V2-Logger mit zwei Sensorboxen V2. Mehr unter [Stand des Projekts](#stand-des-projekts).
 
 ## Inhalt
 
@@ -159,7 +159,7 @@ Der Nullpunkt bleibt gespeichert. Schalte den Logger immer erst ein, **wenn die 
 |---|---|
 | REC kurz | Aufnahme starten. Während der Aufnahme: Pin setzen, nur im Stand |
 | REC 2 s halten | Aufnahme beenden |
-| REC 3 s halten, ohne Aufnahme | ausschalten |
+| REC 3 s halten, ohne Aufnahme | ausschalten. Der ESP32 schläft dann, an 3V3 liegt weiter Spannung |
 | REC kurz oder RESET, wenn er aus ist | einschalten |
 
 ## 7. Fahren und auswerten
@@ -223,7 +223,7 @@ Stand 30. Dezember 2026. Ehrlich, was geprüft ist und was nicht:
 | Sensorbox V2 an Gabel und Dämpfer | gebaut und gefahren. Erste Aufnahme mit beiden: 5 Minuten, 1000 Hz, keine Lücke |
 | Neuer Rotor mit Schutzring | gedruckt, Langzeit offen. Der alte Rotor konnte die Feder einklemmen |
 | Logger V3, Gehäuse | gedruckt, noch nicht zusammengebaut. Wasserdichtigkeit nicht geprüft |
-| Logger V3, Firmware | am Rechner geprüft und von GitHub gebaut, noch nicht auf dem Board gelaufen. Laufzeit geschätzt rund 5 Stunden |
+| Logger V3, Firmware | läuft auf dem Board, auch mit Akku. Ein- und Ausschalten geht. Noch keine Fahrt, Laufzeit geschätzt rund 5 Stunden |
 | Setup-Hinweise | Richtwerte, noch nicht an vielen Fahrten abgeglichen |
 | Radweg hinten | wird aus dem Dämpferhub berechnet, geschätzt oder über eine selbst gemessene Kurve |
 
