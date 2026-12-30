@@ -1951,7 +1951,8 @@ void setup() {
   if (ausNach > 240) ausNach = 20;
   wlanSpar = prefs.getBool("spar", false);
   akkuStart();
-  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && ausGrund && ausGrund < 4) anschluss.zeile(String("Zuletzt ausgeschaltet: ") + AUS_WORT[ausGrund]);
+  if (ausGrund && ausGrund < 4) anschluss.zeile(String("Zuletzt ausgeschaltet: ") + AUS_WORT[ausGrund]);
+  ausGrund = 0;                                         // nach RESET oder ohne Strom steht hier ohnehin 0
   if (!akkuDa) anschluss.zeile("Akkuanzeige: keine Widerstände an D0. Der Logger läuft trotzdem.");
 #endif
   if (akkuMv) anschluss.zeile("Akku: " + komma(akkuMv / 1000.0f, 2) + " V, etwa " + String(akkuProzent(akkuMv)) + " %");

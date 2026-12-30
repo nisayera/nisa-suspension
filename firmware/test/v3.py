@@ -62,7 +62,7 @@ neu(); c, o = sim('live', 'taste=0,4000', 'warte=5'); m = re.search(r'SCHLAF bei
 soll('3 s halten schaltet aus: Taste weckt, Sensoren stromlos, LED aus', m and m[2] == '0' and m[3] == m[4] == '0' and m[5] == '0', o)
 neu(); c, o = sim('taste=0,2500', 'warte=2', 'live'); soll('2,5 s im Leerlauf: weder Start noch Aus', 'SCHLAF' not in o and not live(o)[0]['rec'], o)
 neu(); c, o = sim('taste=0,60000', 'warte=1'); m = re.search(r'weckt GPIO (-?\d+)', o); soll('Taste klemmt: geht trotzdem aus, ohne sich dauernd zu wecken', m and m[1] == '-1', o)
-neu(); c, o = sim('warte=2', 'test', 'live', 'taste=0,150', 'warte=.5', 'live', GEWECKT=1, TASTE='0,0,1500'); l = live(o)
+neu(); c, o = sim('warte=2', 'test', 'live', 'taste=0,150', 'warte=.5', 'live', TASTE='0,0,1500'); l = live(o)
 soll('Wecken mit langem Druck startet nichts, danach geht der Taster', not l[0]['rec'] and l[1]['rec'], o)
 neu(); c, o = sim('post=/aus', 'warte=2'); soll('Ausschalten auf der Seite', 'Logger geht aus' in o and 'SCHLAF' in o, o)
 neu(); c, o = sim('post=/start', 'post=/aus', 'warte=2', 'live'); soll('nicht während der Aufnahme', '409' in o and 'SCHLAF' not in o and live(o)[0]['rec'], o)
