@@ -22,7 +22,21 @@ struct Anschlusstest {
     return l;
   }
   static const char* wort(Lage l) { return l == OBEN ? "verbunden" : l == OFFEN ? "OFFEN" : "LIEGT AUF 0"; }
-  static String teil(const char* name, int pin, Lage l) { return String(name) + " (GPIO " + String(pin) + "): " + wort(l); }
+  // Auf dem XIAO steht D4 statt GPIO 5
+  static String pinName(int pin) {
+#if LOGGER_V3
+    static const int8_t D[] = {1, 2, 3, 4, 5, 6, 43, 44, 7, 8, 9};
+    for (int i = 0; i < 11; i++) if (D[i] == pin) return String("D") + String(i);
+#endif
+    return String("GPIO ") + String(pin);
+  }
+  static String teil(const char* name, int pin, Lage l) { return String(name) + " (" + pinName(pin) + "): " + wort(l); }
+  bool kurz[2] = {false, false};                         // nur V3: Rot und Schwarz dieses Sensors berühren sich, sein Strom ist abgeschaltet
+#if LOGGER_V3
+  static const char* vcc(int i) { return i ? "Rot an D3" : "Rot an D10"; }
+#else
+  static const char* vcc(int) { return "VCC an 3V3"; }
+#endif
 
   void neustart() {
     esp_reset_reason_t r = esp_reset_reason();
@@ -54,9 +68,10 @@ struct Anschlusstest {
   bool sensor(int i, const char* name, TwoWire& w, int pSda, int pScl, uint32_t hz, uint8_t adr, uint8_t reg, bool gefunden) {
     if (gefunden) { zeile(String("Sensor ") + name + ": gefunden"); return true; }
     zeile(String("Sensor ") + name + ": FEHLT");
+    if (kurz[i]) { zeile(String("  -> KURZSCHLUSS: Rot und Schwarz dieses Sensors berühren sich. Der Strom ist abgeschaltet. Lötstellen an ") + (i ? "D3" : "D10") + " und GND ansehen, dann den Stecker."); return false; }
     zeile(String("  ") + teil("SDA", pSda, sda[i]) + ", " + teil("SCL", pScl, scl[i]));
     if (sda[i] == UNTEN || scl[i] == UNTEN) {
-      zeile("  -> Der Sensor hat keinen Strom, oder die Leitung berührt GND. VCC an 3V3 und GND prüfen.");
+      zeile(String("  -> Der Sensor hat keinen Strom, oder die Leitung berührt GND. ") + vcc(i) + " und GND prüfen.");
       return false;                                      // auf einem blockierten Bus zu suchen dauert nur lange
     }
     const uint32_t tempo[] = {hz, 100000, 400000};
@@ -73,14 +88,18 @@ struct Anschlusstest {
     bool tausch = liest(w, adr, reg);
     bus(w, pSda, pScl, hz, 20);
     if (tausch) zeile("  -> SDA und SCL sind VERTAUSCHT. Die beiden Kabel tauschen.");
-    else if (ohneWiderstand) zeile("  -> Keine Antwort. Alle vier Kabel dieses Sensors prüfen: VCC an 3V3, GND, SDA, SCL.");
-    else if (sda[i] == OFFEN && scl[i] == OFFEN) zeile("  -> Beide Kabel offen: nicht angeschlossen, oder der Sensor hat keinen Strom (VCC an 3V3, GND an GND).");
+    else if (ohneWiderstand) zeile(String("  -> Keine Antwort. Alle vier Kabel dieses Sensors prüfen: ") + vcc(i) + ", GND, SDA, SCL.");
+    else if (sda[i] == OFFEN && scl[i] == OFFEN) zeile(String("  -> Beide Kabel offen: nicht angeschlossen, oder der Sensor hat keinen Strom (") + vcc(i) + ", GND an GND).");
     else if (sda[i] == OFFEN || scl[i] == OFFEN) zeile("  -> Ein Kabel ist ab oder steckt in der falschen Reihe.");
     else zeile("  -> Kabel sind dran und haben Strom, aber der Chip antwortet nicht. GND prüfen, Sensor gegen den anderen tauschen.");
     return false;
   }
   void beide(bool vorne, bool hinten) {
     if (vorne || hinten) return;
+#if LOGGER_V3
+    zeile("Beide Sensoren fehlen. Stecken die Julet-Stecker ganz drin? Gemeinsam ist beiden nur Schwarz: die Lötstelle der drei schwarzen Adern und GND prüfen.");
+    return;
+#endif
     zeile("Beide Sensoren fehlen gleichzeitig. Sie haben getrennte Datenleitungen, gemeinsam ist nur der Strom:");
     zeile("  1. SD-Karte herausnehmen und neu einschalten. Sind die Sensoren dann da, zieht die Karte den Strom herunter: Karte defekt oder Modul falsch angeschlossen.");
     zeile("  2. 3V3 und GND vom ESP32 zum Steckbrett prüfen. Die Stromschienen sind oft in der Mitte unterbrochen.");

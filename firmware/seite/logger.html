@@ -113,7 +113,12 @@ dialog.voll{width:100%;height:100dvh;max-width:none;max-height:none;overscroll-b
 <div id="logger" hidden><div class="pan"><button class="sw" role="switch" aria-checked="false" id="auto">Automatisch aufnehmen</button><p class="s" id="autot" style="margin:0"></p></div>
 <div class="pan"><label>Darstellung</label><div class="seg" id="thema" style="margin:6px 0 0"><button data-th="">Auto</button><button data-th="light">Hell</button><button data-th="dark">Dunkel</button></div>
 <label id="hzl" style="margin-top:16px" hidden>Messungen je Sekunde<select id="hz"><option value="1000">1000, am genauesten</option><option value="500">500, reicht 1,5-mal so lange</option></select></label></div>
-<div class="pan"><h3>Ohne Handy</h3><p style="margin:10px 0 0"><b>BOOT</b> am Logger kurz drücken startet die Aufnahme. Nochmal kurz setzt einen Pin, 2 Sekunden halten beendet.</p></div>
+<div class="pan"><h3>Ohne Handy</h3><p style="margin:10px 0 0"><b>BOOT</b> am Logger kurz drücken startet die Aufnahme. Nochmal kurz setzt einen Pin, 2 Sekunden halten beendet.<span id="austxt" hidden> Ohne laufende Aufnahme schalten 3 Sekunden den Logger aus, kurz drücken schaltet ihn wieder ein.</span></p></div>
+<div class="pan" id="strom" hidden><h3>Akku und Strom</h3><p id="akt" class="fett" style="margin:10px 0 0"></p>
+<label style="margin-top:16px">Ausschalten, wenn nichts passiert<select id="nach"><option value="5">nach 5 Minuten</option><option value="10">nach 10 Minuten</option><option value="20">nach 20 Minuten</option><option value="60">nach 1 Stunde</option><option value="120">nach 2 Stunden</option><option value="0">nie</option></select></label><p class="s" id="nacht" style="margin:8px 0 0"></p>
+<button class="sw" role="switch" aria-checked="false" id="spar" style="margin-top:14px">WLAN bei der Fahrt sparen</button><p class="s" style="margin:0">Ist eine Minute lang kein Handy verbunden, geht das WLAN bis zum Ende der Aufnahme aus. Beenden dann mit BOOT.</p>
+<details id="akab" hidden><summary>Akkuanzeige abgleichen</summary><div><p class="s">Spannung direkt am Akku messen und eintragen.</p><label>Gemessen (Volt)<input id="akv" inputmode="decimal" enterkeyhint="done"></label></div></details>
+<button id="ausb" class="voll" style="margin-top:18px">Logger ausschalten</button></div>
 <button id="testb" class="voll">Anschlusstest ansehen</button><p class="s" style="margin-top:16px">Firmware <span id="fw"></span></p></div></section>
 </main>
 
@@ -206,6 +211,7 @@ txt(c+'i',z(q.per)+' mm je Umdrehung · Signalwert '+q.agc+' von 128 · Lesefehl
 // Was gerade fehlt, das Wichtigste zuerst. Ohne Hinweis ist alles bereit
 function hinweise(j){const l=[],T=(s,t,p,k)=>l.push(`<div class="tip" style="--t:var(--${s})"><h3>${t}</h3><p>${p}</p>${k||''}</div>`),G=(c,x,a)=>`<button data-geh="${c}"${a?` data-auf="${a}"`:''}>${x}</button>`;
 if(j.hin)T(j.sdok?'warn':'bad','Speicher',j.hin);
+if(j.akku&&j.akp<15)T(j.akp<5?'bad':'warn','Akku fast leer','Noch etwa '+j.akp+' %. Ist er leer, speichert der Logger die Fahrt und schaltet sich aus.');
 if(!CH.some(c=>j[c].da))T('bad','Kein Sensor angeschlossen','Kabel von Gabel oder Dämpfer einstecken. Der Logger findet sie von selbst.');
 for(const c of CH){const q=j[c],n=KAN[c].name;if(!q.da)continue;if(!q.on)T('bad',n+' antwortet nicht','Stecker und Kabel prüfen.');else if(![2,3,4].includes(q.sig))T('bad',n+': Magnet '+q.st,q.rat);
 if(rec)continue;if(!q.zero)T('warn',n+' einrichten','Dauert etwa 2 Minuten und bleibt gespeichert.',G(c,'Jetzt einrichten'));else if(q.rt)T('warn',n+': fast fertig',q.rt);else if(q.aus>0&&!q.ein&&!q.mark)T('warn',n+': Box versetzen',q.eint);
@@ -218,13 +224,19 @@ async function live(){const j=await (await hole('/live?ab='+kS+(uhr?'':'&ms='+Da
 txt('netz',rec&&$('live').hidden?mmss(j.dur):'verbunden',rec&&$('live').hidden?'bad':'ok');
 const tips=hinweise(j),fast=tips.length&&j.sdok,min=Math.floor(j.free/j.perSec/60),st=j.store=='Flash'?'Interner Speicher':'SD-Karte',rest=min>=600?'viele Stunden':min>=120?Math.floor(min/60)+' Stunden':min+' min';
 txt('state',rec?mmss(j.dur):!j.sdok?(j.hin?'Störung':'Kein Speicher'):fast?'Fast bereit':'Bereit',rec?'':!j.sdok?'bad':fast?'':'gut');
-txt('sub',(rec?(j.aul?'Automatisch · ':'')+'Fahrt '+ +j.file.slice(5,9)+' · '+(j.pins?(j.pins==1?'1 Pin':j.pins+' Pins')+' · ':''):'')+(j.sdok?st+', noch '+rest:'Ohne Speicher keine Aufnahme.')+(j.dropped?' · '+j.dropped+' Messwerte verloren':'')+(rec&&j.auss?' · Karte war '+j.auss+'× kurz weg':''),rec&&min<3?'warn':'');
+txt('sub',(rec?(j.aul?'Automatisch · ':'')+'Fahrt '+ +j.file.slice(5,9)+' · '+(j.pins?(j.pins==1?'1 Pin':j.pins+' Pins')+' · ':''):'')+(j.sdok?st+', noch '+rest:'Ohne Speicher keine Aufnahme.')+(j.dropped?' · '+j.dropped+' Messwerte verloren':'')+(j.akku?' · Akku '+j.akp+' %':'')+(rec&&j.auss?' · Karte war '+j.auss+'× kurz weg':''),rec&&min<3?'warn':'');
 kurveAn();htm('tips',tips.join(''));for(const c of CH){karte(c,j[c]);einrichten(c,j[c])}$('figs').className=CH.filter(c=>j[c].da).length==1?'eins':'';
 zu('pin',rec);$('rec').disabled=!j.sdok;$('rec').setAttribute('aria-label',rec?'Aufnahme beenden, gedrückt halten':'Aufnahme starten');
 const f=!rec&&j.fa;htm('fahrt',f&&(f.front||f.rear||f.d>=1)?`<div class="pan"><h2 style="margin:0">Fahrt ${f.nr}</h2><p class="s" style="margin:6px 0 0">${mmss(f.d)} min${j.pins?' · '+(j.pins==1?'1 Pin':j.pins+' Pins'):''}</p>${zahlen(f,j)}<a class="b p voll" style="margin-top:18px" href="/auswertung?f=${datei(f.nr)}">Fahrt auswerten</a></div>`:'');
 const kann=CH.filter(c=>j[c].on&&j[c].zero);$('sagb').disabled=$('zugb').disabled=rec||!kann.length;zu('messw',rec||!kann.length);txt('messw',rec?'Geht wieder, sobald die Aufnahme beendet ist.':'Erst unter Einrichten den Nullpunkt setzen.');
 $('auto').setAttribute('aria-checked',!!j.au);txt('autot',j.au?'An. Startet nach drei kräftigen Hüben und endet nach 2 Minuten Stillstand. Solange diese Seite offen ist, startet nichts von selbst.':'Aus. Eingeschaltet startet der Logger beim Fahren von selbst und hört nach 2 Minuten Stillstand auf.');
-zu('hzl',j.store=='Flash');$('hz').disabled=rec;if(document.activeElement!==$('hz'))$('hz').value=j.hz;txt('fw',j.fw||'');if(lief&&!rec)files();if($('mess').open)mtakt()}
+strom(j);zu('hzl',j.store=='Flash');$('hz').disabled=rec;if(document.activeElement!==$('hz'))$('hz').value=j.hz;txt('fw',j.fw||'');if(lief&&!rec)files();if($('mess').open)mtakt()}
+// Akku: Restzeit erst, wenn seit dem Einschalten genug verbraucht ist, um sie zu schätzen
+function reicht(j){const w=j.aka-j.akp;return w>=8&&j.akt>900?j.akp/w*j.akt/3600:0}
+function strom(j){zu('strom',j.v3);zu('austxt',j.v3);if(!j.v3)return;const r=reicht(j),an='Eingeschaltet seit '+(j.up<3600?Math.floor(j.up/60)+' min':Math.floor(j.up/3600)+' h '+Math.floor(j.up/60)%60+' min');
+txt('akt',j.akku?'Akku etwa '+j.akp+' % ('+z(j.akku/1000,2)+' V)'+(r?', reicht noch etwa '+z(r)+' Stunden':'')+'. '+an+'.':an+'. Für die Akkuanzeige fehlen zwei Widerstände an D0, siehe Bauanleitung.','fett'+(j.akku&&j.akp<15?' warn':''));
+if(document.activeElement!==$('nach')){const s=$('nach');if(![...s.options].some(o=>o.value==j.nach))s.add(new Option('nach '+j.nach+' Minuten',j.nach));s.value=j.nach}$('nach').disabled=rec;$('ausb').disabled=rec;zu('akab',j.akku);$('spar').setAttribute('aria-checked',!!j.spar);
+txt('nacht',j.nach==0?'Der Logger bleibt an, bis der Akku leer ist.':j.au?'Ausgeschaltet startet auch die Automatik nicht. Bei langen Pausen lieber mehr einstellen.':'Bewegung, die Taste und diese Seite halten ihn wach.')}
 async function takt(){if(!document.hidden)try{await live()}catch(e){if(++fehl>1){txt('netz','getrennt','bad');txt('state','Getrennt','bad');txt('sub','Ist das Handy noch im WLAN „Fahrwerk-Logger“? Eine Aufnahme läuft auch ohne Handy weiter.','')}}setTimeout(takt,rec?400:120)}
 
 // ---- Aufnahme: tippen startet, beenden braucht 1 Sekunde Halten. So beendet kein Handschuh und keine Hosentasche die Fahrt.
@@ -236,6 +248,8 @@ for(const e of ['pointerup','pointercancel','pointerleave'])$('rec').addEventLis
 $('rec').addEventListener('contextmenu',e=>e.preventDefault());
 $('rec').onclick=async e=>{if(gestoppt&&e.detail)return;if(rec){if(!e.detail&&await frage('Aufnahme beenden?','','Beenden'))ende();return}$('rec').disabled=true;if(await post('start?ms='+Date.now()))zeige('live');files()};
 $('pin').onclick=()=>{navigator.vibrate&&navigator.vibrate(40);post('pin','Pin '+((J&&J.pins||0)+1)+' gesetzt')};
+$('nach').onchange=e=>post('strom?nach='+e.target.value,'Gespeichert');$('spar').onclick=()=>post('strom?spar='+(J&&J.spar?0:1));$('akv').onchange=e=>post('strom?v='+encodeURIComponent(e.target.value),'Abgeglichen');
+$('ausb').onclick=async()=>{if(await frage('Logger ausschalten?','Einschalten geht nur am Logger: BOOT kurz drücken.','Ausschalten'))try{say(await (await hole('/aus',{method:'POST'})).text())}catch(e){say('Keine Verbindung zum Logger')}};
 $('auto').onclick=()=>post('auto?an='+(J&&J.au?0:1));
 $('hz').onchange=e=>post('rate?hz='+e.target.value,'Gespeichert');
 $('testb').onclick=async()=>{txt('testt','Wird geladen …');$('test').showModal();try{txt('testt',await (await hole('/test')).text())}catch(e){txt('testt','Keine Verbindung zum Logger')}};$('testz').onclick=()=>$('test').close();
@@ -244,7 +258,7 @@ $('testb').onclick=async()=>{txt('testt','Wird geladen …');$('test').showModal
 const wann=t=>{const d=new Date(t*1000),h=new Date(),g=new Date(h-864e5),u=d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});return (d.toDateString()==h.toDateString()?'heute':d.toDateString()==g.toDateString()?'gestern':d.toLocaleDateString('de-DE',{day:'numeric',month:'numeric'}))+', '+u+' Uhr'};
 async function files(){try{const j=await (await hole('/files',{},15000)).json();FL=j.files;const fl=j.store=='Flash',bel=FL.reduce((a,f)=>a+f.s,0);
 txt('sd',j.sd?(fl?'Interner Speicher. Ist er voll, zuerst herunterladen, dann löschen.':'SD-Karte, '+z(j.free/1e9)+' GB frei'):'Kein Speicher gefunden');zu('pl',fl);$('pl').firstChild.style.width=100*bel/(bel+j.free||1)+'%';
-zu('sdb',j.store!='SD');zu('all',fl&&FL.length>1);
+zu('sdb',j.store!='SD'&&!(J&&J.v3));zu('all',fl&&FL.length>1);
 htm('files',FL.map(f=>{const n=f.n.slice(1),nr=+n.slice(4,8);return `<div class="pan f"><h3>Fahrt ${nr}</h3><span class="t">${f.d?mmss(f.d):''}</span><span class="s">${f.t?wann(f.t):n}</span><span class="s">${f.s<1e6?Math.ceil(f.s/1e3)+' KB':z(f.s/1e6)+' MB'}</span><div class="akt"><a class="b p" href="/auswertung?f=${n}">Auswerten</a><a class="b i" href="/dl?f=/${n}" download="${n}" aria-label="Fahrt ${nr} herunterladen"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></a><button class="i" data-del="/${n}" aria-label="Fahrt ${nr} löschen"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div></div>`}).join('')+(j.alle>FL.length?`<p class="s">und ${j.alle-FL.length} ältere auf der Karte</p>`:'')||'<div class="pan"><h3>Noch keine Fahrten</h3><p class="s" style="margin:8px 0 0">Mit dem roten Knopf startest du die erste.</p></div>')}catch(e){}}
 async function weg(u){say('Wird gelöscht, das kann ein paar Sekunden dauern …');try{const r=await hole(u,{method:'POST'},60000);say(r.ok?'Gelöscht':await r.text())}catch(e){say('Keine Verbindung zum Logger')}files()}
 $('files').onclick=async e=>{const b=e.target.closest('[data-del]');if(b&&await frage('Fahrt '+ +b.dataset.del.slice(5,9)+' löschen?','Das lässt sich nicht rückgängig machen.','Löschen'))weg('/del?f='+encodeURIComponent(b.dataset.del))};

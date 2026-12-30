@@ -1,6 +1,14 @@
 /*
-  nisa-suspension – Fahrwerks-Logger für ESP32
-  --------------------------------------------
+  nisa-suspension – Fahrwerks-Logger für ESP32 und ESP32-S3
+  ---------------------------------------------------------
+  Zwei Boards, eine Firmware. Welche Pins gelten, entscheidet das Board beim Übersetzen:
+  - Logger V3 : XIAO ESP32S3 mit LiPo, alles fest verlötet. Gabel: VCC=D3, SDA=D4, SCL=D5. Dämpfer: VCC=D10, SDA=D9, SCL=D8.
+                Die Sensoren bekommen ihren Strom aus D3 und D10, damit sie im ausgeschalteten Zustand den Akku nicht leeren.
+                BOOT 3 s halten schaltet aus, kurz drücken wieder ein (RESET geht immer). Ohne Bewegung schaltet er sich selbst aus.
+                Wahlweise Akkuanzeige: zwei gleiche Widerstände (100 bis 470 kOhm) von BAT+ nach D0 und von D0 nach GND.
+                Kein SD-Modul, kein GPS, kein Radsensor. Flash 8 MB, Tabelle in partitions_8mb.csv.
+  - V1 und V2 : ESP32 DevKit, siehe unten.
+
   Pflicht ist nur einer der beiden Sensoren, alles andere ist freiwillig:
   - Dämpfer   : Seilzug-Box mit AS5600 an Wire  (I2C0)  SDA=21, SCL=22
   - Gabel     : Seilzug-Box mit AS5600 an Wire1 (I2C1)  SDA=25, SCL=26
@@ -42,7 +50,8 @@
 
   Dateiformat /RUN_xxxx.BIN, Version 3 (SD-Karte) und 4 (intern): siehe docs/dateiformat.md
 
-  Board: "ESP32 Dev Module" (Arduino-ESP32 Core 2.x oder 3.x), keine zusätzlichen Bibliotheken.
+  Board: "ESP32 Dev Module" oder "XIAO_ESP32S3" (Arduino-ESP32 Core 3.x oder neuer), keine zusätzlichen Bibliotheken.
+  Für das XIAO vorher partitions_8mb.csv über partitions.csv kopieren, sonst bleibt die Hälfte des Speichers ungenutzt.
 */
 
 #include <Arduino.h>
@@ -56,25 +65,47 @@
 #include <driver/gpio.h>
 #include <vector>
 #include <algorithm>
+#if CONFIG_IDF_TARGET_ESP32S3
+#define LOGGER_V3 1
+#include <driver/rtc_io.h>
+#include <esp_sleep.h>
+#else
+#define LOGGER_V3 0
+#endif
 #include "flashlog.h"
 #include "kompakt.h"
+#if LOGGER_V3
+#define NEU_EINSCHALTEN "Am Logger RESET drücken"
+#else
+#define NEU_EINSCHALTEN "Logger kurz vom Strom nehmen"
+#endif
 #include "anschlusstest.h"
 #include "seiten.h"
 
 // ---------- Einstellungen ----------
-static const char*    FW_VERSION     = "2.1, " __DATE__;
+static const char*    FW_VERSION     = "2.2, " __DATE__;
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
 static const char*    AP_SSID        = "Fahrwerk-Logger";
 static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8 Zeichen
 
-static const int PIN_SDA0 = 21, PIN_SCL0 = 22;
-static const int PIN_SDA1 = 25, PIN_SCL1 = 26;
+// Ein Pin mit -1 gibt es auf dem Board nicht
+#if LOGGER_V3
+static const int PIN_VCC0 = 9, PIN_SDA0 = 8, PIN_SCL0 = 7;    // Dämpfer: D10, D9, D8
+static const int PIN_VCC1 = 4, PIN_SDA1 = 5, PIN_SCL1 = 6;    // Gabel: D3, D4, D5
+static const int PIN_SD_CS = -1, PIN_GPS_RX = -1, PIN_GPS_TX = -1, PIN_WHEEL = -1, PIN_BTN = -1;
+static const int PIN_BOOT  = 0;
+static const int PIN_LED   = 21, LED_AN = LOW;
+static const int PIN_AKKU  = 1;                          // D0
+#else
+static const int PIN_VCC0 = -1, PIN_SDA0 = 21, PIN_SCL0 = 22;
+static const int PIN_VCC1 = -1, PIN_SDA1 = 25, PIN_SCL1 = 26;
 static const int PIN_SD_CS = 5;
 static const int PIN_BOOT  = 0;                          // Taste auf dem DevKit
 static const int PIN_BTN   = 4;                          // wahlweise ein eigener Taster
-static const int PIN_LED   = 2;
+static const int PIN_LED   = 2, LED_AN = HIGH;
 static const int PIN_GPS_RX = 16, PIN_GPS_TX = 17;      // aus Sicht des ESP32
 static const int PIN_WHEEL = 27;
+#endif
 static const uint32_t I2C_HZ = 200000;                   // 200 kHz: verträgt längere Kabel als 400 kHz
 static const uint32_t WHEEL_DEBOUNCE_US = 2000;         // kürzester Abstand zweier Radimpulse
 
@@ -123,6 +154,7 @@ static volatile uint16_t pinRequests    = 0;            // vom Taster und von de
 static volatile uint16_t pinCount       = 0;
 static volatile uint32_t pinFlashUntil  = 0;
 static volatile bool     startWunsch    = false;        // Taster gedrückt, loop() legt die Datei an
+static volatile bool     ausWunsch      = false;        // nur V3: Taste lange gehalten oder auf der Seite ausgeschaltet
 static volatile uint32_t ledFehlerBis   = 0;            // Start ging nicht oder die Aufnahme musste enden: eine Weile schnell blinken
 
 // Live-Werte für die Webseite (nur vom Sampler geschrieben)
@@ -217,6 +249,7 @@ static volatile uint16_t sdAussetzer = 0;               // so oft wurde die Kart
 static const char* volatile hinweis = "";               // steht auf der Seite, bis die nächste Aufnahme startet
 static const char* startFehler = "";                    // Arbeitsspeicher reichte beim Einschalten nicht: steht auf der Seite, bis der Strom weg war
 static bool messTakt = false, wlanFehlt = false;
+static void led(bool an) { digitalWrite(PIN_LED, an ? LED_AN : !LED_AN); }
 static bool storeOk() { return hasSD || flashReady; }
 static bool aufnahmeOk() { return storeOk() && !*startFehler; }
 static volatile bool hasGPS = false;
@@ -334,6 +367,7 @@ static void gpsHandleSentence(char* line) {
 static void gpsPoll() {
   static char line[100];
   static size_t len = 0;
+  if (PIN_GPS_RX < 0) return;
   while (GPSSerial.available()) {
     char c = (char)GPSSerial.read();
     if (c == '$') { len = 0; hasGPS = true; }
@@ -759,7 +793,11 @@ struct Taste {
   uint32_t seit = 0;
   Taste(int p) : pin(p) {}
 };
+#if LOGGER_V3
+static Taste tasten[1] = {Taste(PIN_BOOT)};
+#else
 static Taste tasten[2] = {Taste(PIN_BOOT), Taste(PIN_BTN)};
+#endif
 static void setzePin() { pinRequests = pinRequests + 1; pinCount = pinCount + 1; pinFlashUntil = millis() + 200; }
 static void tastenTakt(uint32_t ms) {
   for (Taste& t : tasten) {
@@ -776,6 +814,8 @@ static void tastenTakt(uint32_t ms) {
       }
     }
     if (t.unten && t.scharf && !t.lang && recording && ms - t.seit >= 2000) { t.lang = true; stopRequested = true; }
+    // Wer eine Aufnahme durch Halten beendet und weiter hält, schaltet nicht auch noch aus: lang ist dann schon gesetzt
+    if (LOGGER_V3 && t.unten && t.scharf && !t.lang && !recording && ms - t.seit >= 3000) { t.lang = true; ausWunsch = true; }
   }
 }
 static bool fehlerstand() {
@@ -785,12 +825,13 @@ static volatile bool knapp = false;                     // Speicher reicht keine
 static void ledTakt(uint32_t ms) {
   static int zuletzt = -1;
   bool an;
-  if (recording) {
+  if (ausWunsch) an = true;                             // leuchtet, bis losgelassen wird, dann geht er aus
+  else if (recording) {
     bool warnt = knapp || (hasRear && chRear.fails > 500) || (hasFront && chFront.fails > 500);
     an = (int32_t)(pinFlashUntil - ms) <= 0 && !(warnt && ms % 1000 < 300 && ms % 100 < 50);
   } else if (fehlerstand() || (int32_t)(ledFehlerBis - ms) > 0) an = (ms / 100) % 2;
   else an = ms % 3000 < 60;
-  if ((int)an != zuletzt) { zuletzt = an; digitalWrite(PIN_LED, an ? HIGH : LOW); }
+  if ((int)an != zuletzt) { zuletzt = an; led(an); }
 }
 
 // ---------- Sampling (Core 1, hohe Priorität) ----------
@@ -1242,6 +1283,74 @@ static String richtungRat(const Channel& c, bool gabel) {
   return "Jetzt " + was + (bisher > RICHTUNG_AB ? ". Bisher waren es " + mm(bisher) + "." : ".");
 }
 
+// ---------- Logger V3: Akku, Sensorstrom, Ausschalten ----------
+static const int AKKU_LEER_MV = 3300;                    // unter Last. Die Schutzschaltung trennt erst viel tiefer, dann aber mitten im Schreiben
+static int akkuMv = 0;                                   // 0 = keine Widerstände an D0
+static uint16_t ausNach = 20;                            // Minuten ohne Bewegung, Taste und Handy bis zum Ausschalten, 0 = nie
+static bool wlanSpar = false, wlanPause = false;         // WLAN während der Aufnahme aus, wenn kein Handy verbunden ist
+static int akkuAb = 0;                                   // Prozent und Zeitpunkt, ab denen die Restzeit gerechnet wird
+static uint32_t akkuAbMs = 0;
+static int akkuProzent(int mv);
+#if LOGGER_V3
+static bool akkuDa = false;
+static float akkuFaktor = 1;                             // Widerstände sind nie genau gleich: einmal mit dem Multimeter abgleichen
+static uint32_t akkuLeerSeit = 0;
+static RTC_DATA_ATTR uint8_t ausGrund = 0;               // übersteht den Tiefschlaf: 1 gewünscht, 2 Zeit, 3 Akku leer
+static int akkuRoh() { uint32_t n = 0; for (int i = 0; i < 16; i++) n += analogReadMilliVolts(PIN_AKKU); return (int)(n / 8); }   // geteilt durch 16, mal 2 für die Widerstände
+static bool amComputer() {
+#if ARDUINO_USB_CDC_ON_BOOT
+  return Serial.isPlugged();
+#else
+  return false;
+#endif
+}
+// Ein offener Pin zeigt irgendetwas an. Mit dem schwachen Widerstand nach GND fällt er auf 0, mit den beiden Widerständen am Akku nicht
+static void akkuStart() {
+  analogReadMilliVolts(PIN_AKKU);
+  gpio_pulldown_en((gpio_num_t)PIN_AKKU); delay(5);
+  int unten = akkuRoh();
+  gpio_pulldown_dis((gpio_num_t)PIN_AKKU); delay(20);
+  int mv = (int)(akkuRoh() * akkuFaktor);
+  akkuDa = unten > 300 && mv > 2500 && mv < 5000;
+  akkuMv = akkuDa ? mv : 0;
+  akkuAb = akkuProzent(akkuMv); akkuAbMs = millis();
+}
+static void akkuTakt() {
+  static uint32_t ab = 0;
+  if (!akkuDa || millis() - ab < 5000) return;
+  ab = millis();
+  akkuMv += ((int)(akkuRoh() * akkuFaktor) - akkuMv) / 4;
+  int p = akkuProzent(akkuMv);
+  if (p > akkuAb + 3) { akkuAb = p; akkuAbMs = ab; }    // wurde geladen
+  if (akkuMv >= AKKU_LEER_MV || amComputer()) akkuLeerSeit = 0;
+  else if (!akkuLeerSeit) akkuLeerSeit = ab | 1;
+}
+#endif
+// Grobe Kurve eines LiPo unter kleiner Last. Beim Laden zeigt sie zu viel
+static int akkuProzent(int mv) {
+  static const int K[][2] = {{3300, 0}, {3500, 7}, {3600, 15}, {3700, 30}, {3800, 55}, {3950, 80}, {4150, 100}};
+  if (mv <= K[0][0]) return 0;
+  for (int i = 1; i < 7; i++) if (mv < K[i][0]) return K[i - 1][1] + (mv - K[i - 1][0]) * (K[i][1] - K[i - 1][1]) / (K[i][0] - K[i - 1][0]);
+  return 100;
+}
+
+// Strom für einen Sensor einschalten. Berühren sich Rot und Schwarz (Lötbrücke, gequetschtes Kabel), bleibt er aus. false = Kurzschluss
+static bool sensorStrom(int pin) {
+#if LOGGER_V3
+  pinMode(pin, INPUT_PULLUP); delay(20);                // erst nur ein Hauch Strom, das lädt den Kondensator am Sensor
+  pinMode(pin, OUTPUT);
+  gpio_set_drive_capability((gpio_num_t)pin, GPIO_DRIVE_CAP_3);
+  digitalWrite(pin, HIGH); delay(3);
+  if (digitalRead(pin) == HIGH) return true;
+  digitalWrite(pin, LOW);
+  pinMode(pin, INPUT);
+  return false;
+#else
+  (void)pin;
+  return true;
+#endif
+}
+
 static void handleLive() {
   uebernimmUhr();
   uint16_t r = liveRear, f = liveFront;
@@ -1274,6 +1383,12 @@ static void handleLive() {
   j += ",\"uhr\":"; j += uhrVersatz ? "true" : "false";
   j += ",\"auss\":"; j += String((unsigned)sdAussetzer);
   j += ",\"hin\":\""; j += *startFehler ? startFehler : hinweis; j += "\"";
+  j += ",\"v3\":"; j += LOGGER_V3 ? "1" : "0";          // Ausschalten per Taste, kein SD-Modul
+  if (LOGGER_V3) { j += ",\"nach\":"; j += String((unsigned)ausNach); j += ",\"spar\":"; j += wlanSpar ? "1" : "0"; j += ",\"up\":"; j += String((unsigned)(millis() / 1000)); }
+  if (akkuMv) {                                         // Spannung, Prozent und seit wann es von wo gefallen ist
+    j += ",\"akku\":"; j += String(akkuMv); j += ",\"akp\":"; j += String(akkuProzent(akkuMv));
+    j += ",\"aka\":"; j += String(akkuAb); j += ",\"akt\":"; j += String((unsigned)((millis() - akkuAbMs) / 1000));
+  }
   j += ",\"au\":"; j += automatik ? "1" : "0";          // Automatik an, und ob sie diese Aufnahme gestartet hat
   j += ",\"aul\":"; j += recording && autoLaeuft ? "1" : "0";
   if (server.hasArg("ab")) {
@@ -1590,6 +1705,7 @@ static void handleRate() {
 static bool sdMount();
 static void handleSd() {
   if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (PIN_SD_CS < 0) { server.send(409, "text/plain", "Dieser Logger hat kein SD-Modul"); return; }
   if (hasSD && SD.totalBytes()) { server.send(200, "text/plain", "SD-Karte ist schon aktiv"); return; }
   bool ok = sdMount();
   if (ok) hinweis = "";
@@ -1609,11 +1725,15 @@ static void sendeDatei(const char* typ, const uint8_t* d, size_t laenge) {
   server.send_P(200, typ, (PGM_P)d, laenge);
 }
 
+#if LOGGER_V3
+static void handleAus();
+static void handleStrom();
+#endif
 static void wifiStart() {
   WiFi.mode(WIFI_AP);
   if (!WiFi.softAP(AP_SSID, AP_PASS)) {
     wlanFehlt = true;
-    Serial.printf("WLAN lässt sich nicht starten, %u Byte Arbeitsspeicher frei. Der Taster geht trotzdem. Logger kurz vom Strom nehmen.\n", (unsigned)ESP.getFreeHeap());
+    Serial.printf("WLAN lässt sich nicht starten, %u Byte Arbeitsspeicher frei. Der Taster geht trotzdem. " NEU_EINSCHALTEN ".\n", (unsigned)ESP.getFreeHeap());
     return;
   }
   WiFi.setSleep(false);
@@ -1621,7 +1741,7 @@ static void wifiStart() {
   server.on("/auswertung", []() { sendeSeite(SEITE_AUSWERTUNG, SEITE_AUSWERTUNG_LEN); });
   server.on("/live", handleLive);
   server.on("/files", handleFiles);
-  server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten, Firmware " + String(FW_VERSION) + "\n\n" + anschluss.text + "\nJetzt gerade:\n" + jetzt("Gabel", chFront, hasFront, liveFront, frontStatus, frontAgc) + jetzt("Dämpfer", chRear, hasRear, liveRear, rearStatus, rearAgc) + "\nKabel geändert? Logger kurz vom Strom nehmen, dann wird neu gemessen."); });
+  server.on("/test", []() { server.send(200, "text/plain; charset=utf-8", "Anschlusstest vom letzten Einschalten, Firmware " + String(FW_VERSION) + "\n\n" + anschluss.text + "\nJetzt gerade:\n" + jetzt("Gabel", chFront, hasFront, liveFront, frontStatus, frontAgc) + jetzt("Dämpfer", chRear, hasRear, liveRear, rearStatus, rearAgc) + "\nKabel geändert? " NEU_EINSCHALTEN ", dann wird neu gemessen."); });
   server.on("/dl", handleDownload);
   static const char* kopfzeilen[] = {"Range"};
   server.collectHeaders(kopfzeilen, 1);
@@ -1637,6 +1757,10 @@ static void wifiStart() {
   server.on("/rate", HTTP_POST, handleRate);
   server.on("/zaehler", HTTP_POST, handleZaehler);
   server.on("/auto", HTTP_POST, handleAuto);
+#if LOGGER_V3
+  server.on("/aus", HTTP_POST, handleAus);
+  server.on("/strom", HTTP_POST, handleStrom);
+#endif
   server.on("/icon.png", []() { sendeDatei("image/png", SEITE_ICON, SEITE_ICON_LEN); });
   server.on("/f/b5.woff2", []() { sendeDatei("font/woff2", SCHRIFT_B5, SCHRIFT_B5_LEN); });
   server.on("/f/b6.woff2", []() { sendeDatei("font/woff2", SCHRIFT_B6, SCHRIFT_B6_LEN); });
@@ -1650,6 +1774,98 @@ static void wifiStart() {
   wifiOn = true;
   Serial.printf("WLAN \"%s\" aktiv, http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 }
+
+// ---------- Logger V3: Ausschalten ----------
+#if LOGGER_V3
+static const char* AUS_WORT[] = {"", "von Hand", "nach der eingestellten Zeit ohne Bewegung", "Akku leer"};
+// Tiefschlaf statt Schalter: Der ESP32 braucht dann nur noch Mikroampere, die Sensoren gar nichts. Laden geht auch so.
+static void ausschalten(uint8_t grund) {
+  if (recording || fileOpen) { ausWunsch = false; return; }
+  ausWunsch = true;
+  ausGrund = grund;
+  Serial.printf("Ausschalten: %s\n", AUS_WORT[grund]);
+  saveZaehler(chRear); saveZaehler(chFront);
+  for (Channel* c : {&chRear, &chFront}) if (c->erkannt) saveChannel(*c);
+  uint32_t t = millis();
+  while (digitalRead(PIN_BOOT) == LOW && millis() - t < 20000) delay(10);   // sonst weckt der Finger ihn gleich wieder
+  bool klemmt = digitalRead(PIN_BOOT) == LOW;           // Taste hängt oder Wasser im Spiel: dann weckt nur noch RESET
+  delay(300);                                           // Antwort an das Handy noch hinauslassen, Taste ausprellen
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_OFF);
+  if (samplerTask) vTaskSuspend(samplerTask);
+  Wire.end(); Wire1.end();
+  for (int p : {PIN_VCC0, PIN_VCC1}) digitalWrite(p, LOW);   // Kondensator am Sensor leeren, dann alles loslassen
+  delay(5);
+  for (int p : {PIN_SDA0, PIN_SCL0, PIN_SDA1, PIN_SCL1, PIN_VCC0, PIN_VCC1}) pinMode(p, INPUT);
+  for (int i = 0; i < 3; i++) { led(true); delay(80); led(false); delay(120); }   // dreimal kurz: ist aus
+  if (!klemmt) {
+    rtc_gpio_pulldown_dis((gpio_num_t)PIN_BOOT);
+    rtc_gpio_pullup_en((gpio_num_t)PIN_BOOT);
+    esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BOOT, 0);
+  }
+  esp_deep_sleep_start();
+}
+static void ausTakt() {
+  static int32_t h = 0, v = 0;
+  static uint32_t bewegt = 0, seite = 0;
+  uint32_t t = millis();
+  int32_t dh = chRear.roh - h, dv = chFront.roh - v;
+  const int32_t REGT = 5 * WEG_AB;                      // 5 mm
+  if (recording || dh > REGT || dh < -REGT || dv > REGT || dv < -REGT || seiteZuletzt != seite || !tasten[0].scharf) { h = chRear.roh; v = chFront.roh; seite = seiteZuletzt; bewegt = t; }
+  if (amComputer()) bewegt = t;                         // Anschluss nicht wegnehmen, vielleicht wird gerade geflasht
+  if (akkuLeerSeit && t - akkuLeerSeit > 30000) {       // 30 s am Stück leer: Aufnahme sauber beenden, dann aus
+    if (recording) { Serial.println("Akku leer, Aufnahme beendet"); stopRecording(); }
+    ausschalten(3);
+  }
+  if (ausWunsch) ausschalten(1);
+  else if (ausNach && t - bewegt > ausNach * 60000UL) ausschalten(2);
+}
+static void handleAus() {
+  if (recording) { server.send(409, "text/plain", "Erst die Aufnahme beenden"); return; }
+  server.send(200, "text/plain", "Logger geht aus. Einschalten: BOOT kurz drücken.");
+  ausWunsch = true;
+}
+// Abschaltzeit in Minuten (0 = nie), WLAN sparen, Akkuspannung abgleichen
+static void handleStrom() {
+  if (recording) { server.send(409, "text/plain", "Während der Aufnahme nicht möglich"); return; }
+  if (server.hasArg("nach")) {
+    long m = server.arg("nach").toInt();
+    if (m < 0 || m > 240) { server.send(400, "text/plain", "Zwischen 0 und 240 Minuten"); return; }
+    ausNach = (uint16_t)m;
+    prefs.putUShort("ausnach", ausNach);
+  }
+  if (server.hasArg("spar")) { wlanSpar = server.arg("spar") == "1"; prefs.putBool("spar", wlanSpar); }
+  if (server.hasArg("v")) {
+    String a = server.arg("v"); a.replace(",", ".");
+    float v = a.toFloat(), roh = akkuDa ? akkuRoh() / 1000.0f : 0;
+    if (!akkuDa || !(v > 0.85f * roh && v < 1.15f * roh)) { server.send(400, "text/plain", "Passt nicht zur Messung. Spannung direkt am Akku messen, zum Beispiel 3,92"); return; }
+    akkuFaktor = v / roh;
+    prefs.putFloat("akf", akkuFaktor);
+    akkuMv = (int)(v * 1000);
+    akkuAb = akkuProzent(akkuMv); akkuAbMs = millis();
+  }
+  server.send(200, "text/plain", "ok");
+}
+// Das WLAN braucht mehr Strom als alles andere. Startet die Fahrt und eine Minute lang ist kein Handy verbunden, geht es aus,
+// nach der Aufnahme wieder an. Nur wenn eingeschaltet: Wer unterwegs am Handy beenden will, braucht es
+static void wlanTakt() {
+  static uint32_t allein = 0;
+  if (wlanPause) {
+    if (recording || fileOpen) return;
+    WiFi.mode(WIFI_AP);
+    wlanFehlt = !WiFi.softAP(AP_SSID, AP_PASS);
+    WiFi.setSleep(false);
+    server.begin();
+    wlanPause = false;
+    return;
+  }
+  if (!wlanSpar || !wifiOn || !recording || WiFi.softAPgetStationNum() > 0) { allein = millis(); return; }
+  if (millis() - allein < 60000) return;
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_OFF);
+  wlanPause = true;
+}
+#endif
 
 // ---------- Aufnahme steuern ----------
 // Das WLAN bleibt an: Der Messtakt läuft auf Kern 1 mit hoher Priorität, WLAN und SD auf Kern 0.
@@ -1680,6 +1896,7 @@ static void stopRecording() {
 
 // SD-Karte suchen: erst schnell, dann langsamer, lange Steckbrett-Kabel schaffen oft keine 20 MHz
 static bool sdMount() {
+  if (PIN_SD_CS < 0) return false;
   pinMode(anschluss.sdCs, OUTPUT);
   digitalWrite(anschluss.sdCs, HIGH);
   SPI.begin(anschluss.sdSck, anschluss.sdMiso, anschluss.sdMosi, anschluss.sdCs);
@@ -1708,16 +1925,39 @@ static void zeileMagnet(const char* name, int st, int agc) {
 
 // ---------- Setup / Loop ----------
 void setup() {
+#if ARDUINO_USB_CDC_ON_BOOT                              // USB direkt am Chip: ohne Computer dran darf keine Ausgabe warten
+  Serial.setTxBufferSize(4096);
+  Serial.setTxTimeoutMs(5);
+#endif
   Serial.begin(115200);
   delay(200);
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_BOOT, INPUT_PULLUP);
-  pinMode(PIN_BTN, INPUT_PULLUP);
-  pinMode(PIN_WHEEL, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING);
+#if LOGGER_V3
+  rtc_gpio_deinit((gpio_num_t)PIN_BOOT);                // nach dem Tiefschlaf gehört die Taste noch dem Weckteil
+  pinMode(PIN_BOOT, INPUT_PULLUP);
+#endif
+  led(false);
+  if (PIN_BTN >= 0) pinMode(PIN_BTN, INPUT_PULLUP);
+  if (PIN_WHEEL >= 0) { pinMode(PIN_WHEEL, INPUT_PULLUP); attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING); }
 
   Serial.println("\n===== Anschlusstest =====");
   anschluss.neustart();
+  prefs.begin("fahrwerk", false);
+#if LOGGER_V3
+  akkuFaktor = prefs.getFloat("akf", 1);
+  if (!(akkuFaktor > 0.8f && akkuFaktor < 1.2f)) akkuFaktor = 1;
+  ausNach = prefs.getUShort("ausnach", 20);
+  if (ausNach > 240) ausNach = 20;
+  wlanSpar = prefs.getBool("spar", false);
+  akkuStart();
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && ausGrund && ausGrund < 4) anschluss.zeile(String("Zuletzt ausgeschaltet: ") + AUS_WORT[ausGrund]);
+  if (!akkuDa) anschluss.zeile("Akkuanzeige: keine Widerstände an D0. Der Logger läuft trotzdem.");
+#endif
+  if (akkuMv) anschluss.zeile("Akku: " + komma(akkuMv / 1000.0f, 2) + " V, etwa " + String(akkuProzent(akkuMv)) + " %");
+  anschluss.kurz[0] = !sensorStrom(PIN_VCC0);
+  anschluss.kurz[1] = !sensorStrom(PIN_VCC1);
+  if (LOGGER_V3) delay(20);                             // der AS5600 braucht bis zu 10 ms, bis er antwortet
   anschluss.leitungenSensor(0, PIN_SDA0, PIN_SCL0);
   anschluss.leitungenSensor(1, PIN_SDA1, PIN_SCL1);
 
@@ -1726,7 +1966,6 @@ void setup() {
   Wire.setTimeOut(20);                                  // ein Wackelkontakt soll den Messtakt nicht lange blockieren
   Wire1.setTimeOut(20);
 
-  prefs.begin("fahrwerk", false);
   teiler = prefs.getUChar("teiler", 1) == 2 ? 2 : 1;
   automatik = prefs.getBool("auto", false);
   loadChannel(chRear,  Wire,  "r", 65);
@@ -1748,24 +1987,26 @@ void setup() {
     Serial.printf("%s: %s, %.2f mm je Umdrehung\n", c == &chRear ? "Dämpfer" : "Gabel", c->zeroed ? "eingerichtet" : "noch kein Nullpunkt gesetzt", c->mmPerTurn);
   Serial.printf("Beschleunigung: %s\n", hasIMU ? "gefunden" : "fehlt");
 
-  GPSSerial.setRxBufferSize(1024);
-  GPSSerial.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
-  delay(100);
-  gpsConfigure();
-  uint32_t until = millis() + 1500;                   // kurz lauschen, ob ein GPS sendet
-  while (millis() < until && !hasGPS) { gpsPoll(); delay(5); }
-  Serial.printf("GPS: %s\n", hasGPS ? "gefunden" : "fehlt (wird erkannt, sobald es sendet)");
+  if (PIN_GPS_RX >= 0) {
+    GPSSerial.setRxBufferSize(1024);
+    GPSSerial.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+    delay(100);
+    gpsConfigure();
+    uint32_t until = millis() + 1500;                   // kurz lauschen, ob ein GPS sendet
+    while (millis() < until && !hasGPS) { gpsPoll(); delay(5); }
+    Serial.printf("GPS: %s\n", hasGPS ? "gefunden" : "fehlt (wird erkannt, sobald es sendet)");
+  }
 
-  bool sdModul = anschluss.leitungenSd(PIN_SD_CS, 18, 19, 23);
+  bool sdModul = PIN_SD_CS >= 0 && anschluss.leitungenSd(PIN_SD_CS, 18, 19, 23);
   if (sdModul) anschluss.sdSuche();
   if (sdMount()) anschluss.zeile("SD-Karte: gefunden");
   else if (sdModul) anschluss.sdFehler();
   if (sdModul) anschluss.nachSd(hasFront, hasRear, Wire1, Wire, AS5600_ADDR, REG_STATUS);
   Serial.println("===== Ende Anschlusstest =====\n");
   const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
-  digitalWrite(PIN_LED, HIGH);
+  led(true);
   flashReady = flashLog.begin(part, []() { delay(1); }, [](const char* t) { Serial.println(t); });
-  digitalWrite(PIN_LED, LOW);
+  led(false);
   if (flashReady) Serial.printf("Interner Speicher: %u Aufnahmen, frei für ca. %u min\n", (unsigned)flashLog.dateien().size(), (unsigned)(flashLog.frei() / verbrauch() / 60));
   else Serial.println("Interner Speicher: FEHLER. Partitionstabelle prüfen (partitions.csv).");
 
@@ -1784,7 +2025,7 @@ void setup() {
   }
   Serial.printf("Puffer: %u von %u Blöcken, danach %u Byte frei\n", (unsigned)bloecke, (unsigned)NUM_BLOCKS, (unsigned)ESP.getFreeHeap());
   if (!ok || bloecke < 2) {
-    startFehler = "Zu wenig Arbeitsspeicher beim Einschalten, Aufnahmen sind nicht möglich. Logger kurz vom Strom nehmen. Kommt das wieder, die Firmware neu aufspielen.";
+    startFehler = "Zu wenig Arbeitsspeicher beim Einschalten, Aufnahmen sind nicht möglich. " NEU_EINSCHALTEN ". Kommt das wieder, die Firmware neu aufspielen.";
     Serial.println(startFehler);
   }
 }
@@ -1856,14 +2097,23 @@ static void autoTakt() {
 void loop() {
   if (!messTakt) ledTakt(millis());                     // sonst macht das der Messtakt
   gpsPoll();
+#if LOGGER_V3
+  akkuTakt();
+  wlanTakt();
+  ausTakt();
+#endif
+#if ARDUINO_USB_CDC_ON_BOOT                              // Monitor erst später geöffnet: den Anschlusstest noch einmal zeigen
+  static bool monitor = false;
+  if (!recording && (bool)Serial != monitor) { monitor = !monitor; if (monitor) { Serial.println("\n===== Anschlusstest vom Einschalten ====="); Serial.print(anschluss.text.c_str()); } }
+#endif
   sichereRichtung();
   sichereZaehler();
 
   static uint32_t platzAb = 0;
-  if (recording && millis() - platzAb > 1000) {         // Vorwarnung an der LED: keine 2 Minuten mehr
+  if (recording && millis() - platzAb > 1000) {         // Vorwarnung an der LED: keine 2 Minuten mehr oder Akku fast leer
     platzAb = millis();
     uint64_t frei = storeIsFlash ? flashLog.frei() : sdFreiStart > dateiSoll ? sdFreiStart - dateiSoll : 0;
-    knapp = frei / verbrauch() < 120;
+    knapp = frei / verbrauch() < 120 || (akkuMv && akkuMv < AKKU_LEER_MV + 100);
   } else if (!recording) knapp = false;
   if (startWunsch) startRecording();
   autoTakt();

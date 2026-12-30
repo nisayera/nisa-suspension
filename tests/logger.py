@@ -44,6 +44,21 @@ class Seite:
 FERTIG = ('nullen', 'halt=90', 'halt=0', 'warte=2.5', 'halt=90', 'halt=0', 'warte=2.5')
 
 
+def strom(b):
+    """Logger V3: Akku, Abschaltzeit, Ausschalten"""
+    s = Seite(b, vorher=FERTIG, MITSD='', V3=1, AKKU=3950); s.warte(300)
+    soll('V3: Akkustand auf der Startseite', 'Akku 80 %' in s.text('#sub') or 'Akku 79 %' in s.text('#sub'), s.text('#sub')); s.bild('v3_start')
+    s.tippe('nav a[href="#einrichten"]'); s.tippe('[data-w=logger]'); soll('V3: Feld Akku und Strom', s.g.is_visible('#strom') and '3,9' in s.text('#akt') and s.g.input_value('#nach') == '20' and s.g.is_visible('#austxt'), s.text('#logger')); s.g.evaluate("$('strom').scrollIntoView()"); s.warte(200); s.bild('v3_strom')
+    s.g.select_option('#nach', '60'); s.warte(500); soll('V3: Abschaltzeit wird übernommen', s.g.evaluate('J.nach') == 60 and s.g.input_value('#nach') == '60')
+    s.tippe('#spar'); s.warte(300); soll('V3: WLAN sparen einschalten', s.g.evaluate('J.spar') == 1 and s.g.get_attribute('#spar', 'aria-checked') == 'true')
+    s.tippe('#akab summary'); s.g.fill('#akv', '4,00'); s.g.keyboard.press('Enter'); s.warte(700); soll('V3: Akku abgleichen', abs(s.g.evaluate('J.akku') - 4000) < 30, s.g.evaluate('J.akku'))
+    s.tippe('nav a[href="#fahrten"]'); soll('V3: keine Suche nach einer SD-Karte', not s.g.is_visible('#sdb'))
+    soll('V3: nichts ragt über den Rand', s.breite() <= 0); s.l.welt('akku=3520'); s.l.zeit(200); s.tippe('nav a[href="#live"]'); s.warte(500); soll('V3: Warnung bei fast leerem Akku', 'Akku fast leer' in s.text('#tips'), s.text('#tips')); s.bild('v3_leer')
+    soll('V3: keine Fehler in der Konsole', not s.fehler, s.fehler); s.ende()
+    s = Seite(b, vorher=FERTIG, MITSD='', V3=1); s.tippe('nav a[href="#einrichten"]'); s.tippe('[data-w=logger]'); soll('V3 ohne Widerstände: Hinweis statt Akkustand', 'zwei Widerstände' in s.text('#akt') and 'Akku' not in s.text('#held') and not s.g.is_visible('#akab'), s.text('#akt')); s.ende()
+    s = Seite(b, vorher=FERTIG); s.tippe('nav a[href="#einrichten"]'); s.tippe('[data-w=logger]'); soll('altes Board: kein Feld Akku und Strom', not s.g.is_visible('#strom') and not s.g.is_visible('#austxt')); s.ende()
+
+
 def aufnahme(b):
     s = Seite(b, vorher=FERTIG); soll('Startseite: bereit, beide Sensoren', s.text('#state') == 'Bereit' and s.g.is_visible('#front') and s.g.is_visible('#rear') and not s.text('#tips'), s.text('main'))
     s.l.welt('schuettel=60,5,30'); s.tippe('#rec'); s.warte(800); soll('ein Tipp startet die Aufnahme', s.g.evaluate('rec') and s.posts.count('start') == 1, s.posts)
@@ -115,7 +130,7 @@ if __name__ == '__main__':
     nur = sys.argv[1:]
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=CHROME)
-        for t in (aufnahme, einrichten, messen, zustaende):
+        for t in (aufnahme, einrichten, messen, strom, zustaende):
             if not nur or t.__name__ in nur: t(br)
         br.close()
     print('FEHLER GESAMT', schlecht); sys.exit(schlecht > 0)

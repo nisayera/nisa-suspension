@@ -97,7 +97,7 @@ struct portMUX_TYPE {};
 extern int PIN[64];
 extern int AUSSEN[64];    // 0 offen, 1 Widerstand nach 3V3, 2 auf GND
 extern bool SPIPIN[64];   // gehört gerade dem SPI: pinMode trennt die Leitung, wie im echten Core (perimanClearPinBus)
-inline void pinMode(int p, int m) { SPIPIN[p] = false; if (m == INPUT_PULLUP) PIN[p] = 1; if (m == INPUT_PULLDOWN) PIN[p] = 0; }
+inline void pinMode(int p, int m) { if (p < 0) { fprintf(stderr, "pinMode(-1)\n"); abort(); } SPIPIN[p] = false; if (m == INPUT_PULLUP) PIN[p] = 1; if (m == INPUT_PULLDOWN) PIN[p] = 0; }
 struct Karte {            // SD-Karte an den Leitungen: liest MOSI bei steigendem Takt, antwortet auf CMD0
   bool da = false; int cs = 5, sck = 18, miso = 19, mosi = 23, antwort = 0xFF, bit = 1; uint64_t sh = 0; std::deque<int> aus;
   void takt(bool hoch) {
@@ -111,9 +111,21 @@ extern Karte KARTE;
 inline void delayMicroseconds(int us) { NOW += us; }
 struct Druck { int pin; double ab, bis; };                       // Taster gegen GND, 6 ms Prellen an jeder Flanke
 extern std::vector<Druck> DRUCKE; extern bool PRELL;
-extern std::vector<std::pair<double, int>> LEDLOG;               // jeder Wechsel an GPIO 2
-inline void digitalWrite(int p, int v) { int a = PIN[p]; PIN[p] = v; if (p == 2 && a != v) LEDLOG.push_back({NOW, v}); if (p == KARTE.sck && a != v) KARTE.takt(v); }
+extern std::vector<std::pair<double, int>> LEDLOG;               // jeder Wechsel an der LED: 1 = leuchtet
+#if CONFIG_IDF_TARGET_ESP32S3
+#define HOSTLED 21
+#define HOSTLEDAN 0
+#else
+#define HOSTLED 2
+#define HOSTLEDAN 1
+#endif
+#define RTC_DATA_ATTR
+extern int AKKUMV; extern bool PDADC;                            // Spannung am Akku in mV, -1 = keine Widerstände an D0
+inline uint32_t analogReadMilliVolts(int) { NOW += 50; if (AKKUMV < 0) return PDADC ? 0 : rand() % 3300; return PDADC ? AKKUMV * 2 / 10 : AKKUMV / 2; }
+inline void vTaskSuspend(TaskHandle_t) {}
+inline void digitalWrite(int p, int v) { int a = PIN[p]; PIN[p] = v; if (p == HOSTLED && a != v) LEDLOG.push_back({NOW, v == HOSTLEDAN}); if (p == KARTE.sck && a != v) KARTE.takt(v); }
 inline int digitalRead(int p) {
+  if (p < 0) { fprintf(stderr, "digitalRead(-1)\n"); abort(); }
   for (auto& d : DRUCKE) if (d.pin == p) {
     bool flanke = PRELL && ((NOW >= d.ab && NOW < d.ab + 6000) || (NOW >= d.bis && NOW < d.bis + 6000));
     if (flanke) return rand() >> 4 & 1;
@@ -127,6 +139,7 @@ extern bool LAUT;
 struct HardwareSerial {
   HardwareSerial(int = 0) {} void begin(int, int = 0, int = 0, int = 0) {} void setRxBufferSize(int) {} int available() { return 0; } int read() { return -1; }
   size_t write(const uint8_t*, size_t n) { return n; } size_t write(uint8_t) { return 1; }
+  void print(const char* c) { if (LAUT) printf("%s", c); }
   void println(const char* c) { if (LAUT) printf("      [ESP32] %s\n", c); }
   __attribute__((format(printf, 2, 3))) void printf(const char* f, ...) { if (!LAUT) return; va_list a; va_start(a, f); ::printf("      [ESP32] "); vprintf(f, a); va_end(a); }
 };

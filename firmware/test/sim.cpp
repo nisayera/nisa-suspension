@@ -18,7 +18,7 @@ static double Tb = 0, ZV = 1234, ZH = 77;                         // Winkel am N
 static int DV = -1, DH = -1;                                      // Drehrichtung beim Einfedern: -1 = Box V1, +1 = Box V2
 static bool ab[2] = {true, true}; static int tausch = 0, traege = 0; static bool IMU = false; static double RAUSCH = 0; static bool DIRLOSE = false;   // DIR-Anschluss vorn offen: Zählrichtung kippt zufällig
 static double weg(const std::vector<float>& m, double us) { double k = (us - Tb) / 200.0; if (k < 0 || m.empty()) return m.empty() ? 0 : m[0]; size_t i = (size_t)k; if (i + 1 >= m.size()) return m.back(); return m[i] + (m[i + 1] - m[i]) * (k - i); }
-bool TwoWire::da() { return !STROMSCHWACH && ab[nr] && (!(traege >> nr & 1) || ms >= 50) && (!(tausch >> nr & 1) || pinA == (nr ? 26 : 22)); }
+bool TwoWire::da() { return (!STROMSCHWACH && ab[nr] && (!(traege >> nr & 1) || ms >= 50) && (!(tausch >> nr & 1) || pinA == (nr ? PIN_SCL1 : PIN_SCL0)) && (PIN_VCC0 < 0 || PIN[nr ? PIN_VCC1 : PIN_VCC0])); }
 int TwoWire::requestFrom(int a, int n) {
   static std::mt19937 rg(99); static std::normal_distribution<double> nv(0, 1);
   rx.clear(); rp = 0;
@@ -108,11 +108,12 @@ static bool befehl(const std::string& z) {   // false = Strom weg
   else if (b == "taste") { DRUCKE.push_back({(int)zahl(0), NOW + 10000, NOW + 10000 + zahl(1) * 1000}); ok = hostRun(NOW + zahl(1) * 1000 + 100000); }   // taste=GPIO,Dauer in ms
   else if (b == "tasteab") DRUCKE.push_back({(int)zahl(0), NOW + zahl(1) * 1e6, NOW + zahl(1) * 1e6 + zahl(2) * 1000});                                  // taste nebenbei: GPIO, ab Sekunde, Dauer ms
   else if (b == "led") {   // led=Sekunden: Anteil an und Zahl der Wechsel
-    size_t i = LEDLOG.size(); double t0 = NOW, an = 0; int v = PIN[2]; ok = hostRun(NOW + zahl(0) * 1e6); double t = t0; for (size_t k = i; k < LEDLOG.size(); k++) { if (v) an += LEDLOG[k].first - t; v = LEDLOG[k].second; t = LEDLOG[k].first; } if (v) an += NOW - t;
+    size_t i = LEDLOG.size(); double t0 = NOW, an = 0; int v = PIN[HOSTLED] == HOSTLEDAN; ok = hostRun(NOW + zahl(0) * 1e6); double t = t0; for (size_t k = i; k < LEDLOG.size(); k++) { if (v) an += LEDLOG[k].first - t; v = LEDLOG[k].second; t = LEDLOG[k].first; } if (v) an += NOW - t;
     printf("led an %.0f%% wechsel %zu\n", 100 * an / (NOW - t0), LEDLOG.size() - i); }
   else if (b == "stoer") { Wire1.fehlerAb = NOW + zahl(0) * 1e6; Wire1.fehlerBis = Wire1.fehlerAb + zahl(1, .06) * 1e6; }   // stoer=ab[,Dauer]: Gabelsensor antwortet nicht
   else if (b == "haengt") { TwoWire& t = w[0] == "h" ? Wire : Wire1; t.haengtAb = NOW + zahl(1) * 1e6; t.haengtBis = t.haengtAb + zahl(2) * 1e6; }      // haengt=v|h,ab,Dauer
   else if (b == "sdweg") { SDWEGAB = NOW + zahl(0) * 1e6; SDWEGBIS = SDWEGAB + zahl(1) * 1e6; } else if (b == "sdraus") SDDA = false; else if (b == "sdrein") SDDA = true;
+  else if (b == "akku") AKKUMV = (int)zahl(0); else if (b == "handy") HANDY = (int)zahl(0); else if (b == "wlan") printf("wlan %d\n", WLAN);
   else if (b == "nvs") printf("nvs %zu\n", NVSLOG.size());   // Zahl der Schreibzugriffe auf den Einstellungsspeicher
   else if (b == "netzweg") NETZWEG = (long)zahl(0);
   else if (b == "agc") { Wire1.agc = (int)zahl(0); Wire.agc = (int)zahl(1); Wire1.status = 0x20 | (int)zahl(2); Wire.status = 0x20 | (int)zahl(3); }     // agc=vorn,hinten[,Status vorn,hinten]
@@ -139,14 +140,16 @@ static bool befehl(const std::string& z) {   // false = Strom weg
 // 6 dran ohne Widerstände, 7 SDA auf GND und der Chip scheint da zu sein, 8 obere Bits gesetzt, 9 Zeiger wandert
 // SDM = 4 Ziffern CS, CLK, MISO, MOSI. SDV = GPIO an CS, CLK, MISO, MOSI. DREH = 2 Ziffern hinten, vorne: 1 = Box V1, 2 = Box V2
 static void verdrahte() {
-  const char* se = getenv("SENSOR"); std::string q = se ? se : "11"; int pp[2][2] = {{21, 22}, {25, 26}};
+  const char* se = getenv("SENSOR"); std::string q = se ? se : "11"; int pp[2][2] = {{PIN_SDA0, PIN_SCL0}, {PIN_SDA1, PIN_SCL1}};
   for (int i = 0; i < 2; i++) { char z = q[i]; for (int k = 0; k < 2; k++) AUSSEN[pp[i][k]] = z == '0' || z == '6' ? 0 : z == '2' || (z == '7' && !k) ? 2 : 1; if (z == '0' || z == '2' || z == '4') ab[i] = false; if (z == '3') tausch |= 1 << i; if (z == '5') traege |= 1 << i; if (z >= '7') (i ? Wire1 : Wire).art = z - '0'; }
   if (const char* d = getenv("DREH")) { DH = d[0] == '2' ? 1 : -1; DV = d[1] == '2' ? 1 : -1; }
   AUSSEN[0] = 1; if (getenv("BOOTLOW")) AUSSEN[0] = 2;   // BOOT hat auf dem DevKit einen Widerstand nach 3V3
+  if (const char* k = getenv("KURZ")) { if (k[0] == '1') AUSSEN[PIN_VCC0] = 2; if (k[1] == '1') AUSSEN[PIN_VCC1] = 2; }   // nur V3: VCC liegt auf GND, hinten und vorn
+  if (getenv("AKKU")) AKKUMV = atoi(getenv("AKKU"));
   IMU = getenv("IMU"); DIRLOSE = getenv("DIRLOSE"); PRELL = getenv("PRELL"); SDTEIL = getenv("SDTEIL"); if (getenv("RAUSCH")) RAUSCH = atof(getenv("RAUSCH")); if (getenv("SDGROESSE")) SDGROESSE = strtoull(getenv("SDGROESSE"), 0, 10); if (getenv("AGC")) { int a, b; sscanf(getenv("AGC"), "%d,%d", &a, &b); Wire1.agc = a; Wire.agc = b; }
   if (getenv("STATUS")) { int a, b; sscanf(getenv("STATUS"), "%d,%d", &a, &b); Wire1.status = 0x20 | a; Wire.status = 0x20 | b; }
   if (getenv("TASTE")) { int p; double a, d; sscanf(getenv("TASTE"), "%d,%lf,%lf", &p, &a, &d); DRUCKE.push_back({p, a * 1e6, a * 1e6 + d * 1000}); }   // schon beim Einschalten: GPIO, ab s, Dauer ms
-  const char* sm = getenv("SDM"); int sp[4] = {5, 18, 19, 23}; for (int k = 0; k < 4; k++) AUSSEN[sp[k]] = sm ? sm[k] - '0' : SDDA ? 1 : 0;
+  const char* sm = getenv("SDM"); int sp[4] = {5, 18, 19, 23}; if (PIN_SD_CS >= 0) for (int k = 0; k < 4; k++) AUSSEN[sp[k]] = sm ? sm[k] - '0' : SDDA ? 1 : 0;
   KARTE.da = SDDA || getenv("SDA_"); KARTE.antwort = getenv("SDA_") ? strtol(getenv("SDA_"), 0, 16) : 1; if (getenv("SDV")) sscanf(getenv("SDV"), "%d,%d,%d,%d", &KARTE.cs, &KARTE.sck, &KARTE.miso, &KARTE.mosi);
 }
 // Dienst: je Zeile "T sekunden" (Zeit laufen lassen), "B befehl" oder "R GET|POST url [Range]". Antwort auf R: Kopfzeile, dann genau so viele Bytes

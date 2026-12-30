@@ -2,7 +2,7 @@
 
   python3 firmware/test/logger_im_browser.py [port]     dann http://127.0.0.1:8088 öffnen
 Rad bewegen:  curl 'http://127.0.0.1:8088/_welt?vorn=60'     (Befehle wie in sim.cpp, z. B. hinten=20, halt=35, schuettel=60)
-Einstellungen des Nachbaus als Umgebungsvariablen, z. B. DREH=22 (beide Boxen V2), RAUSCH=0.7, MITSD=1, AGC=112,64"""
+Einstellungen des Nachbaus als Umgebungsvariablen, z. B. DREH=22 (beide Boxen V2), RAUSCH=0.7, MITSD=1, AGC=112,64. V3=1 nimmt den Logger V3 (XIAO ESP32S3), dazu AKKU=3950 in mV"""
 import http.server, os, subprocess, sys, threading, time, urllib.parse
 
 HIER = os.path.dirname(os.path.abspath(__file__))
@@ -11,9 +11,10 @@ HIER = os.path.dirname(os.path.abspath(__file__))
 class Logger:
     def __init__(self, zustand='/tmp/fw/browser.bin', neu=True, **env):
         os.makedirs('/tmp/fw', exist_ok=True)
-        subprocess.run(['g++', '-std=c++17', '-O2', '-w', '-I.', 'sim.cpp', '-o', '/tmp/fw/sim_dienst'], check=True, cwd=HIER)
-        if neu or not os.path.exists(zustand): open(zustand, 'wb').write(b'\xff' * 0x260000 + b'\0\0\0\0')
-        self.p = subprocess.Popen(['/tmp/fw/sim_dienst', zustand, 'dienst'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, **{k: str(v) for k, v in env.items()}})
+        v3 = str(env.get('V3', os.environ.get('V3', ''))) == '1'; prog = '/tmp/fw/sim_dienst' + ('3' if v3 else '')
+        subprocess.run(['g++', '-std=c++17', '-O2', '-w', '-I.', *(['-DCONFIG_IDF_TARGET_ESP32S3=1'] if v3 else []), 'sim.cpp', '-o', prog], check=True, cwd=HIER)
+        if neu or not os.path.exists(zustand): open(zustand, 'wb').write(b'\xff' * (0x5E0000 if v3 else 0x260000) + b'\0\0\0\0')
+        self.p = subprocess.Popen([prog, zustand, 'dienst'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, **{k: str(v) for k, v in env.items()}})
         self.sperre = threading.Lock(); self.p.stdout.readline(); self.zuletzt = time.time()
 
     def _zeile(self, z): self.p.stdin.write((z + '\n').encode()); self.p.stdin.flush()

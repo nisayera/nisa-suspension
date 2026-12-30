@@ -35,7 +35,7 @@ code{background:var(--card2);border:1px solid var(--line);border-radius:6px;padd
 <main>
   <a class="back" href="./">← Zur Auswertung</a> · <a class="back" href="monitor.html">Serieller Monitor</a>
   <h1>Firmware aufspielen</h1>
-  <p class="lead">ESP32 per USB an den Computer, Knopf drücken, fertig. Du brauchst keine Arduino IDE.</p>
+  <p class="lead">ESP32 per USB an den Computer, Knopf drücken, fertig. Du brauchst keine Arduino IDE. Welches Board dranhängt, erkennt die Seite selbst: ESP32 DevKit (V1 und V2) oder XIAO ESP32S3 (V3).</p>
 
   <div class="card flash">
     <div class="ver" id="ver">Firmware wird geladen …</div>
@@ -46,14 +46,24 @@ code{background:var(--card2);border:1px solid var(--line);border-radius:6px;padd
     </esp-web-install-button>
   </div>
 
-  <h2>So geht’s</h2>
+  <h2>ESP32 DevKit (V1 und V2)</h2>
   <ol>
     <li>ESP32 mit einem <b>Datenkabel</b> an den Computer stecken. Viele Kabel sind reine Ladekabel und der ESP32 taucht dann nicht auf.</li>
     <li>Auf <b>ESP32 verbinden und flashen</b> klicken und im Fenster den Anschluss wählen. Er heißt meist <code>CP2102</code>, <code>CH340</code> oder <code>USB Serial</code>.</li>
-    <li>„Install“ bestätigen. Das Aufspielen dauert etwa eine Minute.</li>
+    <li>„Install“ wählen. Beim Update das Feld <b>Erase device</b> leer lassen, sonst sind Aufnahmen und Nullpunkt weg. Das Aufspielen dauert etwa eine Minute.</li>
     <li>Bleibt es bei „Connecting“ hängen: die Taste <b>BOOT</b> am ESP32 gedrückt halten, bis der Fortschritt losläuft.</li>
     <li>Danach den ESP32 kurz vom Strom nehmen oder <b>EN</b> drücken. Nach ein paar Sekunden erscheint das WLAN <b>Fahrwerk-Logger</b>.</li>
     <li>Ob alles erkannt wird, siehst du im <a href="monitor.html">seriellen Monitor</a>, auch hier im Browser.</li>
+  </ol>
+
+  <h2>XIAO ESP32S3 (Logger V3)</h2>
+  <ol>
+    <li>Board mit einem <b>Datenkabel</b> anstecken. Akku und Sensoren müssen noch nicht dran sein.</li>
+    <li>Auf <b>ESP32 verbinden und flashen</b> klicken. Der Anschluss heißt <code>USB JTAG/serial debug unit</code>. Einen Treiber braucht es nicht.</li>
+    <li>Kein Anschluss da oder „Connecting“ bleibt hängen: <b>BOOT</b> gedrückt halten, einmal kurz <b>RESET</b> drücken, BOOT loslassen. Dann noch einmal verbinden.</li>
+    <li>Beim ersten Mal „Erase device“ anhaken, dann ist nichts vom Hersteller mehr im Speicher. „Install“ bestätigen.</li>
+    <li>Ist es fertig, einmal <b>RESET</b> drücken. Nach ein paar Sekunden erscheint das WLAN <b>Fahrwerk-Logger</b>. Die Antenne muss angesteckt sein.</li>
+    <li>Was er gefunden hat, steht im WLAN des Loggers unter <code>http://192.168.4.1/test</code>.</li>
   </ol>
 
   <h2>Gut zu wissen</h2>

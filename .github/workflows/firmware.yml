@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Firmware im ESP32-Nachbau laufen lassen
-        run: python3 firmware/test/alles.py
+        run: python3 firmware/test/alles.py && python3 firmware/test/v3.py
       - name: Auswerte-Kern der Webseite prüfen
         run: node tests/kern.js
   compile:
@@ -27,5 +27,13 @@ jobs:
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@4.0.0
-      - name: Kompilieren
+      - name: Kompilieren für ESP32 DevKit (V1, V2)
         run: arduino-cli compile --fqbn esp32:esp32:esp32 --warnings default firmware/fahrwerk_logger
+      - name: Kompilieren für XIAO ESP32S3 (V3)
+        run: |
+          mkdir -p s3 && cp -r firmware/fahrwerk_logger s3/ && cp firmware/partitions_8mb.csv s3/fahrwerk_logger/partitions.csv
+          arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default,PSRAM=disabled" --warnings default --output-dir s3/build s3/fahrwerk_logger
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-s3
+          path: s3/build/*.bin

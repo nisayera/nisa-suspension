@@ -34,22 +34,32 @@ jobs:
         run: python3 tools/seiten_bauen.py
       - name: Firmware bauen
         run: arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build firmware/fahrwerk_logger
+      - name: Firmware für den Logger V3 bauen (XIAO ESP32S3)
+        run: |
+          mkdir -p s3 && cp -r firmware/fahrwerk_logger s3/ && cp firmware/partitions_8mb.csv s3/fahrwerk_logger/partitions.csv
+          arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc,CDCOnBoot=default,PSRAM=disabled" --output-dir s3/build s3/fahrwerk_logger
       - name: Partitionstabelle prüfen
         run: |
           python3 - <<'PY'
-          import struct, sys
-          d = open('build/fahrwerk_logger.ino.partitions.bin', 'rb').read()
-          parts = {}
-          for i in range(0, len(d), 32):
-              e = d[i:i + 32]
-              if e[:2] != b'\xaa\x50':
-                  break
-              off, size = struct.unpack('<II', e[4:12])
-              name = e[12:28].split(b'\0')[0].decode()
-              parts[name] = (off, size)
-              print(f'{name:10s} {off:#09x} {size:#09x}')
-          if parts.get('spiffs', (0, 0))[1] < 0x200000:
-              sys.exit('partitions.csv aus dem Sketch-Ordner wurde nicht verwendet')
+          import os, struct, sys
+          for ordner, mindestens in (('build', 0x200000), ('s3/build', 0x500000)):
+              d = open(ordner + '/fahrwerk_logger.ino.partitions.bin', 'rb').read()
+              parts = {}
+              print(ordner)
+              for i in range(0, len(d), 32):
+                  e = d[i:i + 32]
+                  if e[:2] != b'\xaa\x50':
+                      break
+                  off, size = struct.unpack('<II', e[4:12])
+                  name = e[12:28].split(b'\0')[0].decode()
+                  parts[name] = (off, size)
+                  print(f'{name:10s} {off:#09x} {size:#09x}')
+              if parts.get('spiffs', (0, 0))[1] < mindestens:
+                  sys.exit('partitions.csv aus dem Sketch-Ordner wurde nicht verwendet')
+              app = os.path.getsize(ordner + '/fahrwerk_logger.ino.bin')
+              print('Programm', app, 'von', parts['app0'][1])
+              if app > parts['app0'][1]:
+                  sys.exit('Programm passt nicht in seine Partition')
           PY
       - name: Firmware für den Browser-Flasher bereitlegen
         run: |
@@ -73,18 +83,26 @@ jobs:
           cp build/fahrwerk_logger.ino.partitions.bin web/firmware/partitions.bin
           cp "$BOOTAPP" web/firmware/boot_app0.bin
           cp build/fahrwerk_logger.ino.bin web/firmware/app.bin
+          for t in bootloader partitions; do cp s3/build/fahrwerk_logger.ino.$t.bin web/firmware/s3-$t.bin; done
+          cp s3/build/fahrwerk_logger.ino.bin web/firmware/s3-app.bin
           VERSION="$(date -u +%Y-%m-%d)-${GITHUB_SHA::7}"
           cat > web/firmware/manifest.json <<JSON
           {
             "name": "nisa-suspension Fahrwerks-Logger",
             "version": "$VERSION",
-            "new_install_prompt_erase": false,
+            "new_install_prompt_erase": true,
             "builds": [
               { "chipFamily": "ESP32", "parts": [
                 { "path": "bootloader.bin", "offset": 4096 },
                 { "path": "partitions.bin", "offset": 32768 },
                 { "path": "boot_app0.bin", "offset": 57344 },
                 { "path": "app.bin", "offset": 65536 }
+              ] },
+              { "chipFamily": "ESP32-S3", "parts": [
+                { "path": "s3-bootloader.bin", "offset": 0 },
+                { "path": "s3-partitions.bin", "offset": 32768 },
+                { "path": "boot_app0.bin", "offset": 57344 },
+                { "path": "s3-app.bin", "offset": 65536 }
               ] }
             ]
           }

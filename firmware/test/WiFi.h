@@ -1,6 +1,8 @@
 #pragma once
 #include "Arduino.h"
 #define WIFI_AP 2
+#define WIFI_OFF 0
+extern int HANDY, WLAN;   // verbundene Handys, 1 = WLAN läuft
 struct IPAddress { String toString() { return String("192.168.4.1"); } };
 extern long NETZWEG;   // Handy geht nach so vielen Bytes aus der Reichweite: write() hängt dann 10 s und gibt auf
 struct WiFiClient {
@@ -12,5 +14,5 @@ struct WiFiClient {
   }
   uint8_t connected() { return verbunden; }
 };
-struct WiFiClass { void mode(int) {} bool softAP(const char*, const char* p) { if (strlen(p) < 8) abort(); return hostHeap(45000); } void setSleep(bool) {} IPAddress softAPIP() { return {}; } int softAPgetStationNum() { return 1; } };
+struct WiFiClass { void mode(int m) { WLAN = m == WIFI_AP; } void softAPdisconnect(bool) {} bool softAP(const char*, const char* p) { if (strlen(p) < 8) abort(); return hostHeap(45000); } void setSleep(bool) {} IPAddress softAPIP() { return {}; } int softAPgetStationNum() { return WLAN ? HANDY : 0; } };
 extern WiFiClass WiFi;
