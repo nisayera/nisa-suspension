@@ -21,8 +21,9 @@ Z_R0 = 0.4                                    # Unterseite Rotor
 UMD = 4.0                                     # Laenge der Rille in Umdrehungen (305 mm Schnur, nutzbar 290)
 Z_N0 = 1.35                                   # Mitte der ersten Windung (Knoten)
 Z_N1 = Z_N0 + UMD*STEIG                       # Mitte der letzten Windung
-Z_FO = Z_N1 + 0.4                             # Beginn der oberen Bordscheibe (45 Grad)
-Z_R1 = Z_FO + (R_FL-RA) + 0.3                 # Oberseite der oberen Bordscheibe
+Z_FO = Z_N1 + 0.35                            # Beginn der oberen Bordscheibe (45 Grad)
+R_FO = 12.7                                   # obere Bordscheibe: klein und tief, darueber liegt der stehende Schutzring
+Z_R1 = 5.4                 # Oberseite der oberen Bordscheibe
 Z_SCH = (Z_N0+Z_N1)/2                         # Hoehe des Schnuraustritts
 X_SCH = 12.125
 
@@ -90,7 +91,7 @@ def rille(z0):
     return ring.cut(drehz(v, W_KNOTEN).translate((0, 0, z0+W_KNOTEN/360*STEIG)))      # Rille beginnt schon am Knotenloch
 def rotor(b=FEDER_B, gewinde=True):
     zk = z_kern(b); ri = RA-KRANZ
-    r = cyl(R_FL, Z_R0, Z_R0+0.6).edges('<Z').chamfer(0.25).union(cone(RA-0.3, R_FL, Z_FO-0.3, Z_R1-0.3)).union(cyl(R_FL, Z_R1-0.3, Z_R1)).union(cyl(RA-KRANZ+0.2, Z_R0, Z_R1))
+    r = cyl(R_FL, Z_R0, Z_R0+0.6).edges('<Z').chamfer(0.25).union(cone(RA-0.3, R_FO, Z_FO-0.3, Z_FO+R_FO-RA)).union(cyl(R_FO, Z_FO+R_FO-RA, Z_R1)).union(cyl(RA-KRANZ+0.2, Z_R0, Z_R1))
     r = r.union(cyl(R_KERN, Z_R1-0.5, zk))
     # leicht machen: ringfoermiger Hohlraum zwischen Nabe und Kranz, Decke traegt sich selbst (Bruecke 3,7 mm)
     rn = SITZ/2+1.3; zd = Z_R1-0.8; m = (ri+rn)/2                    # Hohlraum mit 45-Grad-Dach
@@ -101,7 +102,7 @@ def rotor(b=FEDER_B, gewinde=True):
     r = r.cut(cyl(SITZ/2, Z_LAG, zk+1)).cut(cyl(5.65, Z_LAG-0.3, Z_LAG+1))
     r = r.cut(cyl(R_KERN-KERN_W, Z_LAGE+1.4, zk+1)).cut(cone(SITZ/2, R_KERN-KERN_W, Z_LAGE+0.25, Z_LAGE+1.41))      # hinter den Lagern duennwandig: leicht, Lager fallen bis zum Sitz
     # Schlitz fuer das innere Federende, 35 Grad schraeg, oben offen
-    sl = box(-0.5, 0.5, -3.2, 4.0, Z_LAGE+1.6, zk+1).rotate((0, 0, 0), (0, 0, 1), -55).translate((R_KERN-0.6, 0, 0))
+    sl = box(-0.5, 0.5, -3.2, 4.0, Z_LAGE+0.4, zk+1).rotate((0, 0, 0), (0, 0, 1), -55).translate((R_KERN-0.6, 0, 0))
     r = r.cut(drehz(sl, W_HAKEN))
     r = r.cut(cyl(MAG_D/2+0.15, Z_R0-1, Z_R0+MAG_T-0.5)).cut(cone(MAG_D/2+0.4, MAG_D/2+0.15, Z_R0-0.01, Z_R0+0.25))
     for a in (60, 180, 300): r = r.cut(cyl(0.8, 0, Z_LAG+1, 5.5*math.cos(math.radians(a)), 5.5*math.sin(math.radians(a))))
@@ -111,6 +112,15 @@ def rotor(b=FEDER_B, gewinde=True):
     r = r.cut(drehz(k, W_KNOTEN))
     # Rille bis zum Loch verlaengern
     return r
+
+# ---------- Schutzring ----------
+RING_O = Z_RING + 0.4                                 # Oberseite = neue Auflage der Feder
+def schutzring():
+    """Steht still auf dem Innenring des Gehaeuses und trennt die Feder von der drehenden Rolle.
+    Rand 0,4 dick auf dem Gehaeuse, Koerper haengt in die Kammer, Schuerze aussen um die Bordscheibe."""
+    s = cyl(R_RING-0.15, Z_RING, RING_O).union(cyl(R_KAMMER-0.15, RING_O-0.8, RING_O))
+    s = s.union(cyl(R_KAMMER-0.15, 5.0, RING_O-0.5).cut(cyl(R_FO+0.35, 0, 99)))
+    return s.cut(cyl(R_KERN+0.35, 0, 99))
 
 # ---------- Gehaeuse ----------
 def gehaeuse():
@@ -205,9 +215,9 @@ def perle():
         a = 2*math.pi*(i+.5)/10; p = p.cut(cyl(0.8, 0.9, 9, 4.8*math.cos(a), 4.8*math.sin(a)))
     return p
 
-TEILE = {'Rotor': rotor, 'Gehaeuse': gehaeuse, 'Federdeckel': deckel, 'Sattel': sattel, 'Perle': perle}
+TEILE = {'Rotor': rotor, 'Schutzring': schutzring, 'Gehaeuse': gehaeuse, 'Federdeckel': deckel, 'Sattel': sattel, 'Perle': perle}
 def druck(n, w):
     """Drucklage: Unterseite auf z=0"""
-    if n == 'Federdeckel': w = w.rotate((0, 0, 0), (1, 0, 0), 180)
+    if n in ('Federdeckel', 'Schutzring'): w = w.rotate((0, 0, 0), (1, 0, 0), 180)
     if n == 'Perle': w = w.rotate((0, 0, 0), (1, 0, 0), 180)
     bb = w.val().BoundingBox(); return w.translate((0, 0, -bb.zmin))

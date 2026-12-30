@@ -1,8 +1,32 @@
 # Verkabelung
 
+- [Logger V3](#logger-v3-xiao-esp32s3) mit XIAO ESP32S3, die aktuelle Version
+- [Logger V1 und V2](#logger-v1-und-v2-esp32-devkit) mit ESP32 DevKit, auch mit microSD, GPS, Beschleunigungs- und Radsensor
+
+## Logger V3 (XIAO ESP32S3)
+
+<img src="img/v3-verkabelung.webp" width="620" alt="Verkabelung des Loggers V3, Blick auf die Lötseite">
+
+| AS5600 | Gabel | Dämpfer |
+|---|---|---|
+| VCC (Rot) | D3, GPIO 4 | D10, GPIO 9 |
+| SDA (Grün) | D4, GPIO 5 | D9, GPIO 8 |
+| SCL (Weiß) | D5, GPIO 6 | D8, GPIO 7 |
+| GND (Schwarz) und DIR | GND | GND |
+
+- Die Sensoren bekommen ihren Strom aus D3 und D10, **nicht** aus 3V3. So kann der Logger sie beim Ausschalten vom Akku trennen und einen Kurzschluss erkennen.
+- Der Akku kommt an die zwei eckigen Pads auf der Rückseite, Minus neben D2, Plus neben D3. Die runden Punkte D+ und D− daneben gehören zum USB.
+- **Akkuanzeige, freiwillig:** zwei gleiche Widerstände (100 bis 470 kΩ, zum Beispiel 220 kΩ) in Reihe von Akku-Plus nach GND, die Mitte an D0. Der Logger erkennt sie selbst. Ohne sie zeigt er keinen Akkustand und warnt nicht, bevor der Akku leer ist.
+- REC ist die BOOT-Taste des Boards (GPIO 0), die LED liegt auf GPIO 21.
+- microSD, GPS, Beschleunigungs- und Radsensor gibt es an V3 nicht.
+
+Der Rest dieser Seite, vom Anschlusstest bis zum GPS vom Handy, gilt für alle Logger. Nur die Tabellen mit GPIO-Nummern gehören zum DevKit.
+
+## Logger V1 und V2 (ESP32 DevKit)
+
 ![Schaltplan](img/verkabelung.webp)
 
-## Pinout zum Löten
+### Pinout zum Löten
 
 <table><tr>
 <td><img src="img/pinout-vorn.webp" alt="Pinout des ESP32 von vorn mit Kabelfarben"></td>

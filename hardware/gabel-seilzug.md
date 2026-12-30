@@ -1,6 +1,6 @@
 # Seilzug-Box für Gabel und Dämpfer
 
-Bebilderte Bauanleitung mit Druckplatten: <https://nisayera.github.io/nisa-suspension/bauen.html>
+Bebilderte Bauanleitung mit Druckplatten: <https://nisayera.github.io/nisa-suspension/bauen-v1.html>
 
 ## Ordner `seilzug/`
 

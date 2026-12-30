@@ -5,8 +5,8 @@ from export import TE,lage
 OUT=sys.argv[1] if len(sys.argv)>1 else os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..','web','druck'); os.makedirs(OUT,exist_ok=True)
 PL={
  'A-Gehaeuse-und-Halter':[('Gehaeuse',2),('Sattel',1),('Daempfersattel',1),('Kronenhalter',1),('Schnurhalter',1)],
- 'B-Feder-13mm':[('Federdeckel-13',2),('Rotor-13',2),('Perle',3),('Federlehre-13',1)],
- 'B-Feder-10mm':[('Federdeckel-10',2),('Rotor-10',2),('Perle',3),('Federlehre-10',1)],
+ 'B-Feder-13mm':[('Federdeckel-13',2),('Rotor-13',2),('Schutzring',3),('Perle',3),('Federlehre-13',1)],
+ 'B-Feder-10mm':[('Federdeckel-10',2),('Rotor-10',2),('Schutzring',3),('Perle',3),('Federlehre-10',1)],
 }
 GAP,B,M=6,256,14
 def netz(n):

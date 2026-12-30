@@ -18,10 +18,10 @@ def platine():
         for y in(-1,1): p=p.cut(cyl(1.75,Z_P0-1,Z_P1+1,x*PITCH/2,y*PITCH/2))
     return p
 def gruppe(b=FEDER_B, teile=None):
-    a={'Sattel':sattel(),'Gehaeuse':gehaeuse(),'Rolle':rotor(b),'Deckel':deckel(b),
+    a={'Sattel':sattel(),'Gehaeuse':gehaeuse(),'Rolle':rotor(b),'Schutzring':schutzring(),'Deckel':deckel(b),
        'Lager A':lager(Z_LAG),'Lager B':lager(Z_LAG+LAG_B),'Magnet':cyl(MAG_D/2,-0.1,-0.1+MAG_T),'Platine':platine(),
        'Chip':box(-2.5,2.5,-3.1,3.1,Z_P1,Z_P1+1.6),'Zughuelle':cylY(2.5,BU_Y1-6,BU_Y1+1.5,x=X_SCH,z=Z_SCH).cut(cylY(1.1,0,99,x=X_SCH,z=Z_SCH)),
-       'Feder':spirale(b,8.2,15.4,0.12,9,Z_RING+0.3)}
+       'Feder':spirale(b,8.2,15.4,0.12,9,RING_O+0.1)}
     for i,(x,y) in enumerate(ECKEN): a[f'Schraube {i+1}']=schraube(x,y,Z_KOPF,12)
     a['Hauptschnur']=cylY(0.2,0,55,x=X_SCH,z=Z_SCH); a['Reverse Perle']=perle().rotate((0,0,0),(1,0,0),-90).translate((X_SCH,BU_Y1+1.5+2.6,Z_SCH))
     return {k:v for k,v in a.items() if teile is None or k in teile}
