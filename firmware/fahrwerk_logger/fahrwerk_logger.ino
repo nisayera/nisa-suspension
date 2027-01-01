@@ -83,7 +83,7 @@
 #include "seiten.h"
 
 // ---------- Einstellungen ----------
-static const char*    FW_VERSION     = "2.3, " __DATE__;
+static const char*    FW_VERSION     = "2.4, " __DATE__;
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
 static const char*    AP_SSID        = "Fahrwerk-Logger";
 static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8 Zeichen
@@ -1789,6 +1789,17 @@ static void pinsFreigeben() {                           // die Sperre bleibt üb
   rtc_gpio_hold_dis((gpio_num_t)PIN_BOOT);
   rtc_gpio_deinit((gpio_num_t)PIN_BOOT);
 }
+static void schlafen(bool tasteWeckt) {
+  pinsAbtrennen();
+  if (tasteWeckt) {                                     // EXT1 statt EXT0: Dafür darf auch der Bereich mit den RTC-Pins aus sein
+    rtc_gpio_init((gpio_num_t)PIN_BOOT);
+    rtc_gpio_set_direction((gpio_num_t)PIN_BOOT, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pulldown_dis((gpio_num_t)PIN_BOOT);
+    rtc_gpio_pullup_en((gpio_num_t)PIN_BOOT);
+    esp_sleep_enable_ext1_wakeup_io(1ULL << PIN_BOOT, ESP_EXT1_WAKEUP_ANY_LOW);
+  }
+  esp_deep_sleep_start();
+}
 static void ausschalten(uint8_t grund) {
   if (recording || fileOpen) { ausWunsch = false; return; }
   ausWunsch = true;
@@ -1808,22 +1819,17 @@ static void ausschalten(uint8_t grund) {
   delay(5);
   for (int p : {PIN_SDA0, PIN_SCL0, PIN_SDA1, PIN_SCL1, PIN_VCC0, PIN_VCC1}) pinMode(p, INPUT);
   for (int i = 0; i < 3; i++) { led(true); delay(80); led(false); delay(120); }   // dreimal kurz: ist aus
-  pinsAbtrennen();
-  if (!klemmt) {                                        // EXT1 statt EXT0: Dafür darf auch der Bereich mit den RTC-Pins aus sein
-    rtc_gpio_init((gpio_num_t)PIN_BOOT);
-    rtc_gpio_set_direction((gpio_num_t)PIN_BOOT, RTC_GPIO_MODE_INPUT_ONLY);
-    rtc_gpio_pulldown_dis((gpio_num_t)PIN_BOOT);
-    rtc_gpio_pullup_en((gpio_num_t)PIN_BOOT);
-    esp_sleep_enable_ext1_wakeup_io(1ULL << PIN_BOOT, ESP_EXT1_WAKEUP_ANY_LOW);
-  }
-  esp_deep_sleep_start();
+  schlafen(!klemmt);
 }
 static void ausTakt() {
   static int32_t h = 0, v = 0;
-  static uint32_t bewegt = 0, seite = 0;
+  static uint32_t bewegt = 0, seite = 0, benutzt = 0;
   uint32_t t = millis();
+  if (!(rearStatus & 0x20) || rearStatus < 0) h = chRear.roh;      // ohne Magnet liefert der Sensor nur Rauschen, das ist keine Bewegung
+  if (!(frontStatus & 0x20) || frontStatus < 0) v = chFront.roh;
   int32_t dh = chRear.roh - h, dv = chFront.roh - v;
   const int32_t REGT = 5 * WEG_AB;                      // 5 mm
+  if (recording || tasten[0].unten || amComputer()) benutzt = t;
   if (recording || dh > REGT || dh < -REGT || dv > REGT || dv < -REGT || seiteZuletzt != seite || !tasten[0].scharf) { h = chRear.roh; v = chFront.roh; seite = seiteZuletzt; bewegt = t; }
   if (amComputer()) bewegt = t;                         // Anschluss nicht wegnehmen, vielleicht wird gerade geflasht
   if (akkuLeerSeit && t - akkuLeerSeit > 30000) {       // 30 s am Stück leer: Aufnahme sauber beenden, dann aus
@@ -1832,6 +1838,7 @@ static void ausTakt() {
   }
   if (ausWunsch) ausschalten(1);
   else if (ausNach && t - bewegt > ausNach * 60000UL) ausschalten(2);
+  else if (ausNach && t - benutzt > (ausNach > 60 ? ausNach : 60) * 60000UL) ausschalten(2);   // vergessene Handyseite oder Gewackel im Auto: nicht bis der Akku leer ist
 }
 static void handleAus() {
   if (recording) { server.send(409, "text/plain", "Erst die Aufnahme beenden"); return; }
@@ -1951,6 +1958,11 @@ void setup() {
   pinMode(PIN_BOOT, INPUT_PULLUP);
   led(false);
   if (PIN_BTN >= 0) pinMode(PIN_BTN, INPUT_PULLUP);
+#if LOGGER_V3
+  // Akku am Ende: Ohne die Widerstände an D0 kennt der Logger die Spannung nicht. Bricht sie ein, würde er sonst endlos neu starten
+  // und den Akku tiefentladen. Mit Computer am USB geht es weiter, dort hilft die Meldung im Anschlusstest.
+  if (esp_reset_reason() == ESP_RST_BROWNOUT && !amComputer()) { ausGrund = 3; schlafen(true); }
+#endif
   if (PIN_WHEEL >= 0) { pinMode(PIN_WHEEL, INPUT_PULLUP); attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING); }
 
   Serial.println("\n===== Anschlusstest =====");

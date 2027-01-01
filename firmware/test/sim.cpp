@@ -147,7 +147,7 @@ static void verdrahte() {
   if (const char* k = getenv("KURZ")) { if (k[0] == '1') AUSSEN[PIN_VCC0] = 2; if (k[1] == '1') AUSSEN[PIN_VCC1] = 2; }   // nur V3: VCC liegt auf GND, hinten und vorn
   if (getenv("AKKU")) AKKUMV = atoi(getenv("AKKU"));
   IMU = getenv("IMU"); DIRLOSE = getenv("DIRLOSE"); PRELL = getenv("PRELL"); SDTEIL = getenv("SDTEIL"); if (getenv("RAUSCH")) RAUSCH = atof(getenv("RAUSCH")); if (getenv("SDGROESSE")) SDGROESSE = strtoull(getenv("SDGROESSE"), 0, 10); if (getenv("AGC")) { int a, b; sscanf(getenv("AGC"), "%d,%d", &a, &b); Wire1.agc = a; Wire.agc = b; }
-  if (getenv("STATUS")) { int a, b; sscanf(getenv("STATUS"), "%d,%d", &a, &b); Wire1.status = 0x20 | a; Wire.status = 0x20 | b; }
+  if (getenv("STATUS")) { int a, b; sscanf(getenv("STATUS"), "%d,%d", &a, &b); Wire1.status = a < 0 ? 0 : 0x20 | a; Wire.status = b < 0 ? 0 : 0x20 | b; }   // -1 = kein Magnet
   if (getenv("TASTE")) { int p; double a, d; sscanf(getenv("TASTE"), "%d,%lf,%lf", &p, &a, &d); DRUCKE.push_back({p, a * 1e6, a * 1e6 + d * 1000}); }   // schon beim Einschalten: GPIO, ab s, Dauer ms
   const char* sm = getenv("SDM"); int sp[4] = {5, 18, 19, 23}; if (PIN_SD_CS >= 0) for (int k = 0; k < 4; k++) AUSSEN[sp[k]] = sm ? sm[k] - '0' : SDDA ? 1 : 0;
   KARTE.da = SDDA || getenv("SDA_"); KARTE.antwort = getenv("SDA_") ? strtol(getenv("SDA_"), 0, 16) : 1; if (getenv("SDV")) sscanf(getenv("SDV"), "%d,%d,%d,%d", &KARTE.cs, &KARTE.sck, &KARTE.miso, &KARTE.mosi);

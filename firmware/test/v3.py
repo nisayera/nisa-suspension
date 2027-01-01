@@ -76,6 +76,12 @@ neu(); c, o = sim('nullen', 'post=/strom?nach=5', 'post=/start', 'warte=900', 'l
 neu(); c, o = sim('nullen', 'post=/strom?nach=5', *['warte=200', 'halt=60', 'halt=0'] * 4, 'live'); soll('Bewegung hält wach', 'SCHLAF' not in o and len(live(o)) == 1, o)
 neu(); c, o = sim('post=/strom?nach=999', 'post=/strom?nach=-3', 'live'); soll('unsinnige Zeiten abgelehnt', o.count(' -> 400') == 2 and live(o)[0]['nach'] == 20, o)
 
+neu(); c, o = sim('warte=1500', STATUS='-1,-1', RAUSCH=900); m = re.search(r'SCHLAF bei (\d+)', o); soll('Rauschen ohne Magnet hält nicht wach', m and 1190 < int(m[1]) < 1300, o)
+neu(); c, o = sim('nullen', *['warte=300', 'live'] * 20); m = re.search(r'SCHLAF bei (\d+)', o); soll('vergessene Handyseite: spätestens nach 1 Stunde ohne Aufnahme und Taste aus', m and 3550 < int(m[1]) < 3750, o)
+neu(); c, o = sim('nullen', 'post=/strom?nach=120', *['warte=300', 'live'] * 20); soll('wer länger einstellt, bekommt länger', 'SCHLAF' not in o, o)
+neu(); c, o = sim('nullen', *['warte=300', 'live'] * 8, 'taste=0,150', 'warte=5', 'taste=0,2300', *['warte=300', 'live'] * 8, 'live'); soll('eine Aufnahme setzt die Stunde zurück', 'SCHLAF' not in o, o)
+neu(); c, o = sim('warte=5', RESET=9); m = re.search(r'SCHLAF bei ([\d.]+) s, weckt GPIO (-?\d+)', o); soll('Akku am Ende (Spannung eingebrochen): sofort schlafen statt immer neu starten, Taste weckt', m and float(m[1]) < 2 and m[2] == '0', o)
+
 neu(); c, o = sim('live', 'test', AKKU=3950); l = live(o)[0]; soll('Akku 3,95 V', abs(l['akku'] - 3950) < 20 and 78 <= l['akp'] <= 81 and 'Akku: 3,95 V' in o, o)
 neu(); c, o = sim('post=/strom?v=4,02', 'live', AKKU=3950); c2, o2 = sim('live', AKKU=3950); soll('Abgleich mit dem Multimeter, bleibt gespeichert', all(abs(live(x)[0]['akku'] - 4020) < 25 for x in (o, o2)), o + o2)
 neu(); c, o = sim('post=/strom?v=3,1', 'post=/strom?v=abc', 'live', AKKU=3950); soll('falscher Abgleich abgelehnt', o.count(' -> 400') == 2, o)
