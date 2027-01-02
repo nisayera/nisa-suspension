@@ -88,6 +88,12 @@ neu(); c, o = sim('post=/strom?v=3,1', 'post=/strom?v=abc', 'live', AKKU=3950); 
 neu(); c, o = sim('live', 'warte=900', 'akku=3780', 'warte=60', 'live', 'akku=4100', 'warte=60', 'live', AKKU=3950); l = live(o); soll('Restzeit: merkt Verbrauch und beginnt nach dem Laden neu', l[1]['aka'] - l[1]['akp'] > 20 and l[1]['akt'] > 900 and l[2]['aka'] >= l[2]['akp'] - 3 and l[2]['akt'] < 70, l)
 neu(); c, o = sim('nullen', 'post=/start', 'warte=20', 'akku=3200', 'warte=100', AKKU=3700); c2, o2 = sim('files', 'dl=/RUN_0001.BIN', AKKU=3700); m = re.search(r'"d":(\d+)', o2)
 soll('Akku leer in der Fahrt: Aufnahme gespeichert, dann aus', 'SCHLAF' in o and m and 45 < int(m[1]) < 90, o + o2)
+for mv, was in ((3050, 'schwacher Akku'), (3250, 'fast leerer Akku'), (2600, 'Akku abgeklemmt, Rest am Anschluss')):
+    neu(); c, o = sim('warte=600', 'live', AKKU=mv); soll(f'Powerbank oder Netzteil, {was} ({mv} mV): läuft weiter', 'SCHLAF' not in o, o)
+neu(); c, o = sim(*['akku=2850', 'warte=5', 'akku=3550', 'warte=5'] * 40, AKKU=3100); soll('Akku abgeklemmt, Ladechip taktet, Spannung springt: läuft weiter', 'SCHLAF' not in o, o)
+neu(); c, o = sim('warte=60', *[x for v in range(3060, 3300, 10) for x in (f'akku={v}', 'warte=30')], 'live', AKKU=3050); soll('Akku lädt langsam an der Powerbank: läuft weiter', 'SCHLAF' not in o, o)
+neu(); c, o = sim('warte=60', *[x for v in range(3240, 3100, -5) for x in (f'akku={v}', 'warte=30')], AKKU=3250); m = re.search(r'SCHLAF bei (\d+)', o); soll('Start mit fast leerem Akku ohne USB: geht aus, sobald er weiter fällt', m and int(m[1]) < 400, o)
+neu(); c, o = sim('warte=300', *[x for v in range(3240, 3100, -5) for x in (f'akku={v}', 'warte=30')], AKKU=3250); m = re.search(r'SCHLAF bei (\d+)', o); soll('Powerbank abgezogen: Schutz greift wieder', m and 300 < int(m[1]) < 620, o)
 neu(); c, o = sim('akku=3200', 'warte=20', 'akku=3700', 'warte=100', 'live', AKKU=3700); soll('kurzer Einbruch schaltet nicht aus', 'SCHLAF' not in o, o)
 
 neu(); c, o = sim('nullen', 'post=/strom?spar=1', 'handy=0', 'taste=0,150', 'warte=30', 'wlan', 'warte=40', 'wlan', 'taste=0,2300', 'warte=2', 'wlan', 'live'); w = re.findall(r'wlan (\d)', o); soll('WLAN sparen: nach 1 min ohne Handy aus, nach der Aufnahme wieder an', w == ['1', '0', '1'] and not live(o)[0]['rec'], o)

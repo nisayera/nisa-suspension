@@ -83,7 +83,7 @@
 #include "seiten.h"
 
 // ---------- Einstellungen ----------
-static const char*    FW_VERSION     = "2.4, " __DATE__;
+static const char*    FW_VERSION     = "2.5, " __DATE__;
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
 static const char*    AP_SSID        = "Fahrwerk-Logger";
 static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8 Zeichen
@@ -1319,10 +1319,17 @@ static void akkuTakt() {
   static uint32_t ab = 0;
   if (!akkuDa || millis() - ab < 5000) return;
   ab = millis();
-  akkuMv += ((int)(akkuRoh() * akkuFaktor) - akkuMv) / 4;
+  int jetzt = (int)(akkuRoh() * akkuFaktor);
+  akkuMv += (jetzt - akkuMv) / 4;
   int p = akkuProzent(akkuMv);
   if (p > akkuAb + 3) { akkuAb = p; akkuAbMs = ab; }    // wurde geladen
-  if (akkuMv >= AKKU_LEER_MV || amComputer()) akkuLeerSeit = 0;
+  // Ob USB steckt, merkt der Chip nur an einem Computer, nicht an Powerbank oder Netzteil. Leer heißt deshalb: unter der Grenze UND die
+  // Spannung fällt weiter. Bleibt sie stehen oder steigt, kommt der Strom von außen. Unter 2,8 V liefe die Platine allein vom Akku nicht mehr.
+  // Springt der Wert, hängt gar kein Akku dran: Dann taktet nur der Ladechip.
+  static int hoechst = 0;
+  if (akkuMv >= AKKU_LEER_MV || akkuMv < 2800 || abs(jetzt - akkuMv) > 120 || amComputer()) { akkuLeerSeit = 0; hoechst = 0; return; }
+  if (akkuMv > hoechst) hoechst = akkuMv;
+  if (akkuMv > hoechst - 20) akkuLeerSeit = 0;
   else if (!akkuLeerSeit) akkuLeerSeit = ab | 1;
 }
 #endif
