@@ -1,7 +1,7 @@
 """Prüft die Firmware für den Logger V3 (XIAO ESP32S3) im Nachbau: Pins, Sensorstrom, Taste, Ausschalten, Akku, Fahrt.
 
 Aufruf:  python3 v3.py      (braucht g++ und node). Die gemeinsamen Teile prüft alles.py am alten Board."""
-import fcntl, json, os, re, struct, subprocess, sys
+import fcntl, json, os, random, re, struct, subprocess, sys
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs('/tmp/fw', exist_ok=True)
 SPERRE = open('/tmp/fw/.sperre', 'w'); fcntl.flock(SPERRE, fcntl.LOCK_EX)
@@ -86,14 +86,23 @@ neu(); c, o = sim('live', 'test', AKKU=3950); l = live(o)[0]; soll('Akku 3,95 V'
 neu(); c, o = sim('post=/strom?v=4,02', 'live', AKKU=3950); c2, o2 = sim('live', AKKU=3950); soll('Abgleich mit dem Multimeter, bleibt gespeichert', all(abs(live(x)[0]['akku'] - 4020) < 25 for x in (o, o2)), o + o2)
 neu(); c, o = sim('post=/strom?v=3,1', 'post=/strom?v=abc', 'live', AKKU=3950); soll('falscher Abgleich abgelehnt', o.count(' -> 400') == 2, o)
 neu(); c, o = sim('live', 'warte=900', 'akku=3780', 'warte=60', 'live', 'akku=4100', 'warte=60', 'live', AKKU=3950); l = live(o); soll('Restzeit: merkt Verbrauch und beginnt nach dem Laden neu', l[1]['aka'] - l[1]['akp'] > 20 and l[1]['akt'] > 900 and l[2]['aka'] >= l[2]['akp'] - 3 and l[2]['akt'] < 70, l)
-neu(); c, o = sim('nullen', 'post=/start', 'warte=20', 'akku=3200', 'warte=100', AKKU=3700); c2, o2 = sim('files', 'dl=/RUN_0001.BIN', AKKU=3700); m = re.search(r'"d":(\d+)', o2)
-soll('Akku leer in der Fahrt: Aufnahme gespeichert, dann aus', 'SCHLAF' in o and m and 45 < int(m[1]) < 90, o + o2)
+neu(); c, o = sim('nullen', 'post=/start', 'warte=20', *[x for v in range(3290, 3100, -5) for x in (f'akku={v}', 'warte=20')], AKKU=3350); c2, o2 = sim('files', 'dl=/RUN_0001.BIN', AKKU=3700); m = re.search(r'"d":(\d+)', o2)
+soll('Akku leer in der Fahrt: Aufnahme gespeichert, dann aus', 'SCHLAF' in o and m and 200 < int(m[1]) < 620, o + o2)
 for mv, was in ((3050, 'schwacher Akku'), (3250, 'fast leerer Akku'), (2600, 'Akku abgeklemmt, Rest am Anschluss')):
     neu(); c, o = sim('warte=600', 'live', AKKU=mv); soll(f'Powerbank oder Netzteil, {was} ({mv} mV): läuft weiter', 'SCHLAF' not in o, o)
 neu(); c, o = sim(*['akku=2850', 'warte=5', 'akku=3550', 'warte=5'] * 40, AKKU=3100); soll('Akku abgeklemmt, Ladechip taktet, Spannung springt: läuft weiter', 'SCHLAF' not in o, o)
 neu(); c, o = sim('warte=60', *[x for v in range(3060, 3300, 10) for x in (f'akku={v}', 'warte=30')], 'live', AKKU=3050); soll('Akku lädt langsam an der Powerbank: läuft weiter', 'SCHLAF' not in o, o)
-neu(); c, o = sim('warte=60', *[x for v in range(3240, 3100, -5) for x in (f'akku={v}', 'warte=30')], AKKU=3250); m = re.search(r'SCHLAF bei (\d+)', o); soll('Start mit fast leerem Akku ohne USB: geht aus, sobald er weiter fällt', m and int(m[1]) < 400, o)
-neu(); c, o = sim('warte=300', *[x for v in range(3240, 3100, -5) for x in (f'akku={v}', 'warte=30')], AKKU=3250); m = re.search(r'SCHLAF bei (\d+)', o); soll('Powerbank abgezogen: Schutz greift wieder', m and 300 < int(m[1]) < 620, o)
+neu(); c, o = sim('warte=60', *[x for v in range(3240, 3100, -5) for x in (f'akku={v}', 'warte=30')], AKKU=3250); m = re.search(r'SCHLAF bei (\d+)', o); soll('Start mit fast leerem Akku ohne USB: geht aus, sobald er weiter fällt', m and int(m[1]) < 700, o)
+neu(); c, o = sim('warte=300', *[x for v in range(3240, 3100, -5) for x in (f'akku={v}', 'warte=30')], AKKU=3250); m = re.search(r'SCHLAF bei (\d+)', o); soll('Powerbank abgezogen: Schutz greift wieder', m and 300 < int(m[1]) < 940, o)
+for spann in (25, 60, 90):
+    for saat in range(8):
+        z = random.Random(saat); neu(); c, o = sim('nullen', 'post=/start', *[x for _ in range(720) for x in (f'akku={3200 + z.randint(-spann, spann)}', 'warte=5')], 'live', AKKU=3200)
+        soll(f'Powerbank, Spannung zappelt um {spann} mV, 1 Stunde Aufnahme: läuft durch ({saat})', 'SCHLAF' not in o and live(o)[0]['rec'], o)
+neu(); c, o = sim('warte=5', 'live', RESET=9, AKKU=2600); soll('Einbruch an der Powerbank ohne Akku: startet neu statt zu schlafen', 'SCHLAF' not in o and live(o), o)
+neu(); c, o = sim('warte=5', 'live', RESET=9, AKKU=3900); soll('Einbruch bei gutem Akku (Wackelkontakt): startet neu', 'SCHLAF' not in o and live(o), o)
+neu(); c, o = sim('warte=5', RESET=9, AKKU=3150); soll('Einbruch bei leerem Akku: schläft', 'SCHLAF' in o, o)
+neu(); sim('warte=60', *[x for v in range(3240, 3100, -5) for x in (f'akku={v}', 'warte=30')], AKKU=3250); c, o = sim('test', 'live', AKKU=3900); soll('nach dem Stromziehen steht da, warum er aus war', 'Letztes Mal: aus, Akku leer' in o and 'Akku war leer' in live(o)[0]['hin'], o)
+c, o = sim('test', 'live', AKKU=3900); soll('Strom gezogen: steht auch da, das Ende davor bleibt lesbar', 'Letztes Mal: Strom weg' in o and 'Davor: aus, Akku leer' in o and 'Akku war leer' not in live(o)[0]['hin'], o)
 neu(); c, o = sim('akku=3200', 'warte=20', 'akku=3700', 'warte=100', 'live', AKKU=3700); soll('kurzer Einbruch schaltet nicht aus', 'SCHLAF' not in o, o)
 
 neu(); c, o = sim('nullen', 'post=/strom?spar=1', 'handy=0', 'taste=0,150', 'warte=30', 'wlan', 'warte=40', 'wlan', 'taste=0,2300', 'warte=2', 'wlan', 'live'); w = re.findall(r'wlan (\d)', o); soll('WLAN sparen: nach 1 min ohne Handy aus, nach der Aufnahme wieder an', w == ['1', '0', '1'] and not live(o)[0]['rec'], o)

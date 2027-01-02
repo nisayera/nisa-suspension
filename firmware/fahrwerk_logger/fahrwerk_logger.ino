@@ -83,7 +83,7 @@
 #include "seiten.h"
 
 // ---------- Einstellungen ----------
-static const char*    FW_VERSION     = "2.5, " __DATE__;
+static const char*    FW_VERSION     = "2.6, " __DATE__;
 static const uint16_t SAMPLE_RATE_HZ = 1000;            // 1 kHz
 static const char*    AP_SSID        = "Fahrwerk-Logger";
 static const char*    AP_PASS        = "federweg123";   // bitte ändern, min. 8 Zeichen
@@ -1294,7 +1294,7 @@ static int akkuProzent(int mv);
 #if LOGGER_V3
 static bool akkuDa = false;
 static float akkuFaktor = 1;                             // Widerstände sind nie genau gleich: einmal mit dem Multimeter abgleichen
-static uint32_t akkuLeerSeit = 0;
+static bool akkuLeer = false;
 static RTC_DATA_ATTR uint8_t ausGrund = 0;               // übersteht den Tiefschlaf: 1 gewünscht, 2 Zeit, 3 Akku leer
 static int akkuRoh() { uint32_t n = 0; for (int i = 0; i < 16; i++) n += analogReadMilliVolts(PIN_AKKU); return (int)(n / 8); }   // geteilt durch 16, mal 2 für die Widerstände
 static bool amComputer() {
@@ -1324,13 +1324,19 @@ static void akkuTakt() {
   int p = akkuProzent(akkuMv);
   if (p > akkuAb + 3) { akkuAb = p; akkuAbMs = ab; }    // wurde geladen
   // Ob USB steckt, merkt der Chip nur an einem Computer, nicht an Powerbank oder Netzteil. Leer heißt deshalb: unter der Grenze UND die
-  // Spannung fällt weiter. Bleibt sie stehen oder steigt, kommt der Strom von außen. Unter 2,8 V liefe die Platine allein vom Akku nicht mehr.
-  // Springt der Wert, hängt gar kein Akku dran: Dann taktet nur der Ladechip.
-  static int hoechst = 0;
-  if (akkuMv >= AKKU_LEER_MV || akkuMv < 2800 || abs(jetzt - akkuMv) > 120 || amComputer()) { akkuLeerSeit = 0; hoechst = 0; return; }
-  if (akkuMv > hoechst) hoechst = akkuMv;
-  if (akkuMv > hoechst - 20) akkuLeerSeit = 0;
-  else if (!akkuLeerSeit) akkuLeerSeit = ab | 1;
+  // Spannung fällt weiter. Bleibt sie stehen oder steigt, kommt der Strom von außen. An der Powerbank zappelt sie auch mal um 100 mV, darum
+  // zählen nur Mittel über eine Minute: dreimal hintereinander 60 mV unter dem höchsten. Im Zweifel läuft der Logger weiter.
+  // Unter 2,8 V liefe die Platine allein vom Akku nicht mehr. Springt der Wert, hängt gar kein Akku dran: Dann taktet nur der Ladechip.
+  static int hoechst = 0, tiefer = 0, n = 0;
+  static long summe = 0;
+  if (akkuMv >= AKKU_LEER_MV || akkuMv < 2800 || abs(jetzt - akkuMv) > 120 || amComputer()) { akkuLeer = false; hoechst = tiefer = n = 0; summe = 0; return; }
+  summe += jetzt;
+  if (++n < 12) return;
+  int mittel = (int)(summe / n);
+  n = 0; summe = 0;
+  if (mittel > hoechst) hoechst = mittel;
+  tiefer = mittel < hoechst - 60 ? tiefer + 1 : 0;
+  akkuLeer = tiefer >= 3;
 }
 #endif
 // Grobe Kurve eines LiPo unter kleiner Last. Beim Laden zeigt sie zu viel
@@ -1796,6 +1802,14 @@ static void pinsFreigeben() {                           // die Sperre bleibt üb
   rtc_gpio_hold_dis((gpio_num_t)PIN_BOOT);
   rtc_gpio_deinit((gpio_num_t)PIN_BOOT);
 }
+// Warum der Logger zuletzt aus war, übersteht auch das Stromziehen: Grund, Spannung und Laufzeit in einer Zahl. 0 = Strom weg
+static uint32_t endeMerken(uint8_t grund) { uint32_t m = millis() / 60000; return grund | (uint32_t)(akkuMv > 8191 ? 8191 : akkuMv) << 3 | (m > 65535 ? 65535 : m) << 16; }
+static String endeText(uint32_t e) {
+  if (!(e & 7) || (e & 7) > 3) return "Strom weg oder neu gestartet";
+  String t = String("aus, ") + AUS_WORT[e & 7] + ", nach " + String((unsigned)(e >> 16)) + " min";
+  if (e >> 3 & 8191) t += ", Akku " + komma((e >> 3 & 8191) / 1000.0f, 2) + " V";
+  return t;
+}
 static void schlafen(bool tasteWeckt) {
   pinsAbtrennen();
   if (tasteWeckt) {                                     // EXT1 statt EXT0: Dafür darf auch der Bereich mit den RTC-Pins aus sein
@@ -1811,6 +1825,7 @@ static void ausschalten(uint8_t grund) {
   if (recording || fileOpen) { ausWunsch = false; return; }
   ausWunsch = true;
   ausGrund = grund;
+  prefs.putUInt("aus", endeMerken(grund));
   Serial.printf("Ausschalten: %s\n", AUS_WORT[grund]);
   saveZaehler(chRear); saveZaehler(chFront);
   for (Channel* c : {&chRear, &chFront}) if (c->erkannt) saveChannel(*c);
@@ -1839,7 +1854,7 @@ static void ausTakt() {
   if (recording || tasten[0].unten || amComputer()) benutzt = t;
   if (recording || dh > REGT || dh < -REGT || dv > REGT || dv < -REGT || seiteZuletzt != seite || !tasten[0].scharf) { h = chRear.roh; v = chFront.roh; seite = seiteZuletzt; bewegt = t; }
   if (amComputer()) bewegt = t;                         // Anschluss nicht wegnehmen, vielleicht wird gerade geflasht
-  if (akkuLeerSeit && t - akkuLeerSeit > 30000) {       // 30 s am Stück leer: Aufnahme sauber beenden, dann aus
+  if (akkuLeer) {                                       // Aufnahme sauber beenden, dann aus
     if (recording) { Serial.println("Akku leer, Aufnahme beendet"); stopRecording(); }
     ausschalten(3);
   }
@@ -1968,7 +1983,11 @@ void setup() {
 #if LOGGER_V3
   // Akku am Ende: Ohne die Widerstände an D0 kennt der Logger die Spannung nicht. Bricht sie ein, würde er sonst endlos neu starten
   // und den Akku tiefentladen. Mit Computer am USB geht es weiter, dort hilft die Meldung im Anschlusstest.
-  if (esp_reset_reason() == ESP_RST_BROWNOUT && !amComputer()) { ausGrund = 3; schlafen(true); }
+  // Steht der Akku gut da oder hängt gar keiner dran, war es nur ein Wackelkontakt oder die Powerbank: einfach neu starten.
+  if (esp_reset_reason() == ESP_RST_BROWNOUT && !amComputer()) {
+    akkuStart();
+    if (!akkuDa || (akkuMv >= 2800 && akkuMv < AKKU_LEER_MV + 100)) { ausGrund = 3; schlafen(true); }
+  }
 #endif
   if (PIN_WHEEL >= 0) { pinMode(PIN_WHEEL, INPUT_PULLUP); attachInterrupt(digitalPinToInterrupt(PIN_WHEEL), wheelIsr, FALLING); }
 
@@ -1982,7 +2001,16 @@ void setup() {
   if (ausNach > 240) ausNach = 20;
   wlanSpar = prefs.getBool("spar", false);
   akkuStart();
-  if (ausGrund && ausGrund < 4) anschluss.zeile(String("Zuletzt ausgeschaltet: ") + AUS_WORT[ausGrund]);
+  {
+    uint32_t e = prefs.getUInt("aus", 0), davor = prefs.getUInt("aus2", 0);
+    if (ausGrund == 3 && !e) e = 3;                     // beim Einschalten eingebrochen, da wird nichts mehr geschrieben
+    anschluss.zeile("Letztes Mal: " + endeText(e));
+    anschluss.zeile("Davor: " + endeText(davor));
+    anschluss.zeile(String("Neustart-Grund vom Chip: ") + String((int)esp_reset_reason()) + (esp_reset_reason() == ESP_RST_BROWNOUT ? ", Spannung eingebrochen" : ""));
+    if ((e & 7) == 3) hinweis = "Der Akku war leer, deshalb ging der Logger von selbst aus. Bitte laden.";
+    if (e != davor) prefs.putUInt("aus2", e);
+    if (prefs.getUInt("aus", 0)) prefs.putUInt("aus", 0);
+  }
   ausGrund = 0;                                         // nach RESET oder ohne Strom steht hier ohnehin 0
   if (!akkuDa) anschluss.zeile("Akkuanzeige: keine Widerstände an D0. Der Logger läuft trotzdem.");
 #endif
