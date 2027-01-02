@@ -87,7 +87,7 @@ inline SemaphoreHandle_t xSemaphoreCreateMutex() { if (!hostHeap(100)) return nu
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t q, uint32_t w) { uint8_t b; return xQueueReceive(q, &b, w); }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t q) { uint8_t b = 1; return xQueueSend(q, &b, 0); }
 void hostTask(void (*f)(void*), const char* n, int prio);
-inline BaseType_t xTaskCreatePinnedToCore(void (*f)(void*), const char* n, int stapel, void*, int prio, TaskHandle_t*, int) { if (!hostHeap(stapel + 400)) return -1; hostTask(f, n, prio); return pdPASS; }
+inline BaseType_t xTaskCreatePinnedToCore(void (*f)(void*), const char* n, int stapel, void*, int prio, TaskHandle_t* h, int) { if (!hostHeap(stapel + 400)) return -1; hostTask(f, n, prio); if (h) *h = (void*)f; return pdPASS; }
 struct portMUX_TYPE {};
 #define portMUX_INITIALIZER_UNLOCKED {}
 #define portENTER_CRITICAL(x)
@@ -122,7 +122,8 @@ extern std::vector<std::pair<double, int>> LEDLOG;               // jeder Wechse
 #define RTC_DATA_ATTR
 extern int AKKUMV; extern bool PDADC;                            // Spannung am Akku in mV, -1 = keine Widerstände an D0
 inline uint32_t analogReadMilliVolts(int) { NOW += 50; if (AKKUMV < 0) return PDADC ? 0 : rand() % 3300; return PDADC ? AKKUMV * 2 / 10 : AKKUMV / 2; }
-inline void vTaskSuspend(TaskHandle_t) {}
+inline bool WIREZU = getenv("WIREZU") != nullptr;              // die Sperre von Wire kommt nicht mehr frei. So war es auf der Fahrt am 2.1.2027
+inline void vTaskSuspend(TaskHandle_t h) { if (h) WIREZU = true; else for (;;) hostWait(1e18); }   // fremden Task mitten im I2C-Zugriff angehalten
 inline void digitalWrite(int p, int v) { int a = PIN[p]; PIN[p] = v; if (p == HOSTLED && a != v) LEDLOG.push_back({NOW, v == HOSTLEDAN}); if (p == KARTE.sck && a != v) KARTE.takt(v); }
 inline int digitalRead(int p) {
   if (p < 0) { fprintf(stderr, "digitalRead(-1)\n"); abort(); }

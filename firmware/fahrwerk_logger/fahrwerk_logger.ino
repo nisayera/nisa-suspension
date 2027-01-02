@@ -155,6 +155,7 @@ static volatile uint16_t pinCount       = 0;
 static volatile uint32_t pinFlashUntil  = 0;
 static volatile bool     startWunsch    = false;        // Taster gedrückt, loop() legt die Datei an
 static volatile bool     ausWunsch      = false;        // nur V3: Taste lange gehalten oder auf der Seite ausgeschaltet
+static volatile bool     messHalt = false, messSteht = false;   // Ausschalten: Der Messtakt soll stehen bleiben, und er tut es
 static volatile uint32_t ledFehlerBis   = 0;            // Start ging nicht oder die Aufnahme musste enden: eine Weile schnell blinken
 
 // Live-Werte für die Webseite (nur vom Sampler geschrieben)
@@ -825,7 +826,7 @@ static volatile bool knapp = false;                     // Speicher reicht keine
 static void ledTakt(uint32_t ms) {
   static int zuletzt = -1;
   bool an;
-  if (ausWunsch) an = true;                             // leuchtet, bis losgelassen wird, dann geht er aus
+  if (ausWunsch) an = tasten[0].unten;                  // leuchtet nur, bis losgelassen wird. Dauerlicht heißt sonst immer: Aufnahme läuft
   else if (recording) {
     bool warnt = knapp || (hasRear && chRear.fails > 500) || (hasFront && chFront.fails > 500);
     an = (int32_t)(pinFlashUntil - ms) <= 0 && !(warnt && ms % 1000 < 300 && ms % 100 < 50);
@@ -880,6 +881,7 @@ static void samplerLoop(void*) {
 
   for (;;) {
     vTaskDelayUntil(&lastWake, period);
+    if (messHalt) { messSteht = true; for (;;) delay(1000); }   // hier hält er garantiert keine Sperre von Wire
     tick++;
     // Nach einem Stillstand (Speicher wird gelöscht) nicht aufholen: lieber eine Lücke mit richtigen Zeitstempeln
     TickType_t nowT = xTaskGetTickCount();
@@ -1821,6 +1823,9 @@ static void schlafen(bool tasteWeckt) {
   }
   esp_deep_sleep_start();
 }
+// Sicherung: Ist das Ausschalten nach 5 s nicht durch, geht es hier ohne Aufräumen in den Tiefschlaf
+static bool weckTaste = true;
+static void notAus(void*) { delay(5000); schlafen(weckTaste); for (;;) delay(1000); }
 static void ausschalten(uint8_t grund) {
   if (recording || fileOpen) { ausWunsch = false; return; }
   ausWunsch = true;
@@ -1833,13 +1838,21 @@ static void ausschalten(uint8_t grund) {
   while (digitalRead(PIN_BOOT) == LOW && millis() - t < 20000) delay(10);   // sonst weckt der Finger ihn gleich wieder
   bool klemmt = digitalRead(PIN_BOOT) == LOW;           // Taste hängt oder Wasser im Spiel: dann weckt nur noch RESET
   delay(300);                                           // Antwort an das Handy noch hinauslassen, Taste ausprellen
+  weckTaste = !klemmt;
+  xTaskCreatePinnedToCore(notAus, "notaus", 3072, nullptr, configMAX_PRIORITIES - 3, nullptr, 0);   // falls danach irgendetwas hängt
+  messHalt = true;
+  for (int i = 0; i < 100 && messTakt && !messSteht; i++) delay(10);
+  led(false);
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_OFF);
-  if (samplerTask) vTaskSuspend(samplerTask);
-  Wire.end(); Wire1.end();
+  // Den Messtakt nie von außen anhalten (vTaskSuspend): Er steckt fast die halbe Zeit in einer Sensorabfrage und hält dabei die Sperre
+  // von Wire. Wire.end() wartet dann für immer. Genau so hing der Logger auf der ersten Fahrt: WLAN aus, LED an, keine Aufnahme.
   for (int p : {PIN_VCC0, PIN_VCC1}) digitalWrite(p, LOW);   // Kondensator am Sensor leeren, dann alles loslassen
-  delay(5);
-  for (int p : {PIN_SDA0, PIN_SCL0, PIN_SDA1, PIN_SCL1, PIN_VCC0, PIN_VCC1}) pinMode(p, INPUT);
+  if (messSteht || !messTakt) {
+    Wire.end(); Wire1.end();
+    delay(5);
+    for (int p : {PIN_SDA0, PIN_SCL0, PIN_SDA1, PIN_SCL1, PIN_VCC0, PIN_VCC1}) pinMode(p, INPUT);
+  }
   for (int i = 0; i < 3; i++) { led(true); delay(80); led(false); delay(120); }   // dreimal kurz: ist aus
   schlafen(!klemmt);
 }
@@ -1854,10 +1867,7 @@ static void ausTakt() {
   if (recording || tasten[0].unten || amComputer()) benutzt = t;
   if (recording || dh > REGT || dh < -REGT || dv > REGT || dv < -REGT || seiteZuletzt != seite || !tasten[0].scharf) { h = chRear.roh; v = chFront.roh; seite = seiteZuletzt; bewegt = t; }
   if (amComputer()) bewegt = t;                         // Anschluss nicht wegnehmen, vielleicht wird gerade geflasht
-  if (akkuLeer) {                                       // Aufnahme sauber beenden, dann aus
-    if (recording) { Serial.println("Akku leer, Aufnahme beendet"); stopRecording(); }
-    ausschalten(3);
-  }
+  if (akkuLeer && !recording) ausschalten(3);           // Eine Fahrt geht vor: Reißt der Strom ab, ist sie bis auf die letzten Sekunden gerettet
   if (ausWunsch) ausschalten(1);
   else if (ausNach && t - bewegt > ausNach * 60000UL) ausschalten(2);
   else if (ausNach && t - benutzt > (ausNach > 60 ? ausNach : 60) * 60000UL) ausschalten(2);   // vergessene Handyseite oder Gewackel im Auto: nicht bis der Akku leer ist
@@ -1918,6 +1928,7 @@ static void startRecording() {
   storageFull = false;
   hinweis = "";
   if (!openNewLogFile()) { ledFehlerBis = millis() + 4000; Serial.println("Datei konnte nicht angelegt werden"); return; }
+  stopRequested = false;                                // ein Stopp, der zu spät kam, darf nicht die nächste Aufnahme beenden
   droppedSamples = 0;
   sdAussetzer = 0;
   lateTicks = 0;
