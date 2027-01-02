@@ -21,7 +21,7 @@ static double weg(const std::vector<float>& m, double us) { double k = (us - Tb)
 bool TwoWire::da() { return (!STROMSCHWACH && ab[nr] && (!(traege >> nr & 1) || ms >= 50) && (!(tausch >> nr & 1) || pinA == (nr ? PIN_SCL1 : PIN_SCL0)) && (PIN_VCC0 < 0 || PIN[nr ? PIN_VCC1 : PIN_VCC0])); }
 int TwoWire::requestFrom(int a, int n) {
   static std::mt19937 rg(99); static std::normal_distribution<double> nv(0, 1);
-  rx.clear(); rp = 0;
+  rx.clear(); rp = 0; hostHaengt(0);
   if (haengt()) { hostWait(NOW + ms * 1000.0); tx.clear(); return 0; }
   NOW += 60 + 45 * (1 + n) + (tx.size() ? 45 * (1 + tx.size()) : 0); tx.clear();   // 200 kHz, 9 Takte je Byte, dazu Treiber
   if (IMU && nr == 0 && a == 0x68) { for (int i = 0; i < n; i++) rx.push_back(reg + i == 0x75 ? 0x68 : reg + i == 0x3F ? 0x08 : 0); return n; }   // liegt still: 1 g auf z
@@ -115,6 +115,7 @@ static bool befehl(const std::string& z) {   // false = Strom weg
   else if (b == "sdweg") { SDWEGAB = NOW + zahl(0) * 1e6; SDWEGBIS = SDWEGAB + zahl(1) * 1e6; } else if (b == "sdraus") SDDA = false; else if (b == "sdrein") SDDA = true;
   else if (b == "akku") AKKUMV = (int)zahl(0); else if (b == "handy") HANDY = (int)zahl(0); else if (b == "wlan") printf("wlan %d\n", WLAN);
   else if (b == "nvs") printf("nvs %zu\n", NVSLOG.size());   // Zahl der Schreibzugriffe auf den Einstellungsspeicher
+  else if (b == "klemmt") HAENGT[(int)zahl(0)] = NOW + zahl(1) * 1e6; else if (b == "wlanweg") WLAN = 0;   // klemmt=0|1|2,ab: Messtakt, Schreib-Task, loop()
   else if (b == "netzweg") NETZWEG = (long)zahl(0);
   else if (b == "agc") { Wire1.agc = (int)zahl(0); Wire.agc = (int)zahl(1); Wire1.status = 0x20 | (int)zahl(2); Wire.status = 0x20 | (int)zahl(3); }     // agc=vorn,hinten[,Status vorn,hinten]
   else if (b == "dl" || b == "bereich") {   // bereich=/RUN_0001.BIN,bytes=100-199

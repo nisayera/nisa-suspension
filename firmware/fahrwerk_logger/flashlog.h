@@ -22,6 +22,7 @@ class FlashLog {
   static const uint32_t MAGIC0 = 0x4153494EUL, MAGIC1 = 0x31434552UL;   // "NISA" "REC1"
   struct Eintrag { uint32_t sektor; uint32_t laenge; uint16_t nr; uint32_t dauerMs; };   // laenge = Bytes der Datei
 
+  uint16_t geborgen = 0; uint32_t geborgenMs = 0;       // höchste Nummer, die begin() nach einem Abbruch gerettet hat, und ihre Dauer
   // Einlesen, abgebrochene Aufnahmen retten, alles Unbekannte (z. B. altes LittleFS) löschen. pause() lässt andere Tasks laufen.
   bool begin(const esp_partition_t* part, void (*pause)(), void (*meldung)(const char*) = nullptr) {
     p = part; warte = pause;
@@ -199,6 +200,7 @@ class FlashLog {
     // Strom weg während der Aufnahme
     e.laenge = durchlaufe(s, platz, e.dauerMs);
     if (!e.laenge) return false;                        // nur Kopf ohne Inhalt: wird gelöscht
+    if (nr >= geborgen) { geborgen = nr; geborgenMs = e.dauerMs; }
     if (h[3] == 0xFFFFFFFFUL && h[4] == 0xFFFFFFFFUL) { uint32_t l[4] = {e.laenge, ~e.laenge, e.dauerMs, ~e.dauerMs}; esp_partition_write(p, s * SEC + 12, l, sizeof(l)); }
     return true;
   }

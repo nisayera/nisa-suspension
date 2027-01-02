@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Firmware im ESP32-Nachbau laufen lassen
-        run: python3 firmware/test/alles.py && python3 firmware/test/v3.py
+        run: python3 firmware/test/alles.py && python3 firmware/test/v3.py && python3 firmware/test/dauer.py 60
       - name: Auswerte-Kern der Webseite prüfen
         run: node tests/kern.js
   compile:

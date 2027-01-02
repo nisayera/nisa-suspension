@@ -19,6 +19,8 @@ HardwareSerial Serial; TwoWire Wire(0), Wire1(1); SPIClass SPI; SDFS SD; WiFiCla
 std::map<std::string, SdDatei> SDF; bool SDDA = false, SDOK = false, SDTEIL = false; int SDGEN = 0; double SDWEGAB = 1e18, SDWEGBIS = 0; uint64_t SDGROESSE = 1ull << 33, SDBELEGT = 0;
 std::map<std::string, double> NVS; std::vector<double> NVSLOG; std::vector<uint8_t> FL(FLASHGR, 0xFF); esp_partition_t PART{FLASHAB, FLASHGR}; long SCHLECHT = 0; double LOESCHZEIT = 0, STROMWEG = 1e18;
 
+double WDTAB = -1, WDTZEIT = 1e18, HAENGT[3] = {1e18, 1e18, 1e18};   // HAENGT: ab wann Messtakt, Schreib-Task, loop() für immer stehen
+void hostHaengt(int i) { while (NOW >= HAENGT[i]) hostWait(1e18); }
 struct T { ucontext_t c; std::vector<char> st; void (*f)(void*); const char* n; int prio; double wake = 0; HQ *rx = nullptr, *tx = nullptr; };
 static std::vector<T*> TS; static T* cur = nullptr; static ucontext_t mainc; static bool aus = false;
 static void start() { cur->f(nullptr); }
@@ -35,6 +37,7 @@ bool hostRun(double bis) {   // false = Strom weg
       bool r = t->rx ? !t->rx->d.empty() : t->tx ? t->tx->d.size() < t->tx->cap : t->wake <= NOW;
       if (r) { if (!b || t->prio > b->prio) b = t; } else if (!t->rx && !t->tx) nx = min(nx, t->wake);
     }
+    if (WDTAB >= 0 && NOW - WDTAB > WDTZEIT) { printf("NEUSTART Watchdog bei %.1f s\n", NOW / 1e6); aus = true; return false; }
     if (!b) { if (nx > bis) { NOW = bis; return true; } NOW = nx; if (NOW > STROMWEG) return false; continue; }
     if (NOW > bis) return true;
     cur = b; b->rx = b->tx = nullptr; swapcontext(&mainc, &b->c);

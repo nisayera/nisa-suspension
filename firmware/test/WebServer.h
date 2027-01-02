@@ -18,5 +18,5 @@ struct WebServer {
   void sendHeader(const String& n, const String& v, bool = false) { hd[n.s] = v.s; } void setContentLength(const size_t n) { clen = (long)n; }
   WiFiClient& client() { return cl; }
   template <typename T> size_t streamFile(T& f, const String& t) { setContentLength(f.size()); send(200, t.c_str(), ""); uint8_t b[1360]; size_t n, s = 0; while ((n = f.read(b, sizeof b))) { size_t w = cl.write(b, n); s += w; if (w < n) break; } return s; }
-  void begin() {} void handleClient() { while (!jobs.empty()) { auto j = jobs.front(); jobs.pop_front(); j(); } }
+  void begin() {} void handleClient() { hostHaengt(2); while (!jobs.empty()) { auto j = jobs.front(); jobs.pop_front(); j(); } }
 };

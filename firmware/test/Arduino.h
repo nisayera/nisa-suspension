@@ -70,7 +70,7 @@ typedef uint32_t TickType_t; typedef int BaseType_t; typedef void* TaskHandle_t;
 #define pdMS_TO_TICKS(x) (x)
 #define configMAX_PRIORITIES 25
 struct HQ { size_t cap, sz; std::deque<std::vector<uint8_t>> d; };
-void hostWait(double until, HQ* rx = nullptr, HQ* tx = nullptr);
+void hostWait(double until, HQ* rx = nullptr, HQ* tx = nullptr); void hostHaengt(int); extern double HAENGT[3];
 inline void delay(uint32_t ms) { hostWait(NOW + ms * 1000.0); }
 inline TickType_t xTaskGetTickCount() { return millis(); }
 inline void vTaskDelayUntil(TickType_t* l, TickType_t p) { *l += p; double t = *l * 1000.0; hostWait(t > NOW ? t : NOW); }

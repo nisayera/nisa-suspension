@@ -87,8 +87,8 @@ neu(); c, o = sim('post=/strom?v=4,02', 'live', AKKU=3950); c2, o2 = sim('live',
 neu(); c, o = sim('post=/strom?v=3,1', 'post=/strom?v=abc', 'live', AKKU=3950); soll('falscher Abgleich abgelehnt', o.count(' -> 400') == 2, o)
 neu(); c, o = sim('live', 'warte=900', 'akku=3780', 'warte=60', 'live', 'akku=4100', 'warte=60', 'live', AKKU=3950); l = live(o); soll('Restzeit: merkt Verbrauch und beginnt nach dem Laden neu', l[1]['aka'] - l[1]['akp'] > 20 and l[1]['akt'] > 900 and l[2]['aka'] >= l[2]['akp'] - 3 and l[2]['akt'] < 70, l)
 leer = [x for v in range(3290, 3100, -5) for x in (f'akku={v}', 'warte=20')]
-neu(); c, o = sim('nullen', 'post=/start', 'warte=20', *leer, 'live', 'post=/stop', 'warte=10', AKKU=3350); c2, o2 = sim('files', AKKU=3700); m = re.search(r'"d":(\d+)', o2)
-soll('Akku leer in der Fahrt: nimmt weiter auf, erst danach aus', live(o)[0]['rec'] and 'SCHLAF' in o and m and int(m[1]) > 770, o + o2)
+neu(); c, o = sim('nullen', 'post=/start', 'warte=20', *leer[:40], 'live', 'post=/stop', 'warte=100', 'live', *[x for v in range(3180, 2950, -5) for x in (f'akku={v}', 'warte=20')], AKKU=3350); c2, o2 = sim('files', AKKU=3700); m = re.search(r'"d":(\d+)', o2)
+soll('Akku leer in der Fahrt: nimmt weiter auf, danach noch Zeit zum Herunterladen, dann aus', live(o)[0]['rec'] and 'SCHLAF' in o and m and 390 < int(m[1]) < 440 and len(live(o)) == 2, o + o2)
 neu(); c, o = sim('nullen', 'post=/aus', 'warte=20', WIREZU=1); soll('I2C klemmt beim Ausschalten: geht trotzdem aus statt zu hängen', 'SCHLAF' in o, o)
 neu(); c, o = sim('taste=0,3500', 'warte=20', WIREZU=1); soll('I2C klemmt, Ausschalten per Taste: geht aus, LED dunkel', 'SCHLAF' in o and 'LED 0' in o, o)
 for mv, was in ((3050, 'schwacher Akku'), (3250, 'fast leerer Akku'), (2600, 'Akku abgeklemmt, Rest am Anschluss')):

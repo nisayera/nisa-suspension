@@ -69,6 +69,7 @@
 #define LOGGER_V3 1
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
+#include <esp_task_wdt.h>
 #else
 #define LOGGER_V3 0
 #endif
@@ -155,6 +156,9 @@ static volatile uint16_t pinCount       = 0;
 static volatile uint32_t pinFlashUntil  = 0;
 static volatile bool     startWunsch    = false;        // Taster gedrückt, loop() legt die Datei an
 static volatile bool     ausWunsch      = false;        // nur V3: Taste lange gehalten oder auf der Seite ausgeschaltet
+static volatile uint32_t geschriebenMs  = 0;            // wann zuletzt Messwerte im Speicher ankamen, siehe waechter()
+static volatile uint32_t loopMs         = 0;            // wann loop() zuletzt lief
+static bool autoEnde = false;                           // die letzte Aufnahme endete von selbst
 static volatile bool     messHalt = false, messSteht = false;   // Ausschalten: Der Messtakt soll stehen bleiben, und er tut es
 static volatile uint32_t ledFehlerBis   = 0;            // Start ging nicht oder die Aufnahme musste enden: eine Weile schnell blinken
 
@@ -827,6 +831,7 @@ static void ledTakt(uint32_t ms) {
   static int zuletzt = -1;
   bool an;
   if (ausWunsch) an = tasten[0].unten;                  // leuchtet nur, bis losgelassen wird. Dauerlicht heißt sonst immer: Aufnahme läuft
+  else if (LOGGER_V3 && recording && ms - geschriebenMs > 3000) an = (ms / 100) % 2;   // es kommt nichts im Speicher an: auf keinen Fall Dauerlicht
   else if (recording) {
     bool warnt = knapp || (hasRear && chRear.fails > 500) || (hasFront && chFront.fails > 500);
     an = (int32_t)(pinFlashUntil - ms) <= 0 && !(warnt && ms % 1000 < 300 && ms % 100 < 50);
@@ -871,6 +876,16 @@ static void setzeNull(Channel& c, uint16_t raw) {
   } else c.auszug = 0;                                  // Box sitzt anders: Einbau-Check gilt nicht mehr
 }
 
+// ---------- Selbstüberwachung ----------
+// Lieber ein Neustart als eine Fahrt, die niemand aufzeichnet. Bleibt der Messtakt 10 s stehen, startet der Watchdog des Chips neu.
+// Kommt 8 s lang nichts mehr im Speicher an oder steht loop() (Tasten, Seite) 2 min, passiert das hier. Nach dem Neustart geht die
+// Aufnahme von selbst weiter, siehe fortTakt().
+#if LOGGER_V3
+static void waechter(uint32_t ms) {
+  esp_task_wdt_reset();
+  if (recording ? !storageFull && ms - geschriebenMs > 8000 : ms - loopMs > 120000 && loopMs) esp_restart();
+}
+#endif
 static void samplerLoop(void*) {
   uint32_t t0 = 0, tick = 0, lastGpsSeq = 0;
   uint16_t lastPin = 0, pinNo = 0;
@@ -879,6 +894,12 @@ static void samplerLoop(void*) {
   bool wasRecording = false;
   int16_t ax = 0, ay = 0, az = 0;
 
+#if LOGGER_V3
+  esp_task_wdt_config_t wd = {};
+  wd.timeout_ms = 10000; wd.idle_core_mask = 1; wd.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&wd) != ESP_OK) esp_task_wdt_init(&wd);
+  esp_task_wdt_add(nullptr);
+#endif
   for (;;) {
     vTaskDelayUntil(&lastWake, period);
     if (messHalt) { messSteht = true; for (;;) delay(1000); }   // hier hält er garantiert keine Sperre von Wire
@@ -888,6 +909,9 @@ static void samplerLoop(void*) {
     if (nowT - lastWake > 2 * period) { lastWake = nowT; lateTicks = lateTicks + 1; }
     tastenTakt(millis());
     if (tick % 10 == 0) ledTakt(millis());
+#if LOGGER_V3
+    if (tick % 100 == 0) waechter(millis());
+#endif
 
     // Alle I2C-Zugriffe passieren nur in diesem Task, so gibt es keine Bus-Konflikte.
     if (!recording && (tick % 250) == 0) {
@@ -1182,7 +1206,7 @@ static void writerLoop(void*) {
       if (!storeIsFlash && !sdSchreibe((const uint8_t*)b->r, b->n * sizeof(Rec)) && !wechsleInFlash()) storageFull = true;
       if (storeIsFlash && !storageFull) {
         size_t len = packeBlock(*b);
-        if (len && !flashLog.schreibe(packPuffer, len)) storageFull = true;
+        if (len && !flashLog.schreibe(packPuffer, len)) storageFull = true; else geschriebenMs = millis();
         if (rasterMs - rasterAb > 20000) bytesJeS = (uint32_t)((uint64_t)flashLog.geschrieben() * 1000 / (rasterMs - rasterAb));
       }
     }
@@ -1328,10 +1352,11 @@ static void akkuTakt() {
   // Ob USB steckt, merkt der Chip nur an einem Computer, nicht an Powerbank oder Netzteil. Leer heißt deshalb: unter der Grenze UND die
   // Spannung fällt weiter. Bleibt sie stehen oder steigt, kommt der Strom von außen. An der Powerbank zappelt sie auch mal um 100 mV, darum
   // zählen nur Mittel über eine Minute: dreimal hintereinander 60 mV unter dem höchsten. Im Zweifel läuft der Logger weiter.
+  // In der Aufnahme wird nicht geurteilt. So bleiben danach noch einige Minuten, um die Fahrt auf das Handy zu laden.
   // Unter 2,8 V liefe die Platine allein vom Akku nicht mehr. Springt der Wert, hängt gar kein Akku dran: Dann taktet nur der Ladechip.
   static int hoechst = 0, tiefer = 0, n = 0;
   static long summe = 0;
-  if (akkuMv >= AKKU_LEER_MV || akkuMv < 2800 || abs(jetzt - akkuMv) > 120 || amComputer()) { akkuLeer = false; hoechst = tiefer = n = 0; summe = 0; return; }
+  if (akkuMv >= AKKU_LEER_MV || akkuMv < 2800 || abs(jetzt - akkuMv) > 120 || amComputer() || recording) { akkuLeer = false; hoechst = tiefer = n = 0; summe = 0; return; }
   summe += jetzt;
   if (++n < 12) return;
   int mittel = (int)(summe / n);
@@ -1566,6 +1591,7 @@ static void handleDownload() {
   WiFiClient c = server.client();
   if (f && von) f.seek(von);
   for (uint32_t o = von; o <= bis && !startWunsch;) {
+    loopMs = millis();                                  // ein langsames Handy ist kein Hänger
     uint32_t k = bis - o + 1 < sizeof(b->r) ? bis - o + 1 : sizeof(b->r);
     if (f ? f.read(puffer, k) != k : !flashLog.lies(*e, o, puffer, k)) break;
     if (c.write(puffer, k) != k) break;                 // Handy ist weg
@@ -1911,6 +1937,11 @@ static void wlanTakt() {
     wlanPause = false;
     return;
   }
+  static uint32_t geprueft = 0;                         // ist das WLAN aus, ohne dass es jemand wollte? Dann wieder an
+  if (wifiOn && millis() - geprueft > 5000) {
+    geprueft = millis();
+    if (WiFi.getMode() != WIFI_AP) { WiFi.mode(WIFI_AP); wlanFehlt = !WiFi.softAP(AP_SSID, AP_PASS); WiFi.setSleep(false); server.begin(); }
+  }
   if (!wlanSpar || !wifiOn || !recording || WiFi.softAPgetStationNum() > 0) { allein = millis(); return; }
   if (millis() - allein < 60000) return;
   WiFi.softAPdisconnect(true);
@@ -1936,7 +1967,8 @@ static void startRecording() {
   recStartMs = millis();
   fahrtNr = fileNr(String(currentFile));
   fahrtMs = 0;
-  autoLaeuft = false;
+  autoLaeuft = autoEnde = false;
+  geschriebenMs = millis();
   recording = true;
   Serial.printf("Aufnahme läuft: %s (Beschleunigung %s, GPS %s)\n", currentFile, hasIMU ? "ja" : "nein", hasGPS ? "ja" : "nein");
 }
@@ -1977,6 +2009,9 @@ static void zeileMagnet(const char* name, int st, int agc) {
 }
 
 // ---------- Setup / Loop ----------
+#if LOGGER_V3
+static void fortStart();
+#endif
 void setup() {
 #if ARDUINO_USB_CDC_ON_BOOT                              // USB direkt am Chip: ohne Computer dran darf keine Ausgabe warten
   Serial.setTxBufferSize(4096);
@@ -2076,11 +2111,14 @@ void setup() {
   Serial.println("===== Ende Anschlusstest =====\n");
   const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
   led(true);
-  flashReady = flashLog.begin(part, []() { delay(1); }, [](const char* t) { Serial.println(t); });
+  flashReady = flashLog.begin(part, []() { delay(1); loopMs = millis(); }, [](const char* t) { Serial.println(t); });
   led(false);
   if (flashReady) Serial.printf("Interner Speicher: %u Aufnahmen, frei für ca. %u min\n", (unsigned)flashLog.dateien().size(), (unsigned)(flashLog.frei() / verbrauch() / 60));
   else Serial.println("Interner Speicher: FEHLER. Partitionstabelle prüfen (partitions.csv).");
 
+#if LOGGER_V3
+  fortStart();
+#endif
   // Reihenfolge mit Absicht: erst was unverzichtbar ist, dann das WLAN, die Aufnahmepuffer nehmen den Rest. Sie kommen vom Heap, weil
   // sie fest angelegt nicht mehr neben alles andere in den statischen Speicher des ESP32 passen. Jeder überbrückt eine halbe Sekunde.
   flashSperre = xSemaphoreCreateMutex();
@@ -2149,7 +2187,7 @@ static void autoTakt() {
   if (lief && !recording) gesperrt = true;
   lief = recording;
   if (recording) {
-    if (autoLaeuft && t - bewegt > AUTO_ENDE) { Serial.println("Automatik: 2 Minuten Stillstand"); stopRecording(); }
+    if (autoLaeuft && t - bewegt > AUTO_ENDE) { Serial.println("Automatik: 2 Minuten Stillstand"); stopRecording(); autoEnde = true; }
     return;
   }
   if (gesperrt && t - bewegt > 10000) gesperrt = false;
@@ -2165,12 +2203,44 @@ static void autoTakt() {
   if (recording) autoLaeuft = true; else gesperrt = true;
 }
 
+// ---------- Nach einem Abbruch weitermachen ----------
+// Fand der Logger beim Einschalten eine abgebrochene Aufnahme, war unterwegs der Strom kurz weg oder er hat sich selbst neu gestartet.
+// Nach einem eigenen Neustart läuft die Aufnahme sofort weiter. War der Strom weg, erst beim ersten Hub, das Rad könnte ja längst zu
+// Hause stehen. Nach 2 Minuten Stillstand endet sie und beginnt beim nächsten Hub neu. Von Hand beenden oder starten hebt das auf.
+#if LOGGER_V3
+static uint8_t fort = 0;                                // 1 = sofort, 2 = beim nächsten Hub
+static bool fortLaeuft = false;
+static void fortStart() {
+  if (!flashLog.geborgen || flashLog.geborgen < hoechsteNr()) return;
+  esp_reset_reason_t g = esp_reset_reason();
+  bool selbst = g == ESP_RST_PANIC || g == ESP_RST_INT_WDT || g == ESP_RST_TASK_WDT || g == ESP_RST_WDT || g == ESP_RST_BROWNOUT || g == ESP_RST_SW;
+  fort = selbst && flashLog.geborgenMs > 3000 ? 1 : 2;  // stürzt er gleich wieder ab, nicht endlos weitermachen
+}
+static void fortTakt() {
+  static uint32_t basis = 0;
+  static bool lief = false;
+  uint32_t summe = chRear.huebe + chFront.huebe;
+  if (recording) { lief = true; if (!fortLaeuft) fort = 0; basis = summe; return; }
+  if (lief) { lief = false; fort = fortLaeuft && autoEnde ? 2 : 0; fortLaeuft = false; basis = summe; }
+  if (!fort) { basis = summe; return; }
+  if (fort == 2 && (amComputer() || (seiteZuletzt && millis() - seiteZuletzt < 10000))) { basis = summe; return; }
+  if (fort == 1 ? millis() < 3000 : summe == basis) return;
+  if (!aufnahmeOk()) return;
+  startRecording();
+  if (!recording) { fort = 0; return; }
+  fortLaeuft = autoLaeuft = true;
+  hinweis = "Die letzte Aufnahme ist unterwegs abgebrochen. Sie ist gespeichert, und hier geht es in einer neuen Fahrt weiter.";
+}
+#endif
+
 void loop() {
+  loopMs = millis() | 1;
   if (!messTakt) ledTakt(millis());                     // sonst macht das der Messtakt
   gpsPoll();
 #if LOGGER_V3
   akkuTakt();
   wlanTakt();
+  fortTakt();
   ausTakt();
 #endif
 #if ARDUINO_USB_CDC_ON_BOOT                              // Monitor erst später geöffnet: den Anschlusstest noch einmal zeigen
